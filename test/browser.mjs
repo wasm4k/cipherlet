@@ -32,14 +32,16 @@ try {
   await page.goto('http://127.0.0.1:' + server.address().port);
   const report = await page.evaluate(async ({ binaries, aes192 }) => {
     const modules = Object.fromEntries(Object.entries(binaries).map(([k, v]) => [k, new Uint8Array(v)]));
-    const scalarModules = { ...modules }; delete scalarModules.ctrSimd;
+    const scalarModules = { ...modules }; delete scalarModules.ctrSimd; delete scalarModules.inverseSimd;
     const equal = (a, b) => { if (a.length !== b.length || !a.every((x, i) => x === b[i])) throw new Error('ciphertext mismatch'); };
     let checks = 0;
     // Fail if crypto setup or cipher calls touch any asynchronous API.
     const savedPromise = window.Promise, savedCompile = WebAssembly.compile, savedInstantiate = WebAssembly.instantiate;
     const forbidden = () => { throw new Error('asynchronous library initialization'); };
-    for (const variant of ['scalar', 'js', ...(modules.ctrSimd ? ['simd'] : [])]) {
-      const backend = variant === 'js' ? 'js' : 'wasm', selectedModules = variant === 'simd' ? modules : scalarModules;
+    for (const variant of ['scalar', 'js', ...(modules.ctrSimd ? ['simd'] : []),
+      ...(modules.inverseSimd ? ['inverse-only'] : [])]) {
+      const backend = variant === 'js' ? 'js' : 'wasm', selectedModules = variant === 'simd' ? modules :
+        variant === 'inverse-only' ? { ...scalarModules, inverseSimd: modules.inverseSimd } : scalarModules;
       // Chromium SubtleCrypto omits AES-192; check it against Node-generated vectors.
       const ctx192 = crypto4k.createAES(new Uint8Array(24), { backend, modules: selectedModules });
       for (const mode of ['ctr', 'cbc', 'gcm']) {
@@ -56,7 +58,7 @@ try {
         const ctx = crypto4k.createAES(key, { backend, modules: selectedModules, capacity: 65536 });
         window.Promise = savedPromise; WebAssembly.compile = savedCompile; WebAssembly.instantiate = savedInstantiate;
         if (ctx.backend !== backend) throw new Error('unexpected backend');
-        if (ctx.simd !== (variant === 'simd')) throw new Error('unexpected SIMD selection');
+        if (ctx.simd !== (variant === 'simd' || variant === 'inverse-only')) throw new Error('unexpected SIMD selection');
         for (const size of [0, 1, 15, 16, 17, 1024, 4095, 4096, 4097, 65536]) {
           const input = crypto.getRandomValues(new Uint8Array(size)), iv = crypto.getRandomValues(new Uint8Array(16));
           const aad = crypto.getRandomValues(new Uint8Array(31));

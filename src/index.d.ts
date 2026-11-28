@@ -12,6 +12,13 @@ export interface AESModules {
    * binaries larger than 4096 bytes are rejected. Small inputs and unusual counters use scalar.
    */
   ctrSimd?: Uint8Array;
+  /**
+   * Optional SIMD CBC decryption accelerator (inverse-simd.wasm).
+   * Independent of ctrSimd; all scalar binaries remain required. Setup validates it once.
+   * Unsupported or invalid bytes select scalar Wasm; sizes above 4096 bytes are rejected.
+   * Ciphertexts below 4096 bytes and incomplete batches use scalar inverse AES.
+   */
+  inverseSimd?: Uint8Array;
   /** GHASH module sharing the AES context's fixed memory. */
   ghash: Uint8Array;
 }
@@ -22,7 +29,7 @@ export interface AESOptions {
   backend?: 'auto' | 'wasm' | 'js';
   /** Maximum plaintext/CTR length per operation. CBC/GCM overhead has separate reserved space. Default: 65536. */
   capacity?: number;
-  /** Supply the four scalar artifacts and optional ctrSimd bytes; all initialization is synchronous. */
+  /** Supply the four scalar artifacts and optional SIMD bytes; all initialization is synchronous. */
   modules?: AESModules;
 }
 

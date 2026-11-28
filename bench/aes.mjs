@@ -17,7 +17,7 @@ const names = [...new Set(comparisons.flatMap(c => [c.baseline, c.candidate]))];
 assert(dir, 'Set CRYPTO4K_BUILD_DIR');
 const entries = referenceEntries(names), libraries = await loadReferences(entries);
 const modules = loadModules(dir), scalarModules = { ...modules };
-delete scalarModules.ctrSimd;
+delete scalarModules.ctrSimd; delete scalarModules.inverseSimd;
 const samples = Number(process.env.BENCH_SAMPLES || 15), duration = Number(process.env.BENCH_MS || 100);
 const sizes = (process.env.BENCH_SIZES || '16,1024,16384,65536,1048576').split(',').map(Number);
 const capacity = Number(process.env.BENCH_CAPACITY || Math.max(...sizes));
@@ -65,7 +65,7 @@ writeFileSync(resolve(dir, 'benchmark.json'), JSON.stringify(report, null, 2) + 
 for (const ctx of Object.values(contexts)) ctx.destroy();
 if (process.env.BENCH_GATE === '1' && results.some(r => ['jsVsNoble', 'wasmVsAwasm'].some(k => !r.comparisons[k]?.stable || r.comparisons[k].lower95 <= 1))) process.exitCode = 1;
 if (process.env.BENCH_VARIANT_GATE === '1') {
-  const accelerated = results.filter(r => r.mode !== 'cbc' && r.size >= 4096);
-  assert(accelerated.length, 'The variant gate needs bulk CTR/GCM cases');
+  const accelerated = results.filter(r => r.size >= 4096 && (r.mode !== 'cbc' || (modules.inverseSimd && r.direction === 'decrypt')));
+  assert(accelerated.length, 'The variant gate needs bulk CTR/GCM or accelerated CBC decryption cases');
   if (accelerated.some(r => !r.comparisons.wasmVsScalar?.stable || r.comparisons.wasmVsScalar.lower95 < 1.2)) process.exitCode = 1;
 }

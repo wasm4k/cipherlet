@@ -6,7 +6,7 @@ import { loadModules } from '../tools/modules.mjs';
 const dir = process.env.CRYPTO4K_BUILD_DIR;
 assert(dir, 'Set CRYPTO4K_BUILD_DIR');
 const modules = loadModules(dir), scalarModules = { ...modules };
-delete scalarModules.ctrSimd;
+delete scalarModules.ctrSimd; delete scalarModules.inverseSimd;
 let blocked = false, allocations = 0, simdAllowed = true;
 const buffers = [], memories = [];
 function tracked(Constructor) {
@@ -14,7 +14,8 @@ function tracked(Constructor) {
     construct(target, args) {
       allocations++;
       if (blocked) throw new Error('operation allocated ' + target.name);
-      if (target === WebAssembly.Module && !simdAllowed && args[0] === modules.ctrSimd) throw new Error('compiled unsupported SIMD');
+      if (target === WebAssembly.Module && !simdAllowed &&
+          (args[0] === modules.ctrSimd || args[0] === modules.inverseSimd)) throw new Error('compiled unsupported SIMD');
       const result = new target(...args);
       if (result instanceof ArrayBuffer) buffers.push(result);
       return result;
@@ -49,13 +50,15 @@ vm.runInContext(readFileSync('src/index.js', 'utf8'), sandbox);
 assert.equal(allocations, 0, 'importing code must not allocate crypto state');
 const input = new Uint8Array(65536).fill(9), iv = new Uint8Array(16), aad = new Uint8Array(20003).fill(6);
 const output = new Uint8Array(65552), plain = new Uint8Array(65552);
-for (const variant of ['scalar', 'js', ...(modules.ctrSimd ? ['simd', 'unsupported'] : [])]) {
+for (const variant of ['scalar', 'js', ...(modules.ctrSimd ? ['simd', 'unsupported'] : []),
+  ...(modules.inverseSimd ? ['inverse-only'] : [])]) {
   simdAllowed = variant !== 'unsupported';
   const backend = variant === 'js' ? 'js' : 'wasm';
   const context = sandbox.exports.createAES(new Uint8Array(32), {
-    backend, modules: variant === 'scalar' ? scalarModules : modules, capacity: input.length
+    backend, modules: variant === 'scalar' ? scalarModules : variant === 'inverse-only' ?
+      { ...scalarModules, inverseSimd: modules.inverseSimd } : modules, capacity: input.length
   });
-  assert.equal(context.simd, variant === 'simd');
+  assert.equal(context.simd, variant === 'simd' || variant === 'inverse-only');
   const before = allocations, cbc = output.subarray(0, 65552), ctr = output.subarray(0, input.length);
   const savedSubarray = Uint8Array.prototype.subarray;
   Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };

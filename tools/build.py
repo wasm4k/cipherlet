@@ -72,7 +72,7 @@ def main():
     report = {}
     names = ["aes", "inverse", "ctr", "ghash"]
     if "simd128" in features:
-        names.append("ctr-simd")
+        names.extend(["ctr-simd", "inverse-simd"])
     for name in names:
         simd = name.endswith("-simd")
         module_features = [feature for feature in features if feature != "simd128" or simd]

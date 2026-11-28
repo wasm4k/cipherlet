@@ -14,17 +14,20 @@ function createAES(key, options) {
   options = options || {};
   if (!(key instanceof Uint8Array) || (key.length !== 16 && key.length !== 24 && key.length !== 32)) throw new Error('AES key length');
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
-  if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 0x7ffe0000 - 1385536) throw new Error('capacity');
+  if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 0x7ffe0000 - 74816) throw new Error('capacity');
   var backend = options.backend || 'auto', modules = options.modules;
   if (backend !== 'auto' && backend !== 'wasm' && backend !== 'js') throw new Error('backend');
   var useWasm = backend !== 'js' && modules && typeof WebAssembly === 'object';
-  var useSimd = false;
-  if (useWasm && modules.ctrSimd) {
-    if (!(modules.ctrSimd instanceof Uint8Array) || modules.ctrSimd.byteLength > 4096) throw new Error('Wasm module size');
-    useSimd = typeof WebAssembly.validate === 'function' && WebAssembly.validate(modules.ctrSimd);
+  function supported(bytes) {
+    if (!useWasm || !bytes) return false;
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength > 4096) throw new Error('Wasm module size');
+    return typeof WebAssembly.validate === 'function' && WebAssembly.validate(bytes);
   }
-  var DATA = useWasm ? (useSimd ? 76736 : 74816) : 1385536;
-  var memory, buffer, core, enc, dec, gh, ctr, simd, counterRun, pages = Math.ceil((DATA + capacity + 16) / 65536);
+  var useCounterSimd = supported(modules && modules.ctrSimd);
+  var useInverseSimd = supported(modules && modules.inverseSimd);
+  var useSimd = useCounterSimd || useInverseSimd;
+  var DATA = useSimd ? 76736 : 74816;
+  var memory, buffer, core, enc, dec, gh, ctr, simd, inverseSimd, counterRun, pages = Math.ceil((DATA + capacity + 16) / 65536);
   var nr = key.length / 4 + 6, dead = false;
   function instance(bytes) {
     if (!(bytes instanceof Uint8Array) || bytes.byteLength > 4096) throw new Error('Wasm module size');
@@ -36,12 +39,17 @@ function createAES(key, options) {
     enc = instance(modules.aes); dec = instance(modules.inverse); gh = instance(modules.ghash);
     ctr = instance(modules.ctr);
     counterRun = ctr.r;
-    if (useSimd) { simd = instance(modules.ctrSimd); counterRun = runCounter; }
-    core = { t: enc.t, k: enc.k, r: run, d: dec.r, h: gh.k, u: simd ? simd.u : gh.u };
+    if (useCounterSimd) { simd = instance(modules.ctrSimd); counterRun = runCounter; }
+    if (useInverseSimd) inverseSimd = instance(modules.inverseSimd);
+    core = { t: enc.t, k: enc.k, r: run, d: inverseSimd ? runInverse : dec.r, h: gh.k, u: simd ? simd.u : gh.u };
     backend = 'wasm'; buffer = memory.buffer;
   } else {
     if (backend === 'wasm') throw new Error('Wasm modules required');
-    backend = 'js'; buffer = new ArrayBuffer(pages * 65536); core = jsCore(buffer);
+    backend = 'js';
+    // asm.js accepts power-of-two heaps; ordinary ES5 uses the same fixed buffer.
+    var heapSize = 65536;
+    while (heapSize < pages * 65536) heapSize *= 2;
+    buffer = new ArrayBuffer(heapSize); core = jsCore(buffer);
   }
   var b = new Uint8Array(buffer), words = new Uint32Array(buffer);
   var payload = new Uint8Array(buffer, DATA, capacity);
@@ -51,6 +59,13 @@ function createAES(key, options) {
   function run(p, n, rounds, mode, bits) {
     if (mode === 1) counterRun(p, n, rounds, bits);
     else enc.r(p, n, rounds, mode);
+  }
+  function runInverse(p, n, rounds) {
+    if (n < 4096) { dec.r(p, n, rounds); return; }
+    var body = n & ~127;
+    inverseSimd.r(p, body, rounds);
+    // The accelerator preserves the last ciphertext block in IV for chaining.
+    if (body < n) dec.r(p + body, n - body, rounds);
   }
   function counterLow(low) {
     words[IV / 4 + 3] = (low >>> 24) | ((low >>> 8) & 65280) | ((low << 8) & 16711680) | (low << 24);
@@ -76,6 +91,7 @@ function createAES(key, options) {
   if (dec) dec.t();
   b.set(key, 8704); core.k(key.length / 4);
   if (simd) simd.k(nr);
+  else if (inverseSimd) inverseSimd.k(nr);
   if (dec) dec.k(nr);
   core.r(H, 16, nr, 0, 128); core.h();
 
@@ -141,8 +157,8 @@ function createAES(key, options) {
   return {
     /** Selected execution backend: 'wasm' or 'js'. @type {string} */
     backend: backend,
-    /** Whether the optional SIMD accelerator was selected during setup. @type {boolean} */
-    simd: !!simd,
+    /** Whether either optional SIMD accelerator was selected during setup. @type {boolean} */
+    simd: useSimd,
     /** Maximum plaintext/CTR bytes per operation. @type {number} */
     capacity: capacity,
     /**

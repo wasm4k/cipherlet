@@ -6,7 +6,7 @@ import { loadModules } from '../tools/modules.mjs';
 const directory = process.env.CRYPTO4K_BUILD_DIR;
 assert(directory, 'Set CRYPTO4K_BUILD_DIR to the audited build directory');
 const modules = loadModules(directory), scalarModules = { ...modules };
-delete scalarModules.ctrSimd;
+delete scalarModules.ctrSimd; delete scalarModules.inverseSimd;
 const { createAES } = lib;
 const hex = s => new Uint8Array(Buffer.from(s, 'hex'));
 let seed = 0x19ac04, checks = 0;
@@ -172,8 +172,37 @@ assert.throws(() => createAES(bytes(16), { backend: 'wasm' }));
 assert.equal(createAES(bytes(16)).backend, 'js');
 assert.equal(createAES(bytes(16), { modules }).backend, 'wasm');
 if (modules.ctrSimd) {
-  const invalid = createAES(bytes(16), { modules: { ...modules, ctrSimd: new Uint8Array([0]) } });
+  const invalid = createAES(bytes(16), { modules: { ...scalarModules, ctrSimd: new Uint8Array([0]) } });
   assert.equal(invalid.simd, false); invalid.destroy();
   assert.throws(() => createAES(bytes(16), { modules: { ...modules, ctrSimd: new Uint8Array(4097) } }));
+}
+if (modules.inverseSimd) {
+  for (const keySize of [16, 24, 32]) {
+    const key = bytes(keySize), iv = bytes(16);
+    for (const selected of [
+      { ...scalarModules, inverseSimd: modules.inverseSimd },
+      { ...modules, ctrSimd: new Uint8Array([0]) },
+      { ...modules, inverseSimd: new Uint8Array([0]) }
+    ]) {
+      const c = createAES(key, { backend: 'wasm', modules: selected });
+      // Every padding width across the SIMD threshold and a later batch edge.
+      for (const base of [4064, 4080, 4096, 4208]) for (let tail = 0; tail < 16; tail++) {
+        const input = bytes(base + tail), encrypted = native('cbc', key, iv, input);
+        const storage = bytes(encrypted.length + 3), ciphertext = storage.subarray(3);
+        ciphertext.set(encrypted);
+        const output = storage.subarray(0, encrypted.length);
+        assert.equal(c.cbcDecrypt(iv, ciphertext, output), input.length);
+        equal(output.subarray(0, input.length), input, 'CBC SIMD boundary and overlapping output');
+        encrypted[encrypted.length - 17] ^= 0x80; // Corrupt the known padding byte.
+        const saved = output.slice();
+        assert.equal(c.cbcDecrypt(iv, encrypted, output), -1);
+        equal(output, saved, 'CBC SIMD padding failure keeps output untouched');
+      }
+      c.destroy();
+    }
+  }
+  const invalid = createAES(bytes(16), { modules: { ...scalarModules, inverseSimd: new Uint8Array([0]) } });
+  assert.equal(invalid.simd, false); invalid.destroy();
+  assert.throws(() => createAES(bytes(16), { modules: { ...modules, inverseSimd: new Uint8Array(4097) } }));
 }
 console.log(`AES: ${checks} comparisons passed against Node crypto and SubtleCrypto (JS + Wasm)`);

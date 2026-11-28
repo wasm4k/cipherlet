@@ -72,7 +72,7 @@ try {
     capacity = capacity || Math.max(...sizes);
     if (capacity < Math.max(...sizes)) throw new Error('BENCH_CAPACITY must cover every input');
     const modules = Object.fromEntries(Object.entries(binaries).map(([k, v]) => [k, new Uint8Array(v)]));
-    const scalarModules = { ...modules }; delete scalarModules.ctrSimd;
+    const scalarModules = { ...modules }; delete scalarModules.ctrSimd; delete scalarModules.inverseSimd;
     const { fixture, supports, makeRun, verifyRun } = crypto4kCases;
     const { key, iv16, iv12, aad } = fixture(keyBits, 0, pattern);
     const libraries = Object.fromEntries(libraryNames.map(name => [name, globalThis[name]]));
@@ -109,8 +109,8 @@ try {
   if (process.env.BENCH_GATE === '1' && report.results.some(r => ['jsVsNoble', 'wasmVsAwasm'].some(k => !r.comparisons[k]?.stable || r.comparisons[k].lower95 <= 1))) process.exitCode = 1;
   if (process.env.BENCH_VARIANT_GATE === '1') {
     assert(report.simd, 'Build with --features=simd128 for the variant gate');
-    const accelerated = report.results.filter(r => r.mode !== 'cbc' && r.size >= 4096);
-    assert(accelerated.length, 'The variant gate needs bulk CTR/GCM cases');
+    const accelerated = report.results.filter(r => r.size >= 4096 && (r.mode !== 'cbc' || (modules.inverseSimd && r.direction === 'decrypt')));
+    assert(accelerated.length, 'The variant gate needs bulk CTR/GCM or accelerated CBC decryption cases');
     if (accelerated.some(r => !r.comparisons.wasmVsScalar?.stable || r.comparisons.wasmVsScalar.lower95 < 1.2)) process.exitCode = 1;
   }
 } finally { await browser.close(); server.close(); }
