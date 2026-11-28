@@ -2,20 +2,21 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { loadModules } from '../tools/modules.mjs';
+import { loadModules, loadChaChaModules } from '../tools/modules.mjs';
 const dir = process.env.CRYPTO4K_BUILD_DIR;
 assert(dir, 'Set CRYPTO4K_BUILD_DIR');
-const modules = loadModules(dir), scalarModules = { ...modules };
+const modules = loadModules(dir), scalarModules = { ...modules }, chachaModules = loadChaChaModules(dir);
 delete scalarModules.ctrSimd; delete scalarModules.inverseSimd;
 let blocked = false, allocations = 0, simdAllowed = true;
 const buffers = [], memories = [];
+const runtimeModules = {};
 function tracked(Constructor) {
   return new Proxy(Constructor, {
     construct(target, args) {
       allocations++;
       if (blocked) throw new Error('operation allocated ' + target.name);
       if (target === WebAssembly.Module && !simdAllowed &&
-          (args[0] === modules.ctrSimd || args[0] === modules.inverseSimd)) throw new Error('compiled unsupported SIMD');
+          (args[0] === modules.ctrSimd || args[0] === modules.inverseSimd || args[0] === chachaModules.chachaSimd)) throw new Error('compiled unsupported SIMD');
       const result = new target(...args);
       if (result instanceof ArrayBuffer) buffers.push(result);
       return result;
@@ -40,13 +41,16 @@ const sandbox = vm.createContext({
   Uint8Array: tracked(Uint8Array), Uint16Array: tracked(Uint16Array), Uint32Array: tracked(Uint32Array),
   ArrayBuffer: tracked(ArrayBuffer), WebAssembly: wasm,
   Promise: function () { throw new Error('Promise in runtime'); },
-  require(name) { assert.equal(name, './js.js'); return fallback; },
+  require(name) { assert(name in runtimeModules); return runtimeModules[name]; },
   module: { exports: {} }
 });
-vm.runInContext(readFileSync('src/js.js', 'utf8'), sandbox);
-const fallback = sandbox.module.exports;
-sandbox.exports = {};
-vm.runInContext(readFileSync('src/index.js', 'utf8'), sandbox);
+for (const name of ['js.js', 'chacha-js.js', 'chacha.js', 'index.js']) {
+  sandbox.module = { exports: {} };
+  vm.runInContext('(function (module, exports, require) {\n' + readFileSync('src/' + name, 'utf8') +
+    '\n}(module, module.exports, require));', sandbox);
+  runtimeModules['./' + name] = sandbox.module.exports;
+}
+sandbox.exports = runtimeModules['./index.js'];
 assert.equal(allocations, 0, 'importing code must not allocate crypto state');
 const input = new Uint8Array(65536).fill(9), iv = new Uint8Array(16), aad = new Uint8Array(20003).fill(6);
 const output = new Uint8Array(65552), plain = new Uint8Array(65552);
@@ -72,6 +76,35 @@ for (const variant of ['scalar', 'js', ...(modules.ctrSimd ? ['simd', 'unsupport
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
   assert.equal(allocations, before, 'no constructor calls during operations or destruction');
 }
+const nonce = new Uint8Array(12);
+for (const variant of ['js', 'scalar', ...(chachaModules.chachaSimd ? ['simd', 'unsupported'] : [])]) {
+  simdAllowed = variant !== 'unsupported';
+  const backend = variant === 'js' ? 'js' : 'wasm';
+  const context = sandbox.exports.createChaCha20(new Uint8Array(32), { backend,
+    modules: variant === 'scalar' ? { chacha: chachaModules.chacha } : chachaModules, capacity: input.length });
+  assert.equal(context.simd, variant === 'simd');
+  const before = allocations, cipher = output.subarray(0, input.length);
+  const savedSubarray = Uint8Array.prototype.subarray;
+  Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };
+  blocked = true;
+  try {
+    context.xor(nonce, input, output); context.xor(nonce, cipher, plain);
+    assert.deepEqual(plain.slice(0, input.length), input);
+    context.encrypt(nonce, input, output, aad);
+    assert.equal(context.decrypt(nonce, output, plain, aad), input.length);
+    output[output.length - 1] ^= 1;
+    assert.equal(context.decrypt(nonce, output, plain, aad), -1);
+    context.destroy();
+  } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
+  assert.equal(allocations, before, 'ChaCha calls allocate no buffers/views');
+}
+// The fallback must also run where neither WebAssembly nor Promise exists.
+sandbox.WebAssembly = undefined; sandbox.Promise = undefined;
+const fallbackContext = sandbox.exports.createChaCha20(new Uint8Array(32), { modules: chachaModules });
+assert.equal(fallbackContext.backend, 'js');
+blocked = true;
+try { fallbackContext.encrypt(nonce, input, output, aad); fallbackContext.destroy(); }
+finally { blocked = false; }
 for (const memory of memories) {
   assert.throws(() => memory.grow(1), RangeError);
   assert(new Uint8Array(memory.buffer).every(x => x === 0), 'destroy erases Wasm state');

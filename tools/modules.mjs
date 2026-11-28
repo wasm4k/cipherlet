@@ -10,3 +10,10 @@ export function loadModules(directory) {
   return Object.fromEntries(Object.entries(names).map(([key, file]) =>
     [key, new Uint8Array(readFileSync(resolve(directory, file + '.wasm')))]));
 }
+
+export function loadChaChaModules(directory) {
+  const manifest = JSON.parse(readFileSync(resolve(directory, 'sizes.json'), 'utf8'));
+  const modules = { chacha: new Uint8Array(readFileSync(resolve(directory, 'chacha.wasm'))) };
+  if (manifest['chacha-simd']) modules.chachaSimd = new Uint8Array(readFileSync(resolve(directory, 'chacha-simd.wasm')));
+  return modules;
+}

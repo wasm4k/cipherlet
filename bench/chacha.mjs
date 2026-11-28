@@ -1,0 +1,111 @@
+// Serial public-operation benchmarks. Use --browser for real Chromium.
+import assert from 'node:assert/strict';
+import { createCipheriv, createDecipheriv } from 'node:crypto';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { resolve, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createServer } from 'node:http';
+import lib from '../src/index.js';
+import { fixture } from './cases.mjs';
+import { runChaCha } from './chacha-cases.mjs';
+import { loadChaChaModules } from '../tools/modules.mjs';
+import { referenceMetadata } from './references.mjs';
+
+const dir = process.env.CRYPTO4K_BUILD_DIR, browserMode = process.argv.includes('--browser');
+assert(dir, 'Set CRYPTO4K_BUILD_DIR');
+const allComparisons = [
+  { name: 'jsVsNoble', baseline: 'noble', candidate: 'js' },
+  { name: 'wasmVsAwasm', baseline: 'awasm', candidate: 'wasm' },
+  { name: 'wasmVsScalar', baseline: 'scalar', candidate: 'wasm' },
+  { name: 'wasmVsNative', baseline: 'native', candidate: 'wasm' }
+];
+const selected = (process.env.BENCH_COMPARE || 'jsVsNoble,wasmVsAwasm').split(',');
+assert(selected.length && selected.every(n => allComparisons.some(c => c.name === n)), 'Unknown comparison');
+const comparisons = allComparisons.filter(c => selected.includes(c.name));
+const names = [...new Set(comparisons.flatMap(c => [c.baseline, c.candidate]))];
+assert(!browserMode || !selected.includes('wasmVsNative'), 'Node crypto is a Node-only oracle');
+const options = {
+  comparisons, samples: Number(process.env.BENCH_SAMPLES || 15), duration: Number(process.env.BENCH_MS || 100),
+  sizes: (process.env.BENCH_SIZES || '64,4096,65536,1048576').split(',').map(Number),
+  modes: (process.env.BENCH_MODES || 'xor,aead').split(','),
+  directions: (process.env.BENCH_DIRECTIONS || 'encrypt,decrypt').split(',')
+};
+assert(options.modes.every(m => ['xor', 'aead'].includes(m)) && options.directions.every(d => ['encrypt', 'decrypt'].includes(d)));
+options.capacity = Number(process.env.BENCH_CAPACITY || Math.max(...options.sizes));
+assert(options.capacity >= Math.max(...options.sizes));
+const entries = {};
+if (names.includes('noble')) entries.noble = { entry: resolve(process.env.NOBLE_CHACHA || 'references/noble-ciphers/src/chacha.ts') };
+if (names.includes('awasm')) {
+  assert(process.env.AWASM_NOBLE, 'Set AWASM_NOBLE');
+  entries.awasm = { entry: resolve(process.env.AWASM_NOBLE), backends: { xor: 'chacha20', aead: 'chacha_poly1305' } };
+}
+const references = referenceMetadata(entries), modules = loadChaChaModules(dir), vectors = {};
+for (const size of options.sizes) for (const mode of options.modes) {
+  const { key, iv12, aad, input } = fixture(256, size), iv = Buffer.alloc(16); iv.set(iv12, 4);
+  const cipher = createCipheriv(mode === 'xor' ? 'chacha20' : 'chacha20-poly1305', key, mode === 'xor' ? iv : iv12,
+    mode === 'aead' ? { authTagLength: 16 } : undefined);
+  if (mode === 'aead') cipher.setAAD(aad);
+  const chunks = [cipher.update(input), cipher.final()]; if (mode === 'aead') chunks.push(cipher.getAuthTag());
+  vectors[size + '-' + mode] = new Uint8Array(Buffer.concat(chunks));
+}
+const specifications = { js: { backend: 'js' }, wasm: { backend: 'wasm', modules },
+  scalar: { backend: 'wasm', modules: { chacha: modules.chacha } } };
+if (process.env.BENCH_VARIANT_GATE === '1') {
+  assert(modules.chachaSimd && selected.length === 1 && selected[0] === 'wasmVsScalar',
+    'Build with SIMD and select only wasmVsScalar; allocating reference calls can disturb the variant gate');
+  assert(options.sizes.some(n => n >= 4096), 'The variant gate needs bulk inputs');
+}
+let results, engine;
+if (!browserMode) {
+  const libraries = { js: lib, wasm: lib, scalar: lib };
+  for (const [name, config] of Object.entries(entries)) libraries[name] = await import(pathToFileURL(config.entry));
+  libraries.native = ({ mode, direction, key, iv, aad, source }) => {
+    const raw = Buffer.alloc(16); raw.set(iv, 4);
+    const cipher = (direction === 'encrypt' ? createCipheriv : createDecipheriv)(mode === 'xor' ? 'chacha20' : 'chacha20-poly1305',
+      key, mode === 'xor' ? raw : iv, mode === 'aead' ? { authTagLength: 16 } : undefined);
+    if (mode === 'aead') cipher.setAAD(aad);
+    if (mode === 'aead' && direction === 'decrypt') { cipher.setAuthTag(source.subarray(-16)); source = source.subarray(0, -16); }
+    const chunks = [cipher.update(source), cipher.final()];
+    if (mode === 'aead' && direction === 'encrypt') chunks.push(cipher.getAuthTag());
+    return Buffer.concat(chunks);
+  };
+  results = runChaCha(libraries, specifications, vectors, options); engine = process.version;
+} else {
+  assert(process.env.ESBUILD && process.env.PLAYWRIGHT && process.env.CHROMIUM, 'Set browser/bundler tool paths');
+  const esbuild = await import(pathToFileURL(resolve(process.env.ESBUILD)));
+  const { chromium } = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT)));
+  const resources = { '/library.js': readFileSync(join(dir, 'crypto4k.js')) };
+  for (const [name, config] of Object.entries({ ...entries, helpers: { entry: resolve('bench/chacha-cases.mjs') } })) {
+    const result = await esbuild.build({ entryPoints: [config.entry], bundle: true, format: 'iife', globalName: name, write: false });
+    resources['/' + name + '.js'] = result.outputFiles[0].text;
+  }
+  const html = '<!doctype html>' + Object.keys(resources).map(path => '<script src="' + path + '"></script>').join('');
+  const server = createServer((req, res) => {
+    res.setHeader('Content-Type', resources[req.url] ? 'text/javascript' : 'text/html'); res.end(resources[req.url] || html);
+  });
+  const tmp = join(dir, 'browser-chacha'); mkdirSync(tmp, { recursive: true });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, headless: true,
+    env: { ...process.env, TMPDIR: tmp, XDG_CONFIG_HOME: tmp, XDG_CACHE_HOME: tmp, XDG_RUNTIME_DIR: tmp } });
+  try {
+    const page = await browser.newPage(); page.on('console', message => console.log(message.text()));
+    await page.goto('http://127.0.0.1:' + server.address().port);
+    const report = await page.evaluate(({ options, bytes, vectors }) => {
+      const modules = Object.fromEntries(Object.entries(bytes).map(([k, b]) => [k, new Uint8Array(b)]));
+      for (const key of Object.keys(vectors)) {
+        const text = atob(vectors[key]), bytes = new Uint8Array(text.length);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = text.charCodeAt(i); vectors[key] = bytes;
+      }
+      return { engine: navigator.userAgent, results: helpers.runChaCha({ js: crypto4k, wasm: crypto4k, scalar: crypto4k,
+        noble: globalThis.noble, awasm: globalThis.awasm },
+        { js: { backend: 'js' }, wasm: { backend: 'wasm', modules }, scalar: { backend: 'wasm', modules: { chacha: modules.chacha } } }, vectors, options) };
+    }, { options, bytes: Object.fromEntries(Object.entries(modules).map(([k, b]) => [k, [...b]])),
+      vectors: Object.fromEntries(Object.entries(vectors).map(([k, b]) => [k, Buffer.from(b).toString('base64')])) });
+    results = report.results; engine = report.engine;
+  } finally { await browser.close(); server.close(); }
+}
+writeFileSync(join(dir, browserMode ? 'chacha-browser-benchmark.json' : 'chacha-benchmark.json'), JSON.stringify({ engine, options, references,
+  policy: 'warm public APIs; crypto-4k retains its key; caller outputs where supported; awasm AEAD and native allocate; no workers', results }, null, 2) + '\n');
+if (process.env.BENCH_GATE === '1' && results.some(row => Object.values(row.comparisons).some(c => !c.stable || c.lower95 <= 1))) process.exitCode = 1;
+if (process.env.BENCH_VARIANT_GATE === '1' && results.filter(row => row.size >= 4096)
+  .some(row => !row.comparisons.wasmVsScalar.stable || row.comparisons.wasmVsScalar.lower95 < 1.2)) process.exitCode = 1;

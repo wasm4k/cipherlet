@@ -1,6 +1,6 @@
 # crypto-4k
 
-Synchronous AES-CTR, AES-CBC and AES-GCM, with freestanding Wasm cores and a handwritten ES5 JavaScript fallback. AES-128, AES-192 and AES-256 are supported. Every Wasm module must fit in **4096 bytes**, including its data and metadata.
+Synchronous AES-CTR, AES-CBC, AES-GCM, ChaCha20 and ChaCha20-Poly1305, with freestanding Wasm cores and handwritten ES5 JavaScript fallbacks. AES-128, AES-192 and AES-256 are supported. Every Wasm module must fit in **4096 bytes**, including its data and metadata.
 
 ```js
 var createAES = require('crypto-4k').createAES;
@@ -28,6 +28,12 @@ CTR uses a 16-byte counter and an optional counter width of 1–128 bits. CBC us
 
 Use a unique GCM/CTR nonce for each message under a key; use an unpredictable CBC IV. CBC provides no authentication. AES uses secret-dependent lookup tables, so it does not provide constant-time timing guarantees. This initial implementation has automated cross-checks, but has not undergone independent cryptographic review.
 
+`createChaCha20(keyBytes, options)` accepts a 32-byte key and the same backend/capacity options, with `modules: { chacha: moduleBytes, chachaSimd: optionalBytes }`. Its `xor(nonce, input, output, counter)` implements raw IETF ChaCha20 with a 12-byte nonce and a 32-bit counter, defaulting to zero; counter overflow is rejected. `encrypt(nonce, input, output, aad)` appends a 16-byte Poly1305 tag, and `decrypt(...)` authenticates before writing plaintext, returning `-1` on failure. Use a unique nonce per key; do not reuse a key/nonce between raw stream and AEAD calls. Call `destroy()` to erase the context.
+
+The combined scalar ChaCha20/Poly1305 module is 2039 bytes. It reserves 256 bytes for state plus capacity and tag space, rounded to 64 KiB pages in either backend. The ES5 implementation uses exact 13-bit limb arithmetic without BigInt or generated C-to-JS code. Its tests use [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), Node native crypto, and an independent integer-polynomial oracle. SubtleCrypto comparisons run when the engine supports ChaCha20-Poly1305; unsupported engines still check Node-generated vectors in the browser.
+
+The optional 3224-byte `chacha-simd.wasm` processes four blocks at once and shares scalar Poly1305. Setup validates it once; unsupported or invalid bytes select scalar Wasm. `context.simd` reports selection. Inputs below 4 KiB use scalar, including per-message authentication-key generation. Repeated bulk browser comparisons exceeded the 20% retention gate for both raw stream and AEAD calls; results remain dependent on engine, size and host load.
+
 ## Development
 
 Provide Clang/LLD, Binaryen `wasm-opt`, WABT (`wasm2wat`, `wasm-validate`), Python and Node. Set `CRYPTO4K_BUILD_DIR` to a directory on a RAM disk. Tool locations can be supplied with `CLANG`, `WASM_OPT`, `WASM2WAT` and `WASM_VALIDATE`; nothing is installed into external tool directories.
@@ -35,13 +41,14 @@ Provide Clang/LLD, Binaryen `wasm-opt`, WABT (`wasm2wat`, `wasm-validate`), Pyth
 ```sh
 python3 tools/build.py --features=simd128
 node test/aes.mjs
+node test/chacha.mjs
 node test/runtime.mjs
 node bench/aes.mjs
 ```
 
 The build rejects oversized modules, function imports, start functions, stack-pointer accesses and memory growth. `--stack-first`, a zero stack size and a zero global base remove Clang's reserved prefix. The only import is fixed memory shared by the modules. Initialization is explicit; scalar state resides in Wasm locals. The 4096-byte limit is a project compatibility constraint; [Chromium raised its original synchronous compilation limit in 2023](https://chromium.googlesource.com/chromium/src/+/d1a1a8fdd9b28feaf5d3accc0578092444a1083e).
 
-Feature tuning remains open. `tools/build.py --features=simd128,bulk-memory,sign-ext` explicitly enables those extensions in Clang and Binaryen; `--help` lists the supported switches. Selecting `simd128` also builds `ctr-simd.wasm` and `inverse-simd.wasm`; the four scalar binaries are always built with SIMD disabled and audited for scalar instructions. Omit that feature for a scalar-only build. Other compiler defaults still apply. Use a separate `--out` directory on the RAM disk for each variant. Auto-vectorization stays disabled: SIMD uses explicit `wasm_simd128.h` intrinsics. Feature flags alone are not evidence of a speedup.
+Feature tuning remains open. `tools/build.py --features=simd128,bulk-memory,sign-ext` explicitly enables those extensions in Clang and Binaryen; `--help` lists the supported switches. Selecting `simd128` also builds `ctr-simd.wasm`, `inverse-simd.wasm` and `chacha-simd.wasm`; all scalar binaries are built with SIMD disabled and audited for scalar instructions. Omit that feature for a scalar-only build. Other compiler defaults still apply. Use a separate `--out` directory on the RAM disk for each variant. Auto-vectorization stays disabled: SIMD uses explicit `wasm_simd128.h` intrinsics. Feature flags alone are not evidence of a speedup.
 
 For benchmarks, set `AWASM_NOBLE` to the compiled reference's `wasm.js` and optionally `NOBLE_CIPHERS` to its AES entry. The default noble source is in `references/`. Results stay in the build directory. Benchmarks compare warmed public APIs, reuse caller outputs where supported, and state that crypto-4k retains expanded keys. Set `BENCH_GATE=1` to require a stable win over both references. `BENCH_VARIANT_GATE=1` requires a SIMD build and at least a 20% gain over scalar Wasm for measured CTR/GCM and SIMD CBC decryption inputs of 4 KiB or more. Do not generalize results across CPUs, engines, sizes or key reuse patterns. SIMD retention is supported by repeated bulk Chromium measurements; some sizes and engines still produce inconclusive samples. The overall performance gate remains open, particularly CBC encryption and JavaScript CTR cases near parity with references. See [the experiment notes](bench/experiments.md) for retained and rejected candidates.
 
@@ -53,4 +60,4 @@ Benchmarks default to deterministic pseudorandom data; `BENCH_PATTERN=repeat` se
 
 `tools/bundle.mjs` creates an ES5 browser bundle and checks syntax using external `TERSER` and `ACORN` module paths, preserving the integer backend’s `"use asm"` directive. `test/browser.mjs` uses external `PLAYWRIGHT` and `CHROMIUM` paths to check real browser execution against SubtleCrypto. `bench/browser.mjs` adds the same reference comparisons inside Chromium. Type-check `test/types.ts` with TypeScript using `--noEmit --strict --target es5 --lib es5,es2015.core,dom`. Async code exists only in development tools and independent WebCrypto tests.
 
-Keep source and concise maintenance notes tracked; keep generated binaries, reference libraries, machine details and raw measurements untracked. Add ChaCha20/Poly1305 after the AES correctness and throughput gates are stable, then evaluate legacy 3DES interoperability separately. The optional SIMD binaries cover CTR/GHASH and CBC decryption. Additional module splits and SIMD require a repeatable improvement of at least 20% in the public operation. Every SIMD variant must include a scalar fallback selected during synchronous setup. Both variants must pass the same 4096-byte and stack checks.
+Keep source and concise maintenance notes tracked; keep generated binaries, reference libraries, machine details and raw measurements untracked. Continue AES optimization alongside ChaCha20/Poly1305; evaluate legacy 3DES interoperability separately. Additional module splits and SIMD require a repeatable improvement of at least 20% in the public operation. Every SIMD variant must include a scalar fallback selected during synchronous setup. Both variants must pass the same 4096-byte and stack checks.

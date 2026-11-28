@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
+import { createRequire } from 'node:module';
+import lib from '../src/index.js';
+import { loadChaChaModules } from '../tools/modules.mjs';
+import { chachaVectors, checkChaCha } from './chacha-vectors.mjs';
+
+const modules = loadChaChaModules(process.env.CRYPTO4K_BUILD_DIR), vectors = chachaVectors();
+const checks = checkChaCha(lib, modules, vectors);
+for (const backend of ['js', 'wasm']) {
+  const key = new Uint8Array(32), nonce = new Uint8Array(12), input = new Uint8Array(65), out = new Uint8Array(81);
+  const ctx = lib.createChaCha20(key, { backend, modules, capacity: 65 });
+  ctx.xor(nonce, input.subarray(0, 64), out, 0xffffffff);
+  assert.throws(() => ctx.xor(nonce, input, out, 0xffffffff), /counter/);
+  for (const counter of [-1, 0x100000000, 1.5, NaN, Infinity]) assert.throws(() => ctx.xor(nonce, input, out, counter), /counter/);
+  assert.throws(() => ctx.xor(new Uint8Array(8), input, out), /nonce/);
+  assert.throws(() => ctx.encrypt(nonce, input, input), /capacity/);
+  assert.throws(() => ctx.xor(nonce, out, out), /capacity/);
+  out.fill(99); assert.equal(ctx.decrypt(nonce, input.subarray(0, 15), out), -1);
+  assert(out.every(x => x === 99));
+  // AAD may be larger than capacity and may overlap the caller's output.
+  const aad = new Uint8Array(10003).fill(19), expected = new Uint8Array(81);
+  ctx.encrypt(nonce, input, expected, aad); ctx.encrypt(nonce, input, aad, aad);
+  assert.deepEqual(aad.subarray(0, 81), expected);
+  ctx.destroy();
+}
+assert.throws(() => lib.createChaCha20(new Uint8Array(16)), /key/);
+assert.throws(() => lib.createChaCha20(new Uint8Array(32), { backend: 'wasm' }), /modules/);
+assert.throws(() => lib.createChaCha20(new Uint8Array(32), { backend: 'wasm', modules: { chacha: new Uint8Array(4097) } }), /size/);
+assert.throws(() => lib.createChaCha20(new Uint8Array(32), { backend: 'wasm', modules: { ...modules, chachaSimd: new Uint8Array(4097) } }), /size/);
+const invalidSimd = lib.createChaCha20(new Uint8Array(32), { backend: 'wasm', modules: { ...modules, chachaSimd: new Uint8Array([0]) } });
+assert.equal(invalidSimd.simd, false); invalidSimd.destroy();
+for (const capacity of [-1, 15, NaN, Infinity, 0x80000000]) assert.throws(() => lib.createChaCha20(new Uint8Array(32), { capacity }), /capacity/);
+
+// Independent integer-polynomial oracle probes Poly1305 reduction and carries.
+const jsCore = createRequire(import.meta.url)('../src/chacha-js.js');
+const prime = (1n << 130n) - 5n, clamp = 0x0ffffffc0ffffffc0ffffffc0fffffffn;
+function little(b) { let v = 0n; for (let i = b.length - 1; i >= 0; i--) v = (v << 8n) | BigInt(b[i]); return v; }
+for (const backend of ['js', 'wasm']) {
+  const memory = backend === 'wasm' ? new WebAssembly.Memory({ initial: 1, maximum: 1 }) : null;
+  const buffer = memory ? memory.buffer : new ArrayBuffer(65536), b = new Uint8Array(buffer);
+  const core = memory ? new WebAssembly.Instance(new WebAssembly.Module(modules.chacha), { e: { m: memory } }).exports : jsCore(buffer);
+  for (const keyByte of [0, 1, 0x7f, 0xff]) for (const messageByte of [0, 1, 0x80, 0xff]) for (const blocks of [0, 1, 2, 3, 31, 127]) {
+    const key = new Uint8Array(32).fill(keyByte), msg = new Uint8Array(blocks * 16).fill(messageByte);
+    let h = 0n, r = little(key.subarray(0, 16)) & clamp;
+    for (let p = 0; p < msg.length; p += 16) h = ((h + little(msg.subarray(p, p + 16)) + (1n << 128n)) * r) % prime;
+    let tag = (h + little(key.subarray(16))) & ((1n << 128n) - 1n);
+    b.set(key, 64); core.k(); b.set(msg, 256);
+    // Split at a block boundary to exercise state persistence.
+    const first = Math.min(msg.length, 16); core.u(256, first); core.u(256 + first, msg.length - first); core.f();
+    assert.equal(little(b.subarray(176, 192)), tag, backend + ' polynomial reduction');
+  }
+  // Probe canonical reduction exactly around p, including a carry past 2^130.
+  const words = new Uint32Array(buffer), width = backend === 'js' ? 13n : 26n;
+  const count = backend === 'js' ? 10 : 5, mask = (1n << width) - 1n;
+  for (const value of [0n, 1n, prime - 1n, prime, prime + 1n, prime + 5n, prime + 25n]) {
+    b.fill(0); let remaining = value;
+    for (let i = 0; i < count; i++) {
+      words[34 + i] = Number(i === count - 1 ? remaining : remaining & mask); remaining >>= width;
+    }
+    b.fill(255, 80, 96); core.f();
+    assert.equal(little(b.subarray(176, 192)), (value % prime + ((1n << 128n) - 1n)) & ((1n << 128n) - 1n));
+  }
+}
+// Some engines expose this newer WebCrypto algorithm; do not invent an oracle
+// where the engine lacks it. Node crypto and the RFC vectors always run above.
+let subtleChecks = 0;
+try {
+  const v = vectors[10], key = await webcrypto.subtle.importKey('raw', new Uint8Array(v.key), 'ChaCha20-Poly1305', false, ['encrypt']);
+  const result = await webcrypto.subtle.encrypt({ name: 'ChaCha20-Poly1305', iv: new Uint8Array(v.nonce), additionalData: new Uint8Array(v.aad) }, key, new Uint8Array(v.input));
+  assert.deepEqual(new Uint8Array(result), new Uint8Array(v.sealed)); subtleChecks++;
+} catch (error) { if (error.name !== 'NotSupportedError') throw error; }
+console.log(`ChaCha20/Poly1305: ${checks} API checks, 206 polynomial cases, ${subtleChecks} supported SubtleCrypto comparisons`);

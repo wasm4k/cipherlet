@@ -1,4 +1,4 @@
-import { createAES, AES, AESModules } from '../src/index';
+import { createAES, AES, AESModules, createChaCha20, ChaCha20, ChaCha20Modules } from '../src/index';
 const bytes = new Uint8Array(16);
 const modules: AESModules = { aes: bytes, inverse: bytes, ghash: bytes, ctr: bytes };
 modules.ctrSimd = bytes;
@@ -19,3 +19,16 @@ createAES(bytes, { backend: 'async' });
 cipher.ctr(bytes, bytes);
 void length;
 void simd;
+const chachaModules: ChaCha20Modules = { chacha: bytes };
+chachaModules.chachaSimd = bytes;
+const chacha: ChaCha20 = createChaCha20(new Uint8Array(32), { modules: chachaModules, capacity: 65536 });
+chacha.xor(new Uint8Array(12), bytes, bytes, 0xffffffff);
+chacha.encrypt(new Uint8Array(12), bytes, new Uint8Array(32), bytes);
+chacha.decrypt(new Uint8Array(12), new Uint8Array(32), bytes, bytes);
+chacha.destroy();
+const chachaSimd: boolean = chacha.simd;
+void chachaSimd;
+// @ts-expect-error caller output is required
+chacha.encrypt(bytes, bytes);
+// @ts-expect-error no string key encoding in the runtime
+createChaCha20('key');

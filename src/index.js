@@ -1,6 +1,7 @@
 'use strict';
 
 var jsCore = require('./js.js');
+var createChaCha20 = require('./chacha.js');
 var IV = 9184, HS = 9200, H = 9216, MASK = 9232, SCRATCH = 9248;
 
 /**
@@ -249,3 +250,4 @@ function createAES(key, options) {
 }
 
 exports.createAES = createAES;
+exports.createChaCha20 = createChaCha20;

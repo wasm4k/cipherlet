@@ -49,3 +49,30 @@ wraps Zig's crypto implementations and targets WASI; it needs a separately
 validated browser adapter before its published numbers are comparable.
 Native assembly results do not establish Wasm speed. Any adopted optimization
 still needs the 4096-byte, stack, correctness, and measured-gain gates.
+
+`node bench/chacha.mjs` compares ChaCha20 and ChaCha20-Poly1305 with noble-ciphers
+and awasm-noble; add `--browser` for Chromium. Use `BENCH_MODES=xor,aead` and the
+same size, direction, capacity and sampling settings as AES. `NOBLE_CHACHA`
+optionally selects a different noble ChaCha entry. Both implementations support
+caller outputs for raw streams; noble also accepts an AEAD output, while the
+awasm AEAD adapter allocates. `BENCH_COMPARE=wasmVsNative` adds a Node-only
+comparison including native per-message setup and output allocation. Each
+adapter is checked against native expected bytes before and after timing.
+Use `BENCH_COMPARE=wasmVsScalar BENCH_VARIANT_GATE=1` to enforce the 20% ChaCha
+SIMD retention gate for selected inputs of at least 4 KiB. Keep scalar and SIMD
+reference results distinct; optional module availability changes the outcome.
+
+Profile separately from throughput measurement. For example:
+
+```sh
+PROFILE_CIPHER=chacha PROFILE_MODE=aead PROFILE_BACKEND=js \
+  node --cpu-prof --cpu-prof-dir="$CRYPTO4K_BUILD_DIR" --trace-opt --trace-deopt \
+  bench/profile.mjs > "$CRYPTO4K_BUILD_DIR/jit.log" 2>&1
+```
+
+Use `PROFILE_CIPHER=aes` with `ctr`, `cbc` or `gcm`, or `chacha` with `xor` or
+`aead`. `PROFILE_SIZE` and `PROFILE_SECONDS` control the workload. V8's
+`--print-opt-code --print-opt-code-filter=update` can inspect Poly1305's optimized
+arithmetic. Distinguish harness/warmup deoptimizations from recurring cipher
+deoptimizations. Keep code dumps and CPU profiles in scratch; confirm any change
+with uninstrumented public-operation comparisons in both engines.

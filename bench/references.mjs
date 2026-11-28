@@ -30,7 +30,7 @@ export function referenceEntries(names) {
 
 export function referenceMetadata(entries) {
   const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
-  return Object.fromEntries(Object.entries(entries).map(([name, { entry }]) => {
+  return Object.fromEntries(Object.entries(entries).map(([name, { entry, backends }]) => {
     let dir = dirname(entry);
     while (!existsSync(join(dir, 'package.json')) && dirname(dir) !== dir) dir = dirname(dir);
     const pkg = existsSync(join(dir, 'package.json')) ? JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) : {};
@@ -40,8 +40,8 @@ export function referenceMetadata(entries) {
     if (name === 'awasm' || name === 'awasmJs') {
       const backend = name === 'awasm' ? 'wasm' : 'js';
       metadata.backendHashes = {};
-      for (const mode of ['ctr', 'cbc', 'gcm']) {
-        const file = join(dir, 'targets', backend, 'aes_' + mode + '.js');
+      for (const [mode, stem] of Object.entries(backends || { ctr: 'aes_ctr', cbc: 'aes_cbc', gcm: 'aes_gcm' })) {
+        const file = join(dir, 'targets', backend, stem + '.js');
         if (existsSync(file)) metadata.backendHashes[mode] = hash(file);
       }
     }

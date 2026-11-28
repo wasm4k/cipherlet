@@ -6,12 +6,13 @@ import { createServer } from 'node:http';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createCipheriv } from 'node:crypto';
-import { loadModules } from '../tools/modules.mjs';
+import { loadModules, loadChaChaModules } from '../tools/modules.mjs';
+import { chachaVectors, checkChaCha } from './chacha-vectors.mjs';
 
 const dir = process.env.CRYPTO4K_BUILD_DIR;
 assert(dir && process.env.PLAYWRIGHT && process.env.CHROMIUM, 'Set CRYPTO4K_BUILD_DIR, PLAYWRIGHT and CHROMIUM');
 const { chromium } = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT)));
-const modules = Object.fromEntries(Object.entries(loadModules(dir)).map(([key, bytes]) => [key, [...bytes]]));
+const modules = Object.fromEntries(Object.entries({ ...loadModules(dir), ...loadChaChaModules(dir) }).map(([key, bytes]) => [key, [...bytes]]));
 const aes192 = Object.fromEntries(['ctr', 'cbc', 'gcm'].map(mode => {
   const iv = new Uint8Array(mode === 'gcm' ? 12 : 16);
   const cipher = createCipheriv('aes-192-' + mode, new Uint8Array(24), iv);
@@ -30,7 +31,8 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, he
 try {
   const page = await browser.newPage();
   await page.goto('http://127.0.0.1:' + server.address().port);
-  const report = await page.evaluate(async ({ binaries, aes192 }) => {
+  await page.addScriptTag({ content: 'window.checkChaCha = ' + checkChaCha.toString() + ';' });
+  const report = await page.evaluate(async ({ binaries, aes192, chacha }) => {
     const modules = Object.fromEntries(Object.entries(binaries).map(([k, v]) => [k, new Uint8Array(v)]));
     const scalarModules = { ...modules }; delete scalarModules.ctrSimd; delete scalarModules.inverseSimd;
     const equal = (a, b) => { if (a.length !== b.length || !a.every((x, i) => x === b[i])) throw new Error('ciphertext mismatch'); };
@@ -91,10 +93,21 @@ try {
       equal(output, new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CTR', counter, length: 128 }, key, plain)));
       fallback.destroy(); checks++;
     }
-    return { checks, userAgent: navigator.userAgent, syncInitialization: true };
-  }, { binaries: modules, aes192 });
+    window.Promise = forbidden; WebAssembly.compile = forbidden; WebAssembly.instantiate = forbidden;
+    const chachaChecks = window.checkChaCha(crypto4k, { chacha: modules.chacha, chachaSimd: modules.chachaSimd }, chacha);
+    window.Promise = savedPromise; WebAssembly.compile = savedCompile; WebAssembly.instantiate = savedInstantiate;
+    let chachaSubtle = false;
+    try {
+      const v = chacha[10];
+      const key = await crypto.subtle.importKey('raw', new Uint8Array(v.key), 'ChaCha20-Poly1305', false, ['encrypt']);
+      equal(new Uint8Array(await crypto.subtle.encrypt({ name: 'ChaCha20-Poly1305', iv: new Uint8Array(v.nonce),
+        additionalData: new Uint8Array(v.aad) }, key, new Uint8Array(v.input))), new Uint8Array(v.sealed));
+      chachaSubtle = true;
+    } catch (error) { if (error.name !== 'NotSupportedError') throw error; }
+    return { checks, chachaChecks, chachaSubtle, userAgent: navigator.userAgent, syncInitialization: true };
+  }, { binaries: modules, aes192, chacha: chachaVectors() });
   writeFileSync(resolve(dir, 'browser-result.json'), JSON.stringify(report, null, 2) + '\n');
-  console.log(`Chromium: ${report.checks} comparisons passed; main-thread initialization is synchronous`);
+  console.log(`Chromium: ${report.checks} AES and ${report.chachaChecks} ChaCha checks passed; synchronous initialization; ChaCha SubtleCrypto: ${report.chachaSubtle}`);
 } finally {
   await browser.close(); server.close();
 }

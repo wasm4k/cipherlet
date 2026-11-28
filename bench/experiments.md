@@ -1,4 +1,4 @@
-# AES implementation experiments
+# Cipher implementation experiments
 
 Compare complete public operations against the previous implementation with
 fixed capacity, random fixtures and adjacent alternating samples. Require
@@ -18,9 +18,22 @@ samples and experimental sources belong in scratch; these notes record decisions
 | Zig AES backend behind aes-wasm | Direct backend reference measurements lost to current Wasm CTR/GCM. Published wrapper and native assembly timings do not establish compliant Wasm performance. |
 | awasm one-shot, streaming, prepared clone and generated JS | Retained as public-API benchmarks. Generated JS remains reference-only. |
 | All supported Wasm feature switches | Generated instructions matched the SIMD-only build; bulk memory added a data-count section without a throughput opportunity. Keep feature selection explicit. |
+| ChaCha direct block output | Retained in the combined 2039-byte scalar module. Avoids a temporary keystream store/reload; private memory is rounded to complete blocks and only requested bytes reach the caller. |
+| JS Poly1305 carry truncation | Retained. Thirteen-bit limbs bound each carry below 2^21. Integer truncation removes floating-point rounding instructions from V8's hot loop; independent polynomial tests cover reduction boundaries. |
+| Manual ChaCha SIMD, one block or four blocks | Retained the four-block stream accelerator at 3224 bytes, sharing scalar Poly1305. Repeated stable browser calls exceeded the 20% gate. Scalar handles small inputs and unsupported engines; the one-block vector loop handles batch tails. |
+| V8 CPU profiles and optimization traces | Cipher loops reached optimized code without recurring deoptimization in the sampled workload. Poly1305 arithmetic dominates JS AEAD; AES CBC time remains concentrated in its round function. Trace and profile overhead is excluded from performance gates. |
+| ChaCha scalar double-round loop unrolling | Two- and five-iteration unrolls fit the cap but improved complete calls by at most a few percent. Keep the smaller loop. |
+| AES output chunks reduced from 16 KiB to 4 KiB | One browser CBC sample improved at 4 KiB, but the repeat was noisy. Keep the existing AES copy path pending repeatable evidence. |
 
 Node gains do not imply browser gains. Ordinary ES5 execution remains supported
 when asm.js optimization is unavailable. Some benchmark cases were noisy and do
 not support a performance claim. The reference-wide speed requirement remains
 open; CBC encryption and JavaScript CTR still need attention. See the
 [reference guide](README.md) for upstream sources and benchmark setup policies.
+ChaCha's scalar Wasm loses to awasm-noble for bulk raw streams. Benchmark the
+optional SIMD configuration separately from its mandatory scalar fallback.
+The retained SIMD configuration won the stable Node reference comparisons at
+4 KiB. Browser reference results and later bulk repeats were mixed in stability;
+they do not close the overall performance gate. Longer sampling cannot fix a
+loaded or stalled browser host. Preserve unsuccessful runs rather than selecting
+only favorable reports.
