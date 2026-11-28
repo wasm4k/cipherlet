@@ -1,0 +1,206 @@
+'use strict';
+
+var jsCore = require('./js.js');
+var IV = 9184, HS = 9200, H = 9216, MASK = 9232, SCRATCH = 9248;
+
+/**
+ * Create a reusable AES key context. All setup is synchronous and explicit.
+ * Allocation occurs only here; successful operations write to caller-owned outputs.
+ * @param {Uint8Array} key A 16-, 24-, or 32-byte AES key; copied during setup.
+ * @param {import('./index').AESOptions} [options] Backend, binary modules and fixed capacity.
+ * @returns {import('./index').AES} Prepared AES context; call destroy() after use.
+ */
+function createAES(key, options) {
+  options = options || {};
+  if (!(key instanceof Uint8Array) || (key.length !== 16 && key.length !== 24 && key.length !== 32)) throw new Error('AES key length');
+  var capacity = options.capacity === undefined ? 65536 : options.capacity;
+  if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 0x7ffe0000 - 1123392) throw new Error('capacity');
+  var backend = options.backend || 'auto', modules = options.modules;
+  if (backend !== 'auto' && backend !== 'wasm' && backend !== 'js') throw new Error('backend');
+  var useWasm = backend !== 'js' && modules && typeof WebAssembly === 'object';
+  var DATA = useWasm ? 74816 : 1123392;
+  var memory, buffer, core, enc, dec, gh, ctr, pages = Math.ceil((DATA + capacity + 16) / 65536);
+  var nr = key.length / 4 + 6, dead = false;
+  function instance(bytes) {
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength > 4096) throw new Error('Wasm module size');
+    return new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { m: memory } }).exports;
+  }
+  if (useWasm) {
+    // Exact initial/maximum limits: the backing store can never grow.
+    memory = new WebAssembly.Memory({ initial: pages, maximum: pages });
+    enc = instance(modules.aes); dec = instance(modules.inverse); gh = instance(modules.ghash);
+    if (modules.ctr) ctr = instance(modules.ctr);
+    core = { t: enc.t, k: enc.k, r: run, d: dec.r, h: gh.k, u: gh.u };
+    backend = 'wasm'; buffer = memory.buffer;
+  } else {
+    if (backend === 'wasm') throw new Error('Wasm modules required');
+    backend = 'js'; buffer = new ArrayBuffer(pages * 65536); core = jsCore(buffer);
+  }
+  var b = new Uint8Array(buffer), words = new Uint32Array(buffer);
+  var payload = new Uint8Array(buffer, DATA, capacity);
+  function run(p, n, rounds, mode, bits) {
+    if (ctr && mode === 1 && n >= 32) ctr.r(p, n, rounds, bits);
+    else enc.r(p, n, rounds, mode, bits);
+  }
+  // Wasm and this fixed-buffer JS backend use little-endian words.
+  words[SCRATCH / 4] = 1;
+  if (b[SCRATCH] !== 1) throw new Error('little-endian host required');
+  words[SCRATCH / 4] = 0;
+  core.t();
+  if (dec) dec.t();
+  b.set(key, 8704); core.k(key.length / 4);
+  if (dec) dec.k(nr);
+  core.r(H, 16, nr, 0, 128); core.h();
+
+  function ready(n, out, needed) {
+    if (dead) throw new Error('destroyed');
+    if (n > capacity || out.length < needed) throw new Error('capacity');
+    // Internal memory is never a legal public input/output: it contains key material.
+    if (out.buffer === buffer) throw new Error('internal buffer');
+  }
+  function external(input) { if (input.buffer === buffer) throw new Error('internal buffer'); }
+  function iv16(iv) {
+    if (iv.length !== 16) throw new Error('IV length');
+    external(iv); b.set(iv, IV);
+  }
+  function copyOut(out, n) {
+    var i = 0, p;
+    if (n >= capacity) { out.set(payload); i = capacity; }
+    for (; i + 8 <= n; i += 8) {
+      p = DATA + i;
+      out[i] = b[p]; out[i + 1] = b[p + 1]; out[i + 2] = b[p + 2]; out[i + 3] = b[p + 3];
+      out[i + 4] = b[p + 4]; out[i + 5] = b[p + 5]; out[i + 6] = b[p + 6]; out[i + 7] = b[p + 7];
+    }
+    for (; i < n; i++) out[i] = b[DATA + i];
+    return n;
+  }
+  function clear(p, n) { for (var i = p; i < p + n; i++) b[i] = 0; }
+  function resetHash() { words[HS / 4] = words[HS / 4 + 1] = words[HS / 4 + 2] = words[HS / 4 + 3] = 0; }
+  function length64(at, bytes) {
+    var hi = Math.floor(bytes / 536870912), lo = (bytes * 8) >>> 0;
+    b[at] = hi >>> 24; b[at + 1] = hi >>> 16; b[at + 2] = hi >>> 8; b[at + 3] = hi;
+    b[at + 4] = lo >>> 24; b[at + 5] = lo >>> 16; b[at + 6] = lo >>> 8; b[at + 7] = lo;
+  }
+  function hashInput(input) {
+    external(input);
+    // Full chunks are multiples of 16, so only the final chunk is padded.
+    var chunk = capacity - capacity % 16, pos, n, i;
+    for (pos = 0; pos < input.length; pos += chunk) {
+      n = Math.min(chunk, input.length - pos);
+      for (i = 0; i < n; i++) b[DATA + i] = input[pos + i];
+      core.u(DATA, n);
+    }
+  }
+  function gcmStart(iv, aad) {
+    if (!iv.length) throw new Error('IV length');
+    external(iv); clear(IV, 16); resetHash();
+    if (iv.length === 12) { b.set(iv, IV); b[IV + 15] = 1; }
+    else {
+      hashInput(iv); clear(SCRATCH, 16); length64(SCRATCH + 8, iv.length); core.u(SCRATCH, 16);
+      for (var i = 0; i < 16; i++) b[IV + i] = b[HS + i];
+      resetHash();
+    }
+    for (var j = 0; j < 16; j++) b[MASK + j] = b[IV + j];
+    core.r(MASK, 16, nr, 0, 128);
+    for (j = IV + 15; j >= IV + 12; j--) { b[j] = (b[j] + 1) & 255; if (b[j]) break; }
+    if (aad) hashInput(aad);
+  }
+  function gcmFinish(aad, n) {
+    length64(SCRATCH, aad ? aad.length : 0); length64(SCRATCH + 8, n); core.u(SCRATCH, 16);
+  }
+  function tagBytes(bits) {
+    if (bits === undefined) return 16;
+    if (bits !== 32 && bits !== 64 && bits !== 96 && bits !== 104 && bits !== 112 && bits !== 120 && bits !== 128) throw new Error('tag length');
+    return bits / 8;
+  }
+
+  return {
+    backend: backend,
+    capacity: capacity,
+    /**
+     * Encrypt or decrypt AES-CTR. The rightmost counterBits bits wrap as in WebCrypto.
+     * @param {Uint8Array} counter A 16-byte counter, left unchanged.
+     * @param {Uint8Array} input Raw input bytes; arbitrary external overlap with output is supported.
+     * @param {Uint8Array} output Destination of at least input.length bytes.
+     * @param {number} [counterBits=128] Counter width, 1 through 128.
+     * @returns {number} Bytes written. Rejects any operation that would repeat a counter.
+     */
+    ctr: function (counter, input, output, counterBits) {
+      var bits = counterBits === undefined ? 128 : counterBits, n = input.length;
+      ready(n, output, n); external(input);
+      if (bits !== (bits | 0) || bits < 1 || bits > 128 || (bits < 32 && Math.ceil(n / 16) > Math.pow(2, bits))) throw new Error('counter length');
+      iv16(counter); b.set(input, DATA); core.r(DATA, n, nr, 1, bits);
+      return copyOut(output, n);
+    },
+    /**
+     * Encrypt AES-CBC with WebCrypto-compatible PKCS#7 padding.
+     * @param {Uint8Array} iv A 16-byte unpredictable IV.
+     * @param {Uint8Array} input Plaintext bytes.
+     * @param {Uint8Array} output Destination of at least (floor(input.length/16)+1)*16 bytes.
+     * @returns {number} Padded ciphertext length.
+     */
+    cbcEncrypt: function (iv, input, output) {
+      var n = input.length, pad = 16 - n % 16, i;
+      ready(n, output, n + pad); external(input); iv16(iv); b.set(input, DATA);
+      for (i = 0; i < pad; i++) b[DATA + n + i] = pad;
+      core.r(DATA, n + pad, nr, 2, 128);
+      return copyOut(output, n + pad);
+    },
+    /**
+     * Decrypt AES-CBC and validate/remove PKCS#7 padding before writing output.
+     * @param {Uint8Array} iv The 16-byte IV.
+     * @param {Uint8Array} input Nonempty ciphertext with length divisible by 16.
+     * @param {Uint8Array} output Destination of at least input.length bytes.
+     * @returns {number} Plaintext length, or -1 on invalid padding; output is untouched on failure.
+     */
+    cbcDecrypt: function (iv, input, output) {
+      var n = input.length, pad, bad, i;
+      ready(n - 16, output, n); external(input);
+      if (!n || n % 16 || n > capacity + 16) throw new Error('CBC length');
+      iv16(iv); b.set(input, DATA); core.d(DATA, n, nr);
+      pad = b[DATA + n - 1]; bad = (pad < 1 || pad > 16) ? 1 : 0;
+      for (i = 1; i <= 16; i++) bad |= (b[DATA + n - i] ^ pad) & -(i <= pad);
+      if (bad) { clear(DATA, n); return -1; }
+      return copyOut(output, n - pad);
+    },
+    /**
+     * Encrypt AES-GCM and append its authentication tag, as in SubtleCrypto.
+     * @param {Uint8Array} iv Unique nonce for this key; 12 bytes recommended.
+     * @param {Uint8Array} input Plaintext bytes.
+     * @param {Uint8Array} output Destination for ciphertext followed by tag.
+     * @param {Uint8Array} [aad] Additional authenticated bytes.
+     * @param {number} [tagLength=128] Tag size in bits: 32, 64, 96, 104, 112, 120, or 128.
+     * @returns {number} Ciphertext plus tag length.
+     */
+    gcmEncrypt: function (iv, input, output, aad, tagLength) {
+      var t = tagBytes(tagLength), n = input.length, i;
+      ready(n, output, n + t); external(input); gcmStart(iv, aad);
+      b.set(input, DATA); core.r(DATA, n, nr, 1, 32); core.u(DATA, n); gcmFinish(aad, n);
+      copyOut(output, n);
+      for (i = 0; i < t; i++) output[n + i] = b[HS + i] ^ b[MASK + i];
+      return n + t;
+    },
+    /**
+     * Authenticate AES-GCM before decrypting or exposing any plaintext.
+     * @param {Uint8Array} iv Nonce used for encryption.
+     * @param {Uint8Array} input Ciphertext followed by its tag.
+     * @param {Uint8Array} output Destination of at least input.length minus tag bytes.
+     * @param {Uint8Array} [aad] Additional authenticated bytes.
+     * @param {number} [tagLength=128] Tag length in bits, matching encryption.
+     * @returns {number} Plaintext length, or -1 on authentication failure; output is untouched on failure.
+     */
+    gcmDecrypt: function (iv, input, output, aad, tagLength) {
+      var t = tagBytes(tagLength), n = input.length - t, bad = 0, i;
+      ready(Math.max(n, 0), output, Math.max(n, 0)); external(input);
+      if (n < 0) return -1;
+      gcmStart(iv, aad); b.set(input, DATA); core.u(DATA, n); gcmFinish(aad, n);
+      for (i = 0; i < t; i++) bad |= input[n + i] ^ b[HS + i] ^ b[MASK + i];
+      if (bad) return -1;
+      core.r(DATA, n, nr, 1, 32); return copyOut(output, n);
+    },
+    /** Erase the context's complete fixed buffer and permanently disable its operations. @returns {void} */
+    destroy: function () { clear(0, b.length); dead = true; }
+  };
+}
+
+exports.createAES = createAES;

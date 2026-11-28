@@ -1,0 +1,81 @@
+// Browser-only harness uses async WebCrypto as an independent oracle. The
+// library, its initialization and all calls under test remain synchronous.
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { resolve, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createCipheriv } from 'node:crypto';
+
+const dir = process.env.CRYPTO4K_BUILD_DIR;
+assert(dir && process.env.PLAYWRIGHT && process.env.CHROMIUM, 'Set CRYPTO4K_BUILD_DIR, PLAYWRIGHT and CHROMIUM');
+const { chromium } = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT)));
+const modules = Object.fromEntries(['aes', 'inverse', 'ctr', 'ghash'].map(n => [n, [...readFileSync(resolve(dir, n + '.wasm'))]]));
+const aes192 = Object.fromEntries(['ctr', 'cbc', 'gcm'].map(mode => {
+  const iv = new Uint8Array(mode === 'gcm' ? 12 : 16);
+  const cipher = createCipheriv('aes-192-' + mode, new Uint8Array(24), iv);
+  const out = Buffer.concat([cipher.update(new Uint8Array(17)), cipher.final()]);
+  return [mode, [...(mode === 'gcm' ? Buffer.concat([out, cipher.getAuthTag()]) : out)]];
+}));
+const tmp = join(dir, 'browser'); mkdirSync(tmp, { recursive: true });
+const server = createServer((req, res) => {
+  res.setHeader('Content-Type', req.url === '/crypto4k.js' ? 'text/javascript' : 'text/html');
+  res.end(req.url === '/crypto4k.js' ? readFileSync(resolve(dir, 'crypto4k.js')) : '<!doctype html><script src="/crypto4k.js"></script>');
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, headless: true,
+  env: { ...process.env, TMPDIR: tmp, XDG_CONFIG_HOME: tmp, XDG_CACHE_HOME: tmp, XDG_RUNTIME_DIR: tmp } });
+try {
+  const page = await browser.newPage();
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const report = await page.evaluate(async ({ binaries, aes192 }) => {
+    const modules = Object.fromEntries(Object.entries(binaries).map(([k, v]) => [k, new Uint8Array(v)]));
+    const equal = (a, b) => { if (a.length !== b.length || !a.every((x, i) => x === b[i])) throw new Error('ciphertext mismatch'); };
+    let checks = 0;
+    // Fail if crypto setup or cipher calls touch any asynchronous API.
+    const savedPromise = window.Promise, savedCompile = WebAssembly.compile, savedInstantiate = WebAssembly.instantiate;
+    const forbidden = () => { throw new Error('asynchronous library initialization'); };
+    for (const backend of ['wasm', 'js']) {
+      // Chromium SubtleCrypto omits AES-192; check it against Node-generated vectors.
+      const ctx192 = crypto4k.createAES(new Uint8Array(24), { backend, modules });
+      for (const mode of ['ctr', 'cbc', 'gcm']) {
+        const out = new Uint8Array(aes192[mode].length), iv = new Uint8Array(mode === 'gcm' ? 12 : 16), input = new Uint8Array(17);
+        if (mode === 'ctr') ctx192.ctr(iv, input, out);
+        else if (mode === 'cbc') ctx192.cbcEncrypt(iv, input, out);
+        else ctx192.gcmEncrypt(iv, input, out);
+        equal(out, new Uint8Array(aes192[mode])); checks++;
+      }
+      ctx192.destroy();
+      for (const keySize of [16, 32]) {
+        const key = crypto.getRandomValues(new Uint8Array(keySize));
+        window.Promise = forbidden; WebAssembly.compile = forbidden; WebAssembly.instantiate = forbidden;
+        const ctx = crypto4k.createAES(key, { backend, modules, capacity: 65536 });
+        window.Promise = savedPromise; WebAssembly.compile = savedCompile; WebAssembly.instantiate = savedInstantiate;
+        if (ctx.backend !== backend) throw new Error('unexpected backend');
+        for (const size of [0, 1, 15, 16, 17, 1024, 65536]) {
+          const input = crypto.getRandomValues(new Uint8Array(size)), iv = crypto.getRandomValues(new Uint8Array(16));
+          const aad = crypto.getRandomValues(new Uint8Array(31));
+          for (const mode of ['ctr', 'cbc', 'gcm']) {
+            const algorithm = mode === 'ctr' ? { name: 'AES-CTR', counter: iv, length: 128 } : mode === 'cbc' ? { name: 'AES-CBC', iv } : { name: 'AES-GCM', iv: iv.subarray(0, 12), additionalData: aad };
+            const imported = await crypto.subtle.importKey('raw', key, algorithm.name, false, ['encrypt', 'decrypt']);
+            const expected = new Uint8Array(await crypto.subtle.encrypt(algorithm, imported, input));
+            const out = new Uint8Array(expected.length), plain = new Uint8Array(mode === 'cbc' ? expected.length : input.length);
+            window.Promise = forbidden; WebAssembly.compile = forbidden; WebAssembly.instantiate = forbidden;
+            const n = mode === 'ctr' ? ctx.ctr(iv, input, out) : mode === 'cbc' ? ctx.cbcEncrypt(iv, input, out) : ctx.gcmEncrypt(algorithm.iv, input, out, aad);
+            const p = mode === 'ctr' ? ctx.ctr(iv, out, plain) : mode === 'cbc' ? ctx.cbcDecrypt(iv, out, plain) : ctx.gcmDecrypt(algorithm.iv, out, plain, aad);
+            window.Promise = savedPromise; WebAssembly.compile = savedCompile; WebAssembly.instantiate = savedInstantiate;
+            equal(out.subarray(0, n), expected); equal(plain.subarray(0, p), input);
+            equal(new Uint8Array(await crypto.subtle.decrypt(algorithm, imported, out)), input); checks += 3;
+            if (mode === 'gcm') { out[out.length - 1] ^= 1; plain.fill(0x5a); if (ctx.gcmDecrypt(algorithm.iv, out, plain, aad) !== -1 || !plain.every(x => x === 0x5a)) throw new Error('authentication failure'); checks++; }
+          }
+        }
+        ctx.destroy();
+      }
+    }
+    return { checks, userAgent: navigator.userAgent, syncInitialization: true };
+  }, { binaries: modules, aes192 });
+  writeFileSync(resolve(dir, 'browser-result.json'), JSON.stringify(report, null, 2) + '\n');
+  console.log(`Chromium: ${report.checks} comparisons passed; main-thread initialization is synchronous`);
+} finally {
+  await browser.close(); server.close();
+}

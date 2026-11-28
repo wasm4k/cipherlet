@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Build into an explicitly selected scratch directory and audit final modules."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run(*args):
+    result = subprocess.run(args, text=True, capture_output=True)
+    if result.returncode:
+        raise RuntimeError(result.stderr or result.stdout)
+    return result.stdout
+
+
+def audit(path):
+    data = path.read_bytes()
+    if len(data) > 4096:
+        raise RuntimeError(f"{path.name}: {len(data)} bytes exceeds 4096")
+    wat = run(os.environ.get("WASM2WAT", "wasm2wat"), str(path))
+    path.with_suffix(".wat").write_text(wat)
+    for pattern in [r"\(start\b", r"\bmemory\.grow\b", r"\bglobal\.(get|set)\b",
+                    r"\bcall_indirect\b", r"__stack_pointer", r"_initialize", r"_start",
+                    r"malloc|memcpy|memset|__wasm_call_ctors"]:
+        if re.search(pattern, wat):
+            raise RuntimeError(f"{path.name}: forbidden structure: {pattern}")
+    imports = [s.strip() for s in wat.splitlines() if "(import " in s]
+    if len(imports) != 1 or '(import "e" "m" (memory ' not in imports[0]:
+        raise RuntimeError(f"{path.name}: expected only shared memory import, got {imports}")
+    if re.search(r"\(data .*\(i32.const (?!0\))", wat):
+        raise RuntimeError(f"{path.name}: unexpected data prefix")
+    run(os.environ.get("WASM_VALIDATE", "wasm-validate"), str(path))
+    return {"bytes": len(data), "stack": 0, "functionImports": 0, "start": False}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", default=os.environ.get("CRYPTO4K_BUILD_DIR"))
+    parser.add_argument("--opt", default="-O3", choices=["-O3", "-Os", "-Oz"])
+    args = parser.parse_args()
+    if not args.out:
+        parser.error("set CRYPTO4K_BUILD_DIR to a RAM disk build directory")
+    out = Path(args.out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    env_tmp = out / "tmp"
+    env_tmp.mkdir(exist_ok=True)
+    os.environ["TMPDIR"] = str(env_tmp)
+    report = {}
+    for name in ["aes", "inverse", "ctr", "ghash"]:
+        raw, final = out / (name + ".raw.wasm"), out / (name + ".wasm")
+        run(os.environ.get("CLANG", "clang"), "--target=wasm32-unknown-unknown", args.opt,
+            "-std=c11", "-ffreestanding", "-nostdlib", "-fno-builtin", "-fno-stack-protector",
+            "-fno-delete-null-pointer-checks", "-fno-strict-aliasing", "-fvisibility=hidden",
+            "-fno-vectorize", "-fno-slp-vectorize", "-Wall", "-Wextra", "-Werror",
+            "-Wl,--no-entry", "-Xlinker", "--import-memory=e,m", "-Wl,-z,stack-size=0",
+            "-Wl,--stack-first", "-Wl,--global-base=0", "-Wl,--initial-memory=0", "-Wl,--max-memory=2147483648",
+            "-Wl,--strip-all", str(ROOT / "wasm" / (name + ".c")), "-o", str(raw))
+        run(os.environ.get("WASM_OPT", "wasm-opt"), str(raw), "-O3", "--strip-debug",
+            "--strip-producers", "--vacuum", "-o", str(final))
+        report[name] = audit(final)
+        print(f"{name}: {report[name]['bytes']} / 4096 bytes; structural audit passed")
+    (out / "sizes.json").write_text(json.dumps(report, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

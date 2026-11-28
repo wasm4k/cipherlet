@@ -1,0 +1,15 @@
+{
+  "name": "crypto-4k",
+  "version": "0.0.1",
+  "description": "Small freestanding synchronous WebAssembly ciphers with an ES5 fallback",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "files": ["src", "dist", "README.md", "LICENSE", "NOTICE"],
+  "scripts": {
+    "build": "python3 tools/build.py",
+    "test": "node test/aes.mjs",
+    "bench": "node bench/aes.mjs"
+  },
+  "license": "MIT",
+  "private": true
+}

@@ -1,0 +1,30 @@
+.local/
+references/
+dist/
+target/
+*.o
+*.a
+*.lib
+*.dll
+*.exe
+/build/
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+
+# Local build output
+*.log
+
+# Generated dependencies and reports
+node_modules/
+coverage/
+*.wasm
+*.wat
+*.map
+__pycache__/
+.codex/
+codex.sh
+AGENTS.md

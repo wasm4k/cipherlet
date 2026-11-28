@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import { createCipheriv, createDecipheriv, webcrypto } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import lib from '../src/index.js';
+
+const directory = process.env.CRYPTO4K_BUILD_DIR;
+assert(directory, 'Set CRYPTO4K_BUILD_DIR to the audited build directory');
+const modules = Object.fromEntries(['aes', 'inverse', 'ctr', 'ghash'].map(n => [n, new Uint8Array(readFileSync(resolve(directory, n + '.wasm')))]));
+const { createAES } = lib;
+const hex = s => new Uint8Array(Buffer.from(s, 'hex'));
+let seed = 0x19ac04, checks = 0;
+function bytes(n, offset = 1) {
+  const result = new Uint8Array(n + offset + 3).subarray(offset, offset + n);
+  for (let i = 0; i < n; i++) { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; result[i] = seed; }
+  return result;
+}
+function equal(a, b, message) { assert.deepEqual(new Uint8Array(a), new Uint8Array(b), message); checks++; }
+function native(mode, key, iv, input, aad, tagLength = 128) {
+  const c = createCipheriv('aes-' + key.length * 8 + '-' + mode, key, iv, mode === 'gcm' ? { authTagLength: tagLength / 8 } : undefined);
+  if (aad) c.setAAD(aad);
+  const out = Buffer.concat([c.update(input), c.final()]);
+  return mode === 'gcm' ? Buffer.concat([out, c.getAuthTag()]) : out;
+}
+function nativeCTR(key, iv, input, bits) {
+  // Independent block reference: Node AES-ECB plus a BigInt bit-width counter.
+  const mask = (1n << BigInt(bits)) - 1n, counter = BigInt('0x' + Buffer.from(iv).toString('hex'));
+  const out = new Uint8Array(input.length);
+  for (let i = 0; i < input.length; i += 16) {
+    const value = (counter & ~mask) | ((counter + BigInt(i / 16)) & mask);
+    const c = createCipheriv('aes-' + key.length * 8 + '-ecb', key, null); c.setAutoPadding(false);
+    const block = c.update(Buffer.from(value.toString(16).padStart(32, '0'), 'hex'));
+    for (let j = 0; j < Math.min(16, input.length - i); j++) out[i + j] = input[i + j] ^ block[j];
+  }
+  return out;
+}
+for (const value of Object.values(modules)) {
+  assert(value.length <= 4096);
+  const mod = new WebAssembly.Module(value);
+  assert.deepEqual(WebAssembly.Module.imports(mod), [{ module: 'e', name: 'm', kind: 'memory' }]);
+}
+
+for (const backend of ['js', 'wasm']) {
+  for (const keySize of [16, 24, 32]) {
+    const key = bytes(keySize), keyCopy = key.slice(), c = createAES(key, { backend, modules });
+    assert.equal(c.backend, backend);
+    for (const n of [0, 1, 2, 15, 16, 17, 31, 32, 63, 128, 255, 1025, 65536]) {
+      const input = bytes(n), original = input.slice(), iv = bytes(16), ivCopy = iv.slice(), aad = bytes(n % 33);
+      for (const mode of ['ctr', 'cbc', 'gcm']) {
+        const nonce = mode === 'gcm' ? iv.subarray(0, 12) : iv;
+        const expected = native(mode, key, nonce, input, mode === 'gcm' ? aad : undefined);
+        const output = bytes(expected.length + 7), suffix = output.slice(expected.length);
+        const written = mode === 'ctr' ? c.ctr(iv, input, output) : mode === 'cbc' ? c.cbcEncrypt(iv, input, output) : c.gcmEncrypt(nonce, input, output, aad);
+        assert.equal(written, expected.length); equal(output.subarray(0, written), expected, `${backend}/${keySize}/${mode}/${n}`);
+        equal(output.subarray(written), suffix, 'output suffix');
+        const plaintext = bytes(mode === 'cbc' ? expected.length : n);
+        const opened = mode === 'ctr' ? c.ctr(iv, expected, plaintext) : mode === 'cbc' ? c.cbcDecrypt(iv, expected, plaintext) : c.gcmDecrypt(nonce, expected, plaintext, aad);
+        assert.equal(opened, n); equal(plaintext.subarray(0, n), input, 'round trip');
+        const algo = mode === 'ctr' ? { name: 'AES-CTR', counter: iv, length: 128 } : mode === 'cbc' ? { name: 'AES-CBC', iv } : { name: 'AES-GCM', iv: nonce, additionalData: aad, tagLength: 128 };
+        const wcKey = await webcrypto.subtle.importKey('raw', key, algo.name, false, ['encrypt', 'decrypt']);
+        equal(new Uint8Array(await webcrypto.subtle.encrypt(algo, wcKey, input)), expected, 'SubtleCrypto encrypt');
+        equal(new Uint8Array(await webcrypto.subtle.decrypt(algo, wcKey, expected)), input, 'SubtleCrypto decrypt');
+      }
+      equal(input, original, 'input unchanged'); equal(iv, ivCopy, 'IV unchanged');
+    }
+    for (const bits of [1, 2, 7, 8, 9, 31, 32, 33, 63, 64, 65, 95, 96, 127, 128]) {
+      const input = bytes(bits === 1 ? 32 : 49), iv = new Uint8Array(16).fill(255), out = bytes(input.length);
+      iv[0] = 0xa9;
+      c.ctr(iv, input, out, bits); equal(out, nativeCTR(key, iv, input, bits), `CTR wrap ${bits}`);
+      const algo = { name: 'AES-CTR', counter: iv, length: bits };
+      const k = await webcrypto.subtle.importKey('raw', key, algo.name, false, ['encrypt']);
+      equal(out, new Uint8Array(await webcrypto.subtle.encrypt(algo, k, input)), 'SubtleCrypto CTR widths');
+    }
+    for (const ivSize of [1, 8, 12, 16, 31, 65]) {
+      for (const tagLength of [32, 64, 96, 104, 112, 120, 128]) {
+        const iv = bytes(ivSize), input = bytes(37), aad = bytes(43), out = bytes(37 + tagLength / 8), dec = bytes(37);
+        c.gcmEncrypt(iv, input, out, aad, tagLength);
+        equal(out, native('gcm', key, iv, input, aad, tagLength), 'GCM IV/tag sizes');
+        assert.equal(c.gcmDecrypt(iv, out, dec, aad, tagLength), 37); equal(dec, input);
+        if (ivSize >= 12) {
+          const algo = { name: 'AES-GCM', iv, additionalData: aad, tagLength };
+          const k = await webcrypto.subtle.importKey('raw', key, algo.name, false, ['encrypt']);
+          equal(out, new Uint8Array(await webcrypto.subtle.encrypt(algo, k, input)), 'SubtleCrypto GCM sizes');
+        }
+        const untouched = dec.slice();
+        for (const index of [0, 36, out.length - 1]) {
+          out[index] ^= 1; assert.equal(c.gcmDecrypt(iv, out, dec, aad, tagLength), -1); equal(dec, untouched, 'no unauthenticated plaintext'); out[index] ^= 1;
+        }
+        aad[0] ^= 1; assert.equal(c.gcmDecrypt(iv, out, dec, aad, tagLength), -1); equal(dec, untouched);
+        aad[0] ^= 1; iv[0] ^= 1; assert.equal(c.gcmDecrypt(iv, out, dec, aad, tagLength), -1); equal(dec, untouched);
+      }
+    }
+    // Arbitrary overlap works because each operation stages inputs before writing output.
+    for (const mode of ['ctr', 'cbc', 'gcm']) {
+      for (const shift of [-3, 0, 5]) {
+        const storage = bytes(96), input = storage.subarray(8, 45), original = input.slice(), iv = bytes(16);
+        const output = storage.subarray(8 + shift, 8 + shift + (mode === 'cbc' ? 48 : mode === 'gcm' ? 53 : 37));
+        const n = mode === 'ctr' ? c.ctr(iv, input, output) : mode === 'cbc' ? c.cbcEncrypt(iv, input, output) : c.gcmEncrypt(iv, input, output);
+        equal(output.subarray(0, n), native(mode, key, iv, original), 'overlapping input/output');
+      }
+    }
+    const iv = bytes(16), ciphertext = native('cbc', key, iv, bytes(16)), out = bytes(ciphertext.length), untouched = out.slice();
+    ciphertext[15] ^= 16; assert.equal(c.cbcDecrypt(iv, ciphertext, out), -1); equal(out, untouched, 'CBC bad padding');
+    equal(key, keyCopy, 'key unchanged');
+    assert.throws(() => c.ctr(iv, bytes(33), bytes(33), 1));
+    assert.throws(() => c.ctr(iv, bytes(1), bytes(1), 0));
+    assert.throws(() => c.ctr(iv, bytes(1), bytes(1), 129));
+    assert.throws(() => c.ctr(iv, bytes(1), bytes(0)));
+    assert.throws(() => c.ctr(iv, bytes(65537), bytes(65537)));
+    assert.throws(() => c.cbcDecrypt(iv, bytes(15), bytes(15)));
+    assert.throws(() => c.gcmEncrypt(bytes(0), bytes(0), bytes(16)));
+    assert.throws(() => c.gcmEncrypt(bytes(12), bytes(0), bytes(16), undefined, 40));
+    c.destroy(); c.destroy(); assert.throws(() => c.ctr(iv, bytes(0), bytes(0)));
+  }
+  // Published zero-key AES-GCM vector, including independent authentication tag.
+  const c = createAES(new Uint8Array(16), { backend, modules, capacity: 17 }), out = new Uint8Array(32);
+  c.gcmEncrypt(new Uint8Array(12), new Uint8Array(16), out);
+  equal(out, hex('0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf'));
+  const aad = bytes(1001), data = bytes(17), iv = bytes(63), output = bytes(33);
+  c.gcmEncrypt(iv, data, output, aad); equal(output, native('gcm', new Uint8Array(16), iv, data, aad), 'chunked AAD/IV');
+  c.destroy();
+}
+assert.throws(() => createAES(bytes(15)));
+assert.throws(() => createAES(bytes(16), { capacity: 0 }));
+assert.throws(() => createAES(bytes(16), { backend: 'wasm' }));
+assert.equal(createAES(bytes(16)).backend, 'js');
+assert.equal(createAES(bytes(16), { modules }).backend, 'wasm');
+console.log(`AES: ${checks} comparisons passed against Node crypto and SubtleCrypto (JS + Wasm)`);
