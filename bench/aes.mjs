@@ -16,7 +16,9 @@ const awasm = await import(pathToFileURL(resolve(process.env.AWASM_NOBLE)));
 const modules = Object.fromEntries(['aes', 'inverse', 'ctr', 'ghash'].map(n => [n, new Uint8Array(readFileSync(resolve(dir, n + '.wasm')))]));
 const samples = Number(process.env.BENCH_SAMPLES || 5), duration = Number(process.env.BENCH_MS || 25);
 const sizes = (process.env.BENCH_SIZES || '16,1024,16384,65536,1048576').split(',').map(Number);
-const key = new Uint8Array(32).fill(37), iv16 = new Uint8Array(16).fill(81), iv12 = iv16.subarray(0, 12), aad = new Uint8Array(32).fill(7);
+const keyBits = Number(process.env.BENCH_KEY_BITS || 256);
+assert([128, 192, 256].includes(keyBits), 'BENCH_KEY_BITS must be 128, 192, or 256');
+const key = new Uint8Array(keyBits / 8).fill(37), iv16 = new Uint8Array(16).fill(81), iv12 = iv16.subarray(0, 12), aad = new Uint8Array(32).fill(7);
 const contexts = Object.fromEntries(['js', 'wasm'].map(backend => [backend, lib.createAES(key, { backend, modules, capacity: Math.max(...sizes) })]));
 function measure(fn) {
   let count = 0, elapsed = 0, start = performance.now();
@@ -29,7 +31,7 @@ for (const size of sizes) {
   const input = new Uint8Array(size).fill(0x63);
   for (const mode of (process.env.BENCH_MODES || 'ctr,cbc,gcm').split(',')) {
     const iv = mode === 'gcm' ? iv12 : iv16;
-    const cipher = createCipheriv('aes-256-' + mode, key, iv);
+    const cipher = createCipheriv('aes-' + keyBits + '-' + mode, key, iv);
     if (mode === 'gcm') cipher.setAAD(aad);
     const chunks = [cipher.update(input), cipher.final()];
     if (mode === 'gcm') chunks.push(cipher.getAuthTag());
@@ -68,7 +70,7 @@ for (const size of sizes) {
     }
   }
 }
-const report = { engine: process.version, cpu: cpus()[0]?.model, samples, sampleMilliseconds: duration, keyBits: 256, policy: 'warm public APIs; crypto-4k retains the expanded key; caller outputs where supported (references allocate GCM output); no workers', results };
+const report = { engine: process.version, cpu: cpus()[0]?.model, samples, sampleMilliseconds: duration, keyBits, policy: 'warm public APIs; crypto-4k retains the expanded key; caller outputs where supported (references allocate GCM output); no workers', results };
 writeFileSync(resolve(dir, 'benchmark.json'), JSON.stringify(report, null, 2) + '\n');
 for (const ctx of Object.values(contexts)) ctx.destroy();
 if (process.env.BENCH_GATE === '1' && results.some(r => r.jsVsNoble <= 1 || r.wasmVsAwasm <= 1)) process.exitCode = 1;

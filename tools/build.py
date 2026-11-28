@@ -8,6 +8,17 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
+# Explicitly enabled extensions; compiler defaults still apply. Keep independent
+# switches so feature combinations can be measured without changing source.
+FEATURES = {
+    "bulk-memory": "bulk-memory",
+    "multivalue": "multivalue",
+    "mutable-globals": "mutable-globals",
+    "nontrapping-fptoint": "nontrapping-float-to-int",
+    "reference-types": "reference-types",
+    "sign-ext": "sign-ext",
+    "simd128": "simd",
+}
 
 
 def run(*args):
@@ -41,7 +52,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default=os.environ.get("CRYPTO4K_BUILD_DIR"))
     parser.add_argument("--opt", default="-O3", choices=["-O3", "-Os", "-Oz"])
+    parser.add_argument("--features", default="", metavar="LIST",
+                        help="comma-separated extensions to enable: " + ", ".join(FEATURES))
     args = parser.parse_args()
+    features = sorted(set(filter(None, args.features.split(","))))
+    unknown = set(features) - FEATURES.keys()
+    if unknown:
+        parser.error("unknown Wasm features: " + ", ".join(sorted(unknown)))
     if not args.out:
         parser.error("set CRYPTO4K_BUILD_DIR to a RAM disk build directory")
     out = Path(args.out).resolve()
@@ -53,6 +70,7 @@ def main():
     for name in ["aes", "inverse", "ctr", "ghash"]:
         raw, final = out / (name + ".raw.wasm"), out / (name + ".wasm")
         run(os.environ.get("CLANG", "clang"), "--target=wasm32-unknown-unknown", args.opt,
+            *("-m" + feature for feature in features),
             "-std=c11", "-ffreestanding", "-nostdlib", "-fno-builtin", "-fno-stack-protector",
             "-fno-delete-null-pointer-checks", "-fno-strict-aliasing", "-fvisibility=hidden",
             "-fno-vectorize", "-fno-slp-vectorize", "-Wall", "-Wextra", "-Werror",
@@ -63,12 +81,14 @@ def main():
         raw_wat = run(os.environ.get("WASM2WAT", "wasm2wat"), str(raw))
         if re.search(r"\bglobal\.(get|set)\b", raw_wat):
             raise RuntimeError(f"{name}: raw compiler output accesses a global/stack pointer")
-        run(os.environ.get("WASM_OPT", "wasm-opt"), str(raw), "-O3", "--strip-debug",
+        run(os.environ.get("WASM_OPT", "wasm-opt"), str(raw),
+            *("--enable-" + FEATURES[feature] for feature in features), "-O3", "--strip-debug",
             "--strip-producers", "--vacuum", "-o", str(final))
         report[name] = audit(final)
         print(f"{name}: {report[name]['bytes']} / 4096 bytes; structural audit passed")
     (out / "sizes.json").write_text(json.dumps(report, indent=2) + "\n")
     (out / "toolchain.json").write_text(json.dumps({
+        "enabledFeatures": features,
         "clang": run(os.environ.get("CLANG", "clang"), "--version").splitlines()[0],
         "binaryen": run(os.environ.get("WASM_OPT", "wasm-opt"), "--version").strip(),
         "wabt": run(os.environ.get("WASM2WAT", "wasm2wat"), "--version").strip(),
