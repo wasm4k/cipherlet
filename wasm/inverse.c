@@ -19,6 +19,11 @@ EXPORT("k") void key(u32 nr) {
 }
 #define ROUND(a,b,c,d) (TD[(a)&255] ^ TD[256+(((b)>>8)&255)] ^ TD[512+(((c)>>16)&255)] ^ TD[768+((d)>>24)])
 #define LAST(a,b,c,d) (IS[(a)&255] | (IS[((b)>>8)&255]<<8) | (IS[((c)>>16)&255]<<16) | ((u32)IS[(d)>>24]<<24))
+#define STEP(r) do { \
+  u32 x = ROUND(a,d,c,b) ^ DK[r], y = ROUND(b,a,d,c) ^ DK[(r)+1]; \
+  u32 z = ROUND(c,b,a,d) ^ DK[(r)+2], w = ROUND(d,c,b,a) ^ DK[(r)+3]; \
+  a = x; b = y; c = z; d = w; \
+} while (0)
 
 EXPORT("r") void run(u32 p, u32 n, u32 nr) {
   __builtin_assume(nr == 10 || nr == 12 || nr == 14);
@@ -27,15 +32,10 @@ EXPORT("r") void run(u32 p, u32 n, u32 nr) {
     u8 *q = (u8 *)(p + pos);
     u32 i0 = load(q), i1 = load(q+4), i2 = load(q+8), i3 = load(q+12);
     u32 a = i0 ^ DK[0], b = i1 ^ DK[1], c = i2 ^ DK[2], d = i3 ^ DK[3];
-    u32 first0 = ROUND(a,d,c,b) ^ DK[4], first1 = ROUND(b,a,d,c) ^ DK[5];
-    u32 first2 = ROUND(c,b,a,d) ^ DK[6], first3 = ROUND(d,c,b,a) ^ DK[7];
-    a = first0; b = first1; c = first2; d = first3;
-    for (u32 r = 8; r < 4 * nr; r += 8) {
-      u32 x = ROUND(a,d,c,b) ^ DK[r], y = ROUND(b,a,d,c) ^ DK[r+1];
-      u32 z = ROUND(c,b,a,d) ^ DK[r+2], w = ROUND(d,c,b,a) ^ DK[r+3];
-      a = ROUND(x,w,z,y) ^ DK[r+4]; b = ROUND(y,x,w,z) ^ DK[r+5];
-      c = ROUND(z,y,x,w) ^ DK[r+6]; d = ROUND(w,z,y,x) ^ DK[r+7];
-    }
+    STEP(4);
+    u32 r = 8;
+    if (nr == 12) { STEP(8); STEP(12); r = 16; }
+    for (; r < 4 * nr; r += 16) { STEP(r); STEP(r+4); STEP(r+8); STEP(r+12); }
     save(q, LAST(a,d,c,b) ^ DK[4*nr] ^ c0);
     save(q+4, LAST(b,a,d,c) ^ DK[4*nr+1] ^ c1);
     save(q+8, LAST(c,b,a,d) ^ DK[4*nr+2] ^ c2);

@@ -4,10 +4,13 @@
   "description": "Small freestanding synchronous WebAssembly ciphers with an ES5 fallback",
   "main": "src/index.js",
   "types": "src/index.d.ts",
+  "exports": {
+    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" }
+  },
   "files": ["src", "dist", "README.md", "LICENSE", "NOTICE"],
   "scripts": {
     "build": "python3 tools/build.py",
-    "test": "node test/aes.mjs",
+    "test": "node test/aes.mjs && node test/runtime.mjs",
     "bench": "node bench/aes.mjs"
   },
   "license": "MIT",

@@ -18,6 +18,7 @@ const aes192 = Object.fromEntries(['ctr', 'cbc', 'gcm'].map(mode => {
   return [mode, [...(mode === 'gcm' ? Buffer.concat([out, cipher.getAuthTag()]) : out)]];
 }));
 const tmp = join(dir, 'browser'); mkdirSync(tmp, { recursive: true });
+process.env.TMPDIR = tmp;
 const server = createServer((req, res) => {
   res.setHeader('Content-Type', req.url === '/crypto4k.js' ? 'text/javascript' : 'text/html');
   res.end(req.url === '/crypto4k.js' ? readFileSync(resolve(dir, 'crypto4k.js')) : '<!doctype html><script src="/crypto4k.js"></script>');

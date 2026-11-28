@@ -14,11 +14,11 @@ function createAES(key, options) {
   options = options || {};
   if (!(key instanceof Uint8Array) || (key.length !== 16 && key.length !== 24 && key.length !== 32)) throw new Error('AES key length');
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
-  if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 0x7ffe0000 - 1123392) throw new Error('capacity');
+  if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 0x7ffe0000 - 1385536) throw new Error('capacity');
   var backend = options.backend || 'auto', modules = options.modules;
   if (backend !== 'auto' && backend !== 'wasm' && backend !== 'js') throw new Error('backend');
   var useWasm = backend !== 'js' && modules && typeof WebAssembly === 'object';
-  var DATA = useWasm ? 74816 : 1123392;
+  var DATA = useWasm ? 74816 : 1385536;
   var memory, buffer, core, enc, dec, gh, ctr, pages = Math.ceil((DATA + capacity + 16) / 65536);
   var nr = key.length / 4 + 6, dead = false;
   function instance(bytes) {
@@ -29,7 +29,7 @@ function createAES(key, options) {
     // Exact initial/maximum limits: the backing store can never grow.
     memory = new WebAssembly.Memory({ initial: pages, maximum: pages });
     enc = instance(modules.aes); dec = instance(modules.inverse); gh = instance(modules.ghash);
-    if (modules.ctr) ctr = instance(modules.ctr);
+    ctr = instance(modules.ctr);
     core = { t: enc.t, k: enc.k, r: run, d: dec.r, h: gh.k, u: gh.u };
     backend = 'wasm'; buffer = memory.buffer;
   } else {
@@ -38,9 +38,12 @@ function createAES(key, options) {
   }
   var b = new Uint8Array(buffer), words = new Uint32Array(buffer);
   var payload = new Uint8Array(buffer, DATA, capacity);
+  var chunks = [], chunkIndex;
+  for (chunkIndex = 0; chunkIndex + 16384 <= capacity; chunkIndex += 16384)
+    chunks.push(new Uint8Array(buffer, DATA + chunkIndex, 16384));
   function run(p, n, rounds, mode, bits) {
-    if (ctr && mode === 1 && n >= 32) ctr.r(p, n, rounds, bits);
-    else enc.r(p, n, rounds, mode, bits);
+    if (mode === 1) ctr.r(p, n, rounds, bits);
+    else enc.r(p, n, rounds, mode);
   }
   // Wasm and this fixed-buffer JS backend use little-endian words.
   words[SCRATCH / 4] = 1;
@@ -55,17 +58,15 @@ function createAES(key, options) {
   function ready(n, out, needed) {
     if (dead) throw new Error('destroyed');
     if (n > capacity || out.length < needed) throw new Error('capacity');
-    // Internal memory is never a legal public input/output: it contains key material.
-    if (out.buffer === buffer) throw new Error('internal buffer');
   }
-  function external(input) { if (input.buffer === buffer) throw new Error('internal buffer'); }
   function iv16(iv) {
     if (iv.length !== 16) throw new Error('IV length');
-    external(iv); b.set(iv, IV);
+    b.set(iv, IV);
   }
   function copyOut(out, n) {
     var i = 0, p;
     if (n >= capacity) { out.set(payload); i = capacity; }
+    else for (; i + 16384 <= n; i += 16384) out.set(chunks[i / 16384], i);
     for (; i + 8 <= n; i += 8) {
       p = DATA + i;
       out[i] = b[p]; out[i + 1] = b[p + 1]; out[i + 2] = b[p + 2]; out[i + 3] = b[p + 3];
@@ -82,7 +83,6 @@ function createAES(key, options) {
     b[at + 4] = lo >>> 24; b[at + 5] = lo >>> 16; b[at + 6] = lo >>> 8; b[at + 7] = lo;
   }
   function hashInput(input) {
-    external(input);
     // Full chunks are multiples of 16, so only the final chunk is padded.
     var chunk = capacity - capacity % 16, pos, n, i;
     for (pos = 0; pos < input.length; pos += chunk) {
@@ -93,7 +93,7 @@ function createAES(key, options) {
   }
   function gcmStart(iv, aad) {
     if (!iv.length) throw new Error('IV length');
-    external(iv); clear(IV, 16); resetHash();
+    clear(IV, 16); resetHash();
     if (iv.length === 12) { b.set(iv, IV); b[IV + 15] = 1; }
     else {
       hashInput(iv); clear(SCRATCH, 16); length64(SCRATCH + 8, iv.length); core.u(SCRATCH, 16);
@@ -115,7 +115,9 @@ function createAES(key, options) {
   }
 
   return {
+    /** Selected execution backend: 'wasm' or 'js'. @type {string} */
     backend: backend,
+    /** Maximum plaintext/CTR bytes per operation. @type {number} */
     capacity: capacity,
     /**
      * Encrypt or decrypt AES-CTR. The rightmost counterBits bits wrap as in WebCrypto.
@@ -127,7 +129,7 @@ function createAES(key, options) {
      */
     ctr: function (counter, input, output, counterBits) {
       var bits = counterBits === undefined ? 128 : counterBits, n = input.length;
-      ready(n, output, n); external(input);
+      ready(n, output, n);
       if (bits !== (bits | 0) || bits < 1 || bits > 128 || (bits < 32 && Math.ceil(n / 16) > Math.pow(2, bits))) throw new Error('counter length');
       iv16(counter); b.set(input, DATA); core.r(DATA, n, nr, 1, bits);
       return copyOut(output, n);
@@ -141,7 +143,7 @@ function createAES(key, options) {
      */
     cbcEncrypt: function (iv, input, output) {
       var n = input.length, pad = 16 - n % 16, i;
-      ready(n, output, n + pad); external(input); iv16(iv); b.set(input, DATA);
+      ready(n, output, n + pad); iv16(iv); b.set(input, DATA);
       for (i = 0; i < pad; i++) b[DATA + n + i] = pad;
       core.r(DATA, n + pad, nr, 2, 128);
       return copyOut(output, n + pad);
@@ -155,12 +157,13 @@ function createAES(key, options) {
      */
     cbcDecrypt: function (iv, input, output) {
       var n = input.length, pad, bad, i;
-      ready(n - 16, output, n); external(input);
+      ready(n - 16, output, n);
       if (!n || n % 16 || n > capacity + 16) throw new Error('CBC length');
       iv16(iv); b.set(input, DATA); core.d(DATA, n, nr);
       pad = b[DATA + n - 1]; bad = (pad < 1 || pad > 16) ? 1 : 0;
       for (i = 1; i <= 16; i++) bad |= (b[DATA + n - i] ^ pad) & -(i <= pad);
       if (bad) { clear(DATA, n); return -1; }
+      if (n - pad > capacity) { clear(DATA, n); throw new Error('capacity'); }
       return copyOut(output, n - pad);
     },
     /**
@@ -174,7 +177,7 @@ function createAES(key, options) {
      */
     gcmEncrypt: function (iv, input, output, aad, tagLength) {
       var t = tagBytes(tagLength), n = input.length, i;
-      ready(n, output, n + t); external(input); gcmStart(iv, aad);
+      ready(n, output, n + t); gcmStart(iv, aad);
       b.set(input, DATA); core.r(DATA, n, nr, 1, 32); core.u(DATA, n); gcmFinish(aad, n);
       copyOut(output, n);
       for (i = 0; i < t; i++) output[n + i] = b[HS + i] ^ b[MASK + i];
@@ -191,7 +194,7 @@ function createAES(key, options) {
      */
     gcmDecrypt: function (iv, input, output, aad, tagLength) {
       var t = tagBytes(tagLength), n = input.length - t, bad = 0, i;
-      ready(Math.max(n, 0), output, Math.max(n, 0)); external(input);
+      ready(Math.max(n, 0), output, Math.max(n, 0));
       if (n < 0) return -1;
       gcmStart(iv, aad); b.set(input, DATA); core.u(DATA, n); gcmFinish(aad, n);
       for (i = 0; i < t; i++) bad |= input[n + i] ^ b[HS + i] ^ b[MASK + i];

@@ -1,11 +1,11 @@
 /** Independently capped, freestanding Wasm binaries. Each must be at most 4096 bytes. */
 export interface AESModules {
-  /** AES encryption, counter mode and CBC encryption module. */
+  /** AES key setup, block encryption and CBC encryption module. */
   aes: Uint8Array;
   /** Inverse AES and CBC decryption module. */
   inverse: Uint8Array;
-  /** Optional interleaved CTR accelerator, also used by GCM. */
-  ctr?: Uint8Array;
+  /** CTR module, also used by GCM. */
+  ctr: Uint8Array;
   /** GHASH module sharing the AES context's fixed memory. */
   ghash: Uint8Array;
 }
@@ -16,7 +16,7 @@ export interface AESOptions {
   backend?: 'auto' | 'wasm' | 'js';
   /** Maximum plaintext/CTR length per operation. CBC/GCM overhead has separate reserved space. Default: 65536. */
   capacity?: number;
-  /** Supply the three build artifacts as raw bytes; compilation and instantiation are synchronous. */
+  /** Supply the four build artifacts as raw bytes; compilation and instantiation are synchronous. */
   modules?: AESModules;
 }
 

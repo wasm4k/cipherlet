@@ -24,7 +24,7 @@ def audit(path):
     wat = run(os.environ.get("WASM2WAT", "wasm2wat"), str(path))
     path.with_suffix(".wat").write_text(wat)
     for pattern in [r"\(start\b", r"\bmemory\.grow\b", r"\bglobal\.(get|set)\b",
-                    r"\bcall_indirect\b", r"__stack_pointer", r"_initialize", r"_start",
+                    r"\(global\b", r"\(table\b", r"\bcall_indirect\b", r"__stack_pointer", r"_initialize", r"_start",
                     r"malloc|memcpy|memset|__wasm_call_ctors"]:
         if re.search(pattern, wat):
             raise RuntimeError(f"{path.name}: forbidden structure: {pattern}")
@@ -57,13 +57,22 @@ def main():
             "-fno-delete-null-pointer-checks", "-fno-strict-aliasing", "-fvisibility=hidden",
             "-fno-vectorize", "-fno-slp-vectorize", "-Wall", "-Wextra", "-Werror",
             "-Wl,--no-entry", "-Xlinker", "--import-memory=e,m", "-Wl,-z,stack-size=0",
-            "-Wl,--stack-first", "-Wl,--global-base=0", "-Wl,--initial-memory=0", "-Wl,--max-memory=2147483648",
+            "-Wl,--stack-first", "-Wl,--global-base=0", "-Wl,--initial-memory=131072", "-Wl,--max-memory=2147483648",
             "-Wl,--strip-all", str(ROOT / "wasm" / (name + ".c")), "-o", str(raw))
+        # Check before optimization too: constant folding must not hide a stack spill.
+        raw_wat = run(os.environ.get("WASM2WAT", "wasm2wat"), str(raw))
+        if re.search(r"\bglobal\.(get|set)\b", raw_wat):
+            raise RuntimeError(f"{name}: raw compiler output accesses a global/stack pointer")
         run(os.environ.get("WASM_OPT", "wasm-opt"), str(raw), "-O3", "--strip-debug",
             "--strip-producers", "--vacuum", "-o", str(final))
         report[name] = audit(final)
         print(f"{name}: {report[name]['bytes']} / 4096 bytes; structural audit passed")
     (out / "sizes.json").write_text(json.dumps(report, indent=2) + "\n")
+    (out / "toolchain.json").write_text(json.dumps({
+        "clang": run(os.environ.get("CLANG", "clang"), "--version").splitlines()[0],
+        "binaryen": run(os.environ.get("WASM_OPT", "wasm-opt"), "--version").strip(),
+        "wabt": run(os.environ.get("WASM2WAT", "wasm2wat"), "--version").strip(),
+    }, indent=2) + "\n")
 
 
 if __name__ == "__main__":

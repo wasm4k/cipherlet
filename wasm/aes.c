@@ -45,46 +45,28 @@ EXPORT("k") void key(u32 nk) {
 #define ROUND(a,b,c,d) (TE[(a)&255] ^ TE[256+(((b)>>8)&255)] ^ TE[512+(((c)>>16)&255)] ^ TE[768+((d)>>24)])
 #define LAST(a,b,c,d) (S[(a)&255] | (S[((b)>>8)&255]<<8) | (S[((c)>>16)&255]<<16) | ((u32)S[(d)>>24]<<24))
 
-// mode: 0 = block encryption, 1 = CTR, 2 = CBC (already padded).
-EXPORT("r") void run(u32 p, u32 n, u32 nr, u32 mode, u32 bits) {
+#define STEP(r) do { \
+  u32 x = ROUND(a,b,c,d) ^ EK[r], y = ROUND(b,c,d,a) ^ EK[(r)+1]; \
+  u32 z = ROUND(c,d,a,b) ^ EK[(r)+2], w = ROUND(d,a,b,c) ^ EK[(r)+3]; \
+  a = x; b = y; c = z; d = w; \
+} while (0)
+
+// mode: 0 = block encryption, 2 = CBC (already padded).
+EXPORT("r") void run(u32 p, u32 n, u32 nr, u32 mode) {
   __builtin_assume(nr == 10 || nr == 12 || nr == 14);
   u32 c0 = IV[0], c1 = IV[1], c2 = IV[2], c3 = IV[3];
-  u64 lo = __builtin_bswap64(((u64 *)IV)[1]);
-  u64 hi = __builtin_bswap64(((u64 *)IV)[0]);
-  u64 ml = bits < 64 ? (((u64)1 << bits) - 1) : ~(u64)0;
-  u64 mh = bits <= 64 ? 0 : (bits == 128 ? ~(u64)0 : (((u64)1 << (bits - 64)) - 1));
   for (u32 pos = 0; pos < n; pos += 16) {
     u8 *q = (u8 *)(p + pos);
-    u32 a, b, c, d;
-    if (mode == 1) {
-      a = __builtin_bswap32(hi >> 32); b = __builtin_bswap32(hi);
-      c = __builtin_bswap32(lo >> 32); d = __builtin_bswap32(lo);
-    } else {
-      a = load(q); b = load(q+4); c = load(q+8); d = load(q+12);
-      if (mode == 2) { a ^= c0; b ^= c1; c ^= c2; d ^= c3; }
-    }
+    u32 a = load(q), b = load(q+4), c = load(q+8), d = load(q+12);
+    if (mode == 2) { a ^= c0; b ^= c1; c ^= c2; d ^= c3; }
     a ^= EK[0]; b ^= EK[1]; c ^= EK[2]; d ^= EK[3];
-    u32 first0 = ROUND(a,b,c,d) ^ EK[4], first1 = ROUND(b,c,d,a) ^ EK[5];
-    u32 first2 = ROUND(c,d,a,b) ^ EK[6], first3 = ROUND(d,a,b,c) ^ EK[7];
-    a = first0; b = first1; c = first2; d = first3;
-    for (u32 r = 8; r < 4 * nr; r += 8) {
-      u32 x = ROUND(a,b,c,d) ^ EK[r], y = ROUND(b,c,d,a) ^ EK[r+1];
-      u32 z = ROUND(c,d,a,b) ^ EK[r+2], w = ROUND(d,a,b,c) ^ EK[r+3];
-      a = ROUND(x,y,z,w) ^ EK[r+4]; b = ROUND(y,z,w,x) ^ EK[r+5];
-      c = ROUND(z,w,x,y) ^ EK[r+6]; d = ROUND(w,x,y,z) ^ EK[r+7];
-    }
+    STEP(4);
+    u32 r = 8;
+    if (nr == 12) { STEP(8); STEP(12); r = 16; }
+    for (; r < 4 * nr; r += 16) { STEP(r); STEP(r+4); STEP(r+8); STEP(r+12); }
     u32 x = LAST(a,b,c,d) ^ EK[4*nr], y = LAST(b,c,d,a) ^ EK[4*nr+1];
     u32 z = LAST(c,d,a,b) ^ EK[4*nr+2], w = LAST(d,a,b,c) ^ EK[4*nr+3];
-    if (mode == 1) {
-      if (n - pos < 16) {
-        for (u32 j = 0; j < n - pos; j++)
-          q[j] ^= (j < 4 ? x : j < 8 ? y : j < 12 ? z : w) >> (8 * (j & 3));
-        break;
-      }
-      x ^= load(q); y ^= load(q+4); z ^= load(q+8); w ^= load(q+12);
-      lo = (lo & ~ml) | ((lo + 1) & ml);
-      if (!(lo & ml)) hi = (hi & ~mh) | ((hi + 1) & mh);
-    } else { c0 = x; c1 = y; c2 = z; c3 = w; }
+    c0 = x; c1 = y; c2 = z; c3 = w;
     save(q,x); save(q+4,y); save(q+8,z); save(q+12,w);
   }
 }

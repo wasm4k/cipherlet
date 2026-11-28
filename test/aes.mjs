@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createCipheriv, createDecipheriv, webcrypto } from 'node:crypto';
+import { createCipheriv, webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import lib from '../src/index.js';
@@ -98,6 +98,23 @@ for (const backend of ['js', 'wasm']) {
         const n = mode === 'ctr' ? c.ctr(iv, input, output) : mode === 'cbc' ? c.cbcEncrypt(iv, input, output) : c.gcmEncrypt(iv, input, output);
         equal(output.subarray(0, n), native(mode, key, iv, original), 'overlapping input/output');
       }
+      const iv = bytes(16), original = bytes(37), encrypted = native(mode, key, iv, original);
+      for (const shift of [-3, 0, 5]) {
+        const storage = bytes(128), input = storage.subarray(8, 8 + encrypted.length);
+        input.set(encrypted);
+        const output = storage.subarray(8 + shift, 8 + shift + encrypted.length);
+        const n = mode === 'ctr' ? c.ctr(iv, input, output) : mode === 'cbc' ? c.cbcDecrypt(iv, input, output) : c.gcmDecrypt(iv, input, output);
+        equal(output.subarray(0, n), original, 'overlapping decryption');
+      }
+    }
+    for (let iteration = 0; iteration < 40; iteration++) {
+      const n = bytes(2).reduce((a, v) => a + v, 0), input = bytes(n), iv = bytes(16), out = bytes(n + 16), aad = bytes(iteration * 7);
+      const written = c.gcmEncrypt(iv, input, out, aad);
+      equal(out.subarray(0, written), native('gcm', key, iv, input, aad), 'random GCM');
+      assert.equal(c.gcmDecrypt(iv, out.subarray(0, written), input, aad), n);
+      const bits = 1 + bytes(1)[0] % 128, count = Math.min(n, bits < 6 ? 16 * Math.pow(2, bits) : n);
+      const part = input.subarray(0, count), result = out.subarray(0, count);
+      c.ctr(iv, part, result, bits); equal(result, nativeCTR(key, iv, part, bits), 'random CTR widths');
     }
     const iv = bytes(16), ciphertext = native('cbc', key, iv, bytes(16)), out = bytes(ciphertext.length), untouched = out.slice();
     ciphertext[15] ^= 16; assert.equal(c.cbcDecrypt(iv, ciphertext, out), -1); equal(out, untouched, 'CBC bad padding');
@@ -118,7 +135,14 @@ for (const backend of ['js', 'wasm']) {
   equal(out, hex('0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf'));
   const aad = bytes(1001), data = bytes(17), iv = bytes(63), output = bytes(33);
   c.gcmEncrypt(iv, data, output, aad); equal(output, native('gcm', new Uint8Array(16), iv, data, aad), 'chunked AAD/IV');
+  const tooLong = native('cbc', new Uint8Array(16), new Uint8Array(16), bytes(31));
+  const untouched = bytes(tooLong.length), saved = untouched.slice();
+  assert.throws(() => c.cbcDecrypt(new Uint8Array(16), tooLong, untouched)); equal(untouched, saved, 'CBC capacity boundary');
   c.destroy();
+  const vector = createAES(hex('2b7e151628aed2a6abf7158809cf4f3c'), { backend, modules });
+  const vout = new Uint8Array(16);
+  vector.ctr(hex('f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff'), hex('6bc1bee22e409f96e93d7e117393172a'), vout);
+  equal(vout, hex('874d6191b620e3261bef6864990db6ce'), 'NIST SP 800-38A CTR'); vector.destroy();
 }
 assert.throws(() => createAES(bytes(15)));
 assert.throws(() => createAES(bytes(16), { capacity: 0 }));

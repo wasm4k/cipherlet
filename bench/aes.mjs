@@ -27,7 +27,7 @@ const median = a => a.slice().sort((a, b) => a - b)[Math.floor(a.length / 2)];
 const results = [];
 for (const size of sizes) {
   const input = new Uint8Array(size).fill(0x63);
-  for (const mode of ['ctr', 'cbc', 'gcm']) {
+  for (const mode of (process.env.BENCH_MODES || 'ctr,cbc,gcm').split(',')) {
     const iv = mode === 'gcm' ? iv12 : iv16;
     const cipher = createCipheriv('aes-256-' + mode, key, iv);
     if (mode === 'gcm') cipher.setAAD(aad);
