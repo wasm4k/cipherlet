@@ -4,10 +4,17 @@ export function selectComparisons(include) {
   const all = [
     { name: 'wasmVsScalar', baseline: 'scalar', candidate: 'wasm' },
     { name: 'jsVsNoble', baseline: 'noble', candidate: 'js' },
-    { name: 'wasmVsAwasm', baseline: 'awasm', candidate: 'wasm' }
+    { name: 'wasmVsAwasm', baseline: 'awasm', candidate: 'wasm' },
+    { name: 'wasmVsAwasmStream', baseline: 'awasmStream', candidate: 'wasm' },
+    { name: 'wasmVsAwasmClone', baseline: 'awasmClone', candidate: 'wasm' },
+    { name: 'jsVsAwasmJs', baseline: 'awasmJs', candidate: 'js' },
+    { name: 'jsVsAsm', baseline: 'asmcrypto', candidate: 'js' },
+    { name: 'wasmVsAsm', baseline: 'asmcrypto', candidate: 'wasm' },
+    { name: 'jsVsStablelib', baseline: 'stablelib', candidate: 'js' },
+    { name: 'wasmVsStablelib', baseline: 'stablelib', candidate: 'wasm' }
   ];
   if (include?.some(name => !all.some(c => c.name === name))) throw new Error('Unknown comparison');
-  return all.filter(c => !include || include.includes(c.name));
+  return include ? all.filter(c => include.includes(c.name)) : all.slice(0, 3);
 }
 
 export function measureRuns(runs, options) {

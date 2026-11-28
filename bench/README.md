@@ -1,0 +1,51 @@
+# Reference benchmarks
+
+Run `bench/aes.mjs` in Node or `bench/browser.mjs` in Chromium. Install optional
+references outside the repository and keep build output and reports on a RAM disk.
+No benchmark dependency is part of the library runtime.
+
+| Reference | Selection in `BENCH_COMPARE` | API and setup |
+| --- | --- | --- |
+| [noble-ciphers](https://github.com/paulmillr/noble-ciphers) | `jsVsNoble` | Public CTR/CBC outputs reused; GCM allocates; key expansion per call. |
+| [awasm-noble](https://github.com/paulmillr/awasm-noble) | `wasmVsAwasm` | Compiled single-thread Wasm; public outputs where supported; key expansion per call. |
+| awasm streaming | `wasmVsAwasmStream` | Complete `create/update/finish` operation with reused destination; includes stream allocation and final padding/tag. |
+| awasm prepared stream | `wasmVsAwasmClone` | Public `clone/update/finish` from prepared state; excludes key/AAD setup but includes clone allocation. |
+| awasm JS backend | `jsVsAwasmJs` | Generated JS reference using the same one-shot API; benchmark-only, never used by our handwritten fallback. |
+| [asmCrypto](https://github.com/asmcrypto/asmcrypto.js) | `jsVsAsm`, `wasmVsAsm` | Public one-shot CTR/CBC/GCM; includes setup and allocated output. Archived, retained as a speed reference. |
+| [StableLib](https://github.com/StableLib/stablelib) | `jsVsStablelib`, `wasmVsStablelib` | CTR/GCM with retained expanded keys and reused outputs. CBC is skipped because it has no supplied mode implementation. |
+
+Set `AWASM_NOBLE` to the compiled `wasm.js` entry and optionally `NOBLE_CIPHERS`
+to its AES entry. `AWASM_JS` defaults to `js.js` beside `AWASM_NOBLE`.
+Set `ASMCRYPTO` to `asmcrypto.all.es5.mjs`, and `STABLELIB` to
+the `node_modules/@stablelib` directory containing `aes`, `ctr`, and `gcm`.
+The adapters were checked with noble-ciphers 2.4.0, awasm-noble 0.1.4,
+asmCrypto 2.3.2, and StableLib 2.0.1. Reports record installed versions and
+entry hashes. The defaults remain noble, awasm, and the scalar/SIMD comparison.
+Load asmCrypto's published module unchanged in the browser: bundling it with
+esbuild strips `"use asm"` and disables its intended optimization path.
+
+Fixtures use deterministic pseudorandom keys, IVs, AAD, and messages.
+`BENCH_PATTERN=repeat` reproduces the former repeated-byte fixture for comparison.
+Inputs are plain `Uint8Array` in both engines. Every adapter is checked against
+Node-generated expected bytes before and after timing. Fixed benchmark nonces
+must never be copied into application code.
+
+These are public-call measurements with different key and memory lifetimes,
+not isolated AES-round measurements. Initialization of crypto-4k is excluded;
+noble and one-shot awasm expand and clear keys per message. The clone comparison
+also retains the fixed benchmark IV and AAD. Streaming decryption is
+timed through authentication/padding completion before the result is consumed.
+StableLib 2.0.1 GCM needs its reused destination tag cleared; that cost is timed.
+Measure isolated pairs in fresh processes before accepting performance claims;
+allocating references can disturb later measurements through garbage collection.
+Use the sampling, fixed-capacity, and noise rules in the main README.
+
+For implementation research, inspect [RustCrypto's fixsliced AES and compact
+variant](https://docs.rs/aes/latest/src/aes/lib.rs.html),
+[BearSSL's portable AES/GHASH](https://www.bearssl.org/constanttime.html),
+and the portable AES/GHASH in the existing BoringSSL, AWS-LC, OpenSSL, LibreSSL,
+and Mbed TLS references. [aes-wasm](https://github.com/jedisct1/rust-aes-wasm)
+wraps Zig's crypto implementations and targets WASI; it needs a separately
+validated browser adapter before its published numbers are comparable.
+Native assembly results do not establish Wasm speed. Any adopted optimization
+still needs the 4096-byte, stack, correctness, and measured-gain gates.
