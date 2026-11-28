@@ -16,18 +16,26 @@ module.exports = function (key, options) {
   if (!different) throw new Error('XTS key halves must differ');
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
   if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 16777216) throw new Error('capacity');
-  var backend = options.backend || 'auto', modules = options.modules, memory, buffer, enc, dec, core, dead = false;
+  var backend = options.backend || 'auto', modules = options.modules, memory, buffer, enc, dec, core, inverseSimd, dead = false;
   if (backend !== 'auto' && backend !== 'wasm' && backend !== 'js') throw new Error('backend');
-  var DATA = 9792, IV = 9184, T = 9200, INITIAL = 9232, S = 9248, nr = half / 4 + 6;
+  var useWasm = backend !== 'js' && modules && typeof WebAssembly === 'object';
+  var useSimd = false;
+  if (useWasm && modules.inverseSimd) {
+    if (!(modules.inverseSimd instanceof Uint8Array) || modules.inverseSimd.length > 4096) throw new Error('Wasm module size');
+    useSimd = typeof WebAssembly.validate === 'function' && WebAssembly.validate(modules.inverseSimd);
+  }
+  // The shared inverse accelerator stores its expanded bitplanes at 74816.
+  var DATA = useSimd ? 76736 : 9792, IV = 9184, T = 9200, INITIAL = 9232, S = 9248, nr = half / 4 + 6;
   var pages = Math.max(2, Math.ceil((DATA + capacity + 32) / 65536));
   function instance(bytes) {
     if (!(bytes instanceof Uint8Array) || bytes.length > 4096) throw new Error('Wasm module size');
     return new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { m: memory } }).exports;
   }
-  if (backend !== 'js' && modules && typeof WebAssembly === 'object') {
+  if (useWasm) {
     memory = new WebAssembly.Memory({ initial: pages, maximum: pages });
     enc = instance(modules.aes); dec = instance(modules.inverse); buffer = memory.buffer;
-    core = { t: enc.t, k: enc.k, r: enc.r, d: dec.r }; backend = 'wasm';
+    if (useSimd) inverseSimd = instance(modules.inverseSimd);
+    core = { t: enc.t, k: enc.k, r: enc.r, d: inverseSimd ? runInverse : dec.r }; backend = 'wasm';
   } else {
     if (backend === 'wasm') throw new Error('Wasm modules required');
     var size = 65536; while (size < pages * 65536) size *= 2;
@@ -41,6 +49,14 @@ module.exports = function (key, options) {
   core.t(); if (dec) dec.t();
   b.set(key.subarray(half), 8704); core.k(half / 4); tweakKey.set(expanded);
   b.set(key.subarray(0, half), 8704); core.k(half / 4); dataKey.set(expanded); if (dec) dec.k(nr);
+  if (inverseSimd) inverseSimd.k(nr);
+  function runInverse(p, n, rounds) {
+    if (n < 4096) { dec.r(p, n, rounds); return; }
+    var body = n & ~127;
+    inverseSimd.r(p, body, rounds);
+    // CBC chaining survives into the scalar tail; whiten() cancels it below.
+    if (body < n) dec.r(p + body, n - body, rounds);
+  }
   function clear(p, n) { for (var j = p; j < p + n; j++) b[j] = 0; }
   function move(to, from, n) { for (var j = 0; j < n; j++) b[to + j] = b[from + j]; }
   function block(p, decrypt) {
@@ -108,8 +124,8 @@ module.exports = function (key, options) {
   return {
     /** Selected execution backend. @type {string} */
     backend: backend,
-    /** This context currently uses scalar AES. @type {boolean} */
-    simd: false,
+    /** Whether SIMD decryption was selected at setup. @type {boolean} */
+    simd: useSimd,
     /** Maximum bytes in a storage data unit, at most 16 MiB. @type {number} */
     capacity: capacity,
     /**

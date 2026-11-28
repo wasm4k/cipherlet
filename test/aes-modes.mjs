@@ -58,4 +58,7 @@ for(const backend of ['js','wasm']) {
 assert.throws(()=>lib.createAESXTS(new Uint8Array(32)),/differ/);
 assert.throws(()=>lib.createAESXTS(new Uint8Array(48)),/key/);
 assert.throws(()=>lib.createAESXTS(randomBytes(64),{capacity:16777217}),/capacity/);
+assert.throws(()=>lib.createAESXTS(randomBytes(64),{backend:'wasm',modules:{...modules,inverseSimd:new Uint8Array(4097)}}),/size/);
+const invalidXTS=lib.createAESXTS(randomBytes(64),{backend:'wasm',modules:{...modules,inverseSimd:new Uint8Array([0])}});
+assert.equal(invalidXTS.simd,false);invalidXTS.destroy();
 console.log(`AES-KW/KWP/CCM/XTS: ${checks} Node/RFC API checks; ${subtleChecks} SubtleCrypto KW checks; boundary and failure checks passed`);

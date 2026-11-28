@@ -126,6 +126,22 @@ for (const backend of ['js', 'wasm']) {
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
   assert.equal(allocations, before, 'new modes allocate no buffers/views');
 }
+if (modules.inverseSimd) for (const variant of ['scalar', 'simd', 'unsupported']) {
+  simdAllowed = variant !== 'unsupported';
+  const key = new Uint8Array(64).fill(7); key[32] = 8;
+  const context = sandbox.exports.createAESXTS(key, { backend: 'wasm',
+    modules: variant === 'scalar' ? scalarModules : modules, capacity: input.length });
+  assert.equal(context.simd, variant === 'simd');
+  const before = allocations, cipher = output.subarray(0, input.length);
+  const savedSubarray = Uint8Array.prototype.subarray;
+  Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };
+  blocked = true;
+  try {
+    context.encrypt(iv, input, output); context.decrypt(iv, cipher, plain);
+    assert.deepEqual(plain.slice(0, input.length), input); context.destroy();
+  } finally { blocked = false; simdAllowed = true; Uint8Array.prototype.subarray = savedSubarray; }
+  assert.equal(allocations, before, 'XTS accelerators and fallbacks allocate no buffers/views');
+}
 if (salsaModules.salsaSimd) {
   simdAllowed = false;
   const context = sandbox.exports.createXSalsa20(new Uint8Array(32).fill(7), { backend: 'wasm', modules: salsaModules });

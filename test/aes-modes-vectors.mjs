@@ -22,7 +22,10 @@ export function aesModeVectors() {
       vectors.push({mode:'ccm',key:[...key],nonce:[...nonce],tagLength:128,aad:[...aad],input:[...input],cipher:[...Buffer.concat([c.update(input),c.final(),c.getAuthTag()])]});
     }
   }
-  for(const keyLength of [32,64]) for(const n of [16,...Array.from({length:31},(_,i)=>i+17),64,127,128,129,511,512,513,4096,4097,65536]) {
+  // Exercise SIMD dispatch, its scalar tail, and every ciphertext-stealing tail
+  // after a complete SIMD batch, for both XTS key widths.
+  for(const keyLength of [32,64]) for(const n of [16,...Array.from({length:31},(_,i)=>i+17),64,127,128,129,511,512,513,
+    4095,4096,4097,4112,...Array.from({length:15},(_,i)=>4113+i),4225,65536,65537]) {
     const key=randomBytes(keyLength),nonce=randomBytes(16),input=randomBytes(n),c=createCipheriv('aes-'+keyLength*4+'-xts',key,nonce);
     vectors.push({mode:'xts',key:[...key],nonce:[...nonce],input:[...input],cipher:[...Buffer.concat([c.update(input),c.final()])]});
   }
@@ -43,10 +46,13 @@ export function aesModeVectors() {
 export function checkAESModes(lib, modules, vectors) {
   let checks=0;
   const equal=(a,b,label)=>{if(a.length!==b.length||!a.every((x,i)=>x===b[i]))throw new Error(label);checks++;};
-  for(const backend of ['js','wasm']) for(const v of vectors) {
+  for(const variant of ['js','wasm',...(modules.inverseSimd?['scalar']:[])]) for(const v of vectors) {
+    if(variant==='scalar'&&v.mode!=='xts')continue;
+    const backend=variant==='js'?'js':'wasm';
+    const selected=variant==='scalar'?{aes:modules.aes,inverse:modules.inverse}:modules;
     const key=new Uint8Array(v.key),input=new Uint8Array(v.input),expected=new Uint8Array(v.cipher);
     const nonce=new Uint8Array(v.nonce||[]),aad=new Uint8Array(v.aad||[]);
-    const ctx=(v.mode==='xts'?lib.createAESXTS:lib.createAES)(key,{backend,modules,capacity:Math.max(16,input.length)});
+    const ctx=(v.mode==='xts'?lib.createAESXTS:lib.createAES)(key,{backend,modules:selected,capacity:Math.max(16,input.length)});
     const wrap=v.mode==='kw'||v.mode==='kwp',csize=expected.length;
     const encrypt=(a,b)=>wrap?ctx[v.mode+'Wrap'](a,b):v.mode==='xts'?ctx.encrypt(nonce,a,b):ctx.ccmEncrypt(nonce,a,b,aad,v.tagLength);
     const decrypt=(a,b)=>wrap?ctx[v.mode+'Unwrap'](a,b):v.mode==='xts'?ctx.decrypt(nonce,a,b):ctx.ccmDecrypt(nonce,a,b,aad,v.tagLength);

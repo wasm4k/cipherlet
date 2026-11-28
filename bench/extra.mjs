@@ -15,6 +15,7 @@ assert(dir,'Set CRYPTO4K_BUILD_DIR');
 const modes=(process.env.BENCH_MODES||'kw,kwp').split(',');
 assert(modes.every(m=>['kw','kwp','ccm','xts'].includes(m)));
 const all=[{name:'jsVsNoble',baseline:'noble',candidate:'js'}, {name:'wasmVsAwasm',baseline:'awasm',candidate:'wasm'},
+  {name:'wasmVsScalar',baseline:'scalar',candidate:'wasm'},
   {name:'wasmVsNative',baseline:'native',candidate:'wasm'}, {name:'jsVsNative',baseline:'native',candidate:'js'}];
 const select=(process.env.BENCH_COMPARE||(modes.some(m=>m==='ccm'||m==='xts')?'wasmVsNative':'jsVsNoble,wasmVsAwasm')).split(',');
 assert(select.every(n=>all.some(c=>c.name===n)),'Unknown comparison');
@@ -22,7 +23,9 @@ const comparisons=all.filter(c=>select.includes(c.name)),names=[...new Set(compa
 assert(!browserMode||!names.includes('native'),'Native OpenSSL timing is Node-only');
 assert(!modes.some(m=>m==='ccm'||m==='xts')||!names.some(n=>n==='noble'||n==='awasm'),'These references have no CCM/XTS implementation');
 const options={modes,comparisons,samples:+(process.env.BENCH_SAMPLES||15),duration:+(process.env.BENCH_MS||100),
+  keyBits:+(process.env.BENCH_KEY_BITS||256),
   sizes:(process.env.BENCH_SIZES||'32,256,4096').split(',').map(Number),directions:(process.env.BENCH_DIRECTIONS||'encrypt,decrypt').split(',')};
+assert((modes.includes('xts')?[128,256]:[128,192,256]).includes(options.keyBits),'AES key bits');
 options.capacity=+(process.env.BENCH_CAPACITY||Math.max(...options.sizes));
 assert(options.capacity>=Math.max(...options.sizes)&&options.sizes.every(n=>Number.isInteger(n)&&n>=16));
 assert(options.directions.every(d=>d==='encrypt'||d==='decrypt'));
@@ -39,7 +42,7 @@ function native({mode,direction,key,iv,aad,source}) {
   return new Uint8Array(Buffer.concat(chunks));
 }
 const vectors={},entries={},modules=loadModules(dir);
-for(const mode of modes)for(const size of options.sizes){const f=fixture(mode==='xts'?512:256,size);vectors[mode+'-'+size]=native({mode,direction:'encrypt',key:f.key,iv:mode==='ccm'?f.iv12:f.iv16,aad:f.aad,source:f.input});}
+for(const mode of modes)for(const size of options.sizes){const f=fixture(mode==='xts'?options.keyBits*2:options.keyBits,size);vectors[mode+'-'+size]=native({mode,direction:'encrypt',key:f.key,iv:mode==='ccm'?f.iv12:f.iv16,aad:f.aad,source:f.input});}
 if(names.includes('noble'))entries.noble={entry:resolve(process.env.NOBLE_CIPHERS||'references/noble-ciphers/src/aes.ts')};
 if(names.includes('awasm')){assert(process.env.AWASM_NOBLE);entries.awasm={entry:resolve(process.env.AWASM_NOBLE),backends:{kw:'aes_kw',kwp:'aes_kwp'}};}
 let results,engine;
@@ -61,3 +64,8 @@ else {
 writeFileSync(join(dir,'extra-'+(browserMode?'browser-':'')+'benchmark.json'),JSON.stringify({engine,options,references:referenceMetadata(entries),
   policy:'warm complete public operations; crypto-4k retains keys and reuses outputs; references/native include per-message setup and output allocation',results},null,2)+'\n');
 if(process.env.BENCH_GATE==='1'&&results.some(r=>Object.values(r.comparisons).some(c=>!c.stable||c.lower95<=1)))process.exitCode=1;
+if(process.env.BENCH_VARIANT_GATE==='1') {
+  assert(select.includes('wasmVsScalar'),'Variant gate requires wasmVsScalar');
+  const selected=results.filter(r=>r.size>=4096);assert(selected.length,'Variant gate requires inputs of at least 4096 bytes');
+  if(selected.some(r=>!r.comparisons.wasmVsScalar.stable||r.comparisons.wasmVsScalar.lower95<1.2))process.exitCode=1;
+}

@@ -302,12 +302,18 @@ export function createSalsa20(key: Uint8Array, options?: Salsa20Options): Salsa2
 /** Copy a 32-byte key and synchronously prepare XSalsa20 and NaCl/libsodium secretbox. */
 export function createXSalsa20(key: Uint8Array, options?: Salsa20Options): XSalsa20;
 
-/** XTS reuses the scalar AES modules; each binary must be at most 4096 bytes. */
+/** XTS reuses existing AES modules; each binary must be at most 4096 bytes. */
 export interface AESXTSModules {
   /** AES forward rounds, table generation and key setup. */
   aes: Uint8Array;
   /** AES inverse rounds and inverse key setup. */
   inverse: Uint8Array;
+  /**
+   * Optional inverse-simd.wasm shared with CBC; validates once during setup.
+   * Invalid or unsupported bytes select scalar AES; sizes above 4096 bytes are rejected.
+   * Decrypts complete eight-block batches in bodies of at least 4096 bytes.
+   */
+  inverseSimd?: Uint8Array;
 }
 /** Options used during explicit, synchronous XTS setup. */
 export interface AESXTSOptions {
@@ -315,7 +321,7 @@ export interface AESXTSOptions {
   backend?: 'auto' | 'wasm' | 'js';
   /** Maximum bytes per storage data unit: 16..16777216, default 65536. */
   capacity?: number;
-  /** Caller-loaded scalar AES modules. */
+  /** Caller-loaded scalar AES modules and optional inverse accelerator. */
   modules?: AESXTSModules;
 }
 /**
@@ -326,7 +332,7 @@ export interface AESXTSOptions {
 export interface AESXTS {
   /** Selected execution backend. */
   readonly backend: 'wasm' | 'js';
-  /** Currently false: this context uses scalar AES. */
+  /** Whether SIMD decryption was selected at setup; small data units and tails use scalar AES. */
   readonly simd: boolean;
   /** Maximum storage data-unit length, bounded by 16 MiB. */
   readonly capacity: number;

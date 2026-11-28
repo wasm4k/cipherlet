@@ -56,8 +56,11 @@ the returned length excludes KWP padding. CCM accepts 7..13-byte nonces and
 32..128-bit tags in increments of 16 bits; ciphertext is followed by its tag.
 All integrity failures return -1 and leave caller output untouched.
 
-`createAESXTS(key, options)` is a separate storage cipher using only
-`modules: { aes, inverse }`. Keys are 32 or 64 bytes: distinct data and tweak
+`createAESXTS(key, options)` is a separate storage cipher using
+`modules: { aes, inverse, inverseSimd? }`. Optional `inverseSimd` reuses CBC's
+accelerator for decryption; setup validates it once and falls back to scalar AES.
+Bodies below 4 KiB, incomplete batches and ciphertext stealing use scalar AES.
+Keys are 32 or 64 bytes: distinct data and tweak
 keys concatenated. `encrypt(tweak, input, output)` and `decrypt` accept a raw
 16-byte tweak and 16 bytes through 16 MiB per data unit, with ciphertext stealing
 for partial final blocks. The caller encodes the storage identifier. XTS provides

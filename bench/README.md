@@ -117,3 +117,9 @@ for Chromium. `BENCH_MODES=ccm,xts BENCH_COMPARE=wasmVsNative` measures Node nat
 context, since these reference packages do not implement CCM/XTS. All use the
 existing size, direction, sampling and capacity options. Native timings include
 per-message setup and allocation; correctness vectors also run in the browser.
+Use `BENCH_MODES=xts BENCH_DIRECTIONS=decrypt BENCH_COMPARE=wasmVsScalar`
+to compare the shared inverse accelerator with scalar XTS, including in Chromium.
+`BENCH_KEY_BITS=128` or `256` selects each half of the XTS key.
+`BENCH_VARIANT_GATE=1` requires stable lower confidence bounds of at least 1.2
+for the selected cases of at least 4 KiB. Include smaller sizes separately to
+check dispatch overhead and scalar fallback behavior.
