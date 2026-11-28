@@ -13,7 +13,7 @@ export function runExtra(libraries, modules, vectors, options) {
       if (name === 'js' || name === 'wasm' || name === 'scalar') {
         const selected = name === 'scalar' ? { ...modules, ctrSimd: undefined, inverseSimd: undefined } : modules;
         const context = libraries.lib[mode === 'xts' ? 'createAESXTS' : 'createAES'](f.key,
-          { backend: name === 'js' ? 'js' : 'wasm', modules: selected, capacity: options.capacity }); contexts.push(context);
+          { backend: name === 'js' ? 'js' : 'wasm', modules: selected, capacity: options.capacity, gcm: false }); contexts.push(context);
         fn = mode === 'xts' ? () => context[direction](iv, source, output)
           : mode === 'ccm' ? () => context[direction === 'encrypt' ? 'ccmEncrypt' : 'ccmDecrypt'](iv, source, output, f.aad)
           : () => context[mode + (direction === 'encrypt' ? 'Wrap' : 'Unwrap')](source, output);

@@ -18,11 +18,15 @@ aes.destroy();
 
 Load the module bytes before calling `createAES`; compilation and instantiation use synchronous constructors. The library performs no I/O. Use `backend: 'js'` for the fallback. The default `auto` selects Wasm when supplied and available, otherwise JavaScript. There are no workers, pools, promises or implicit cryptographic initialization.
 
-Supply the optional `ctrSimd` binary alongside all four scalar binaries to accelerate CTR and GCM. Setup validates it once and selects scalar Wasm when SIMD is unavailable; `aes.simd` reports the selection. CTR inputs below 4 KiB, counters narrower than 32 bits, and low-word counter wrap use the scalar AES core. The SIMD loop processes eight blocks together, with scalar prefixes and tails. The same binary includes SIMD GHASH for GCM authentication. Optional `inverseSimd` independently accelerates CBC decryption in batches of eight blocks; ciphertexts below 4 KiB and incomplete batches use scalar inverse AES. Either accelerator sets `aes.simd`; each is validated independently at setup and requires the scalar modules.
+Supply the optional `ctrSimd` binary alongside the scalar binaries to accelerate CTR, GCM and CCM. Setup validates it once and selects scalar Wasm when SIMD is unavailable; `aes.simd` reports the selection. CTR chunks below 4 KiB or crossing a counter-field/low-word boundary use the scalar AES core. The SIMD loop processes eight blocks together, with scalar prefixes and tails. The same binary includes SIMD GHASH for GCM authentication. Optional `inverseSimd` independently accelerates CBC decryption in batches of eight blocks; ciphertexts below 4 KiB and incomplete batches use scalar inverse AES. Either accelerator sets `aes.simd`; each is validated independently at setup and requires the scalar modules (`ghash` only when GCM is enabled).
 
 All inputs and outputs are `Uint8Array`. Encode strings in the caller. Setup copies and expands the key, allocates fixed memory and prepares lookup tables. Successful cipher calls allocate no buffers or views, never grow memory and return the number of bytes written. Arbitrary external input/output overlap is supported. `capacity` bounds plaintext/CTR length; CBC padding and GCM tags have separate reserved space. AAD and nonstandard GCM IVs are processed in chunks.
 
-Scalar Wasm and JavaScript reserve 74,816 bytes for tables and state. Either or both SIMD modules add a shared 1,920 bytes for round-key bitplanes. Add capacity and 16 bytes, then round Wasm memory up to 64 KiB; JavaScript rounds up to a power of two for its handwritten asm.js integer core. The fallback also runs as ordinary ES5 without asm.js support. These memory costs are separate from the binary-size cap.
+AES uses one fixed 64 KiB page with `gcm: false`, or two pages with GCM enabled (the default), independently of `capacity` and SIMD selection. With GCM disabled, omit `modules.ghash`; GCM calls throw. XTS always uses one page. Both backends process large messages through a 53,248-byte in-place window; the JavaScript heap remains a power of two for its handwritten asm.js integer core, which also runs as ordinary ES5. These page limits apply to AES/XTS; ChaCha and Salsa still size their fixed storage by capacity.
+
+The AES layout reserves bytes 0..8703 for lookup tables, 8704..9791 for keys and mode state, and 9792..11711 for shared SIMD key bitplanes. The payload begins at 11712. GCM's 65,536-byte GHASH table occupies page two. Chunked decryption checks GCM authentication or CBC padding before writing output; CCM messages exceeding the window require a second CTR pass after authentication.
+
+Rebuild all AES binaries with the matching JavaScript layout. The bulk-performance acceptance gate is still open; see the [experiment notes](bench/experiments.md) for the transfer and large-CCM costs.
 
 CTR uses a 16-byte counter and an optional counter width of 1–128 bits. CBC uses a 16-byte IV and PKCS#7 padding. GCM accepts additional authenticated data and WebCrypto tag lengths, with 128-bit tags by default. See [the typed API](src/index.d.ts) for output sizes and error behavior. Keys, counters, nonces and IVs remain unchanged unless aliased by output.
 
@@ -51,7 +55,8 @@ unsupported SIMD falls back to scalar. Small calls and batch tails remain scalar
 AES contexts additionally expose `kwWrap`/`kwUnwrap` (RFC 3394),
 `kwpWrap`/`kwpUnwrap` (RFC 5649), and `ccmEncrypt`/`ccmDecrypt` (RFC 3610).
 KW requires at least 16 input bytes in multiples of eight; KWP accepts any
-nonempty input. Unwrap destinations reserve ciphertext length minus eight;
+nonempty input. Both are bounded by `aes.wrapCapacity = min(capacity, 53240)`;
+wrapped inputs are at most 53,248 bytes. Unwrap destinations reserve ciphertext length minus eight;
 the returned length excludes KWP padding. CCM accepts 7..13-byte nonces and
 32..128-bit tags in increments of 16 bits; ciphertext is followed by its tag.
 All integrity failures return -1 and leave caller output untouched.

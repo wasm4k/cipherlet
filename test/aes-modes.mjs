@@ -51,6 +51,22 @@ for(const backend of ['js','wasm']) {
     const small=lib.createAES(key,{backend,modules,capacity}),input=randomBytes(capacity),wrapped=new Uint8Array(Math.ceil(capacity/8)*8+8),plain=new Uint8Array(wrapped.length-8);
     small.kwpWrap(input,wrapped);assert.equal(small.kwpUnwrap(wrapped,plain),capacity);assert.deepEqual(plain.subarray(0,capacity),new Uint8Array(input));small.destroy();
   }
+  // Integrity-preserving key wrapping is bounded by the in-place window.
+  const bounded=lib.createAES(key,{backend,modules,capacity:1048576,gcm:false});
+  assert.equal(bounded.wrapCapacity,53240);
+  for(const mode of ['kw','kwp']) {
+    const input=randomBytes(53240),wrapped=new Uint8Array(53248),plain=new Uint8Array(53240);
+    const oracle=createCipheriv('id-aes256-wrap'+(mode==='kwp'?'-pad':''),key,
+      mode==='kwp'?Buffer.from('a65959a6','hex'):Buffer.alloc(8,166));
+    bounded[mode+'Wrap'](input,wrapped);
+    assert.deepEqual(wrapped,new Uint8Array(Buffer.concat([oracle.update(input),oracle.final()])));
+    assert.equal(bounded[mode+'Unwrap'](wrapped,plain),input.length);assert.deepEqual(plain,new Uint8Array(input));
+    plain.fill(91);wrapped[wrapped.length-1]^=1;
+    assert.equal(bounded[mode+'Unwrap'](wrapped,plain),-1);assert(plain.every(x=>x===91));
+    assert.throws(()=>bounded[mode+'Wrap'](new Uint8Array(mode==='kw'?53248:53241),new Uint8Array(53256)),/length/);
+    assert.throws(()=>bounded[mode+'Unwrap'](new Uint8Array(53256),new Uint8Array(53248)),/length/);
+  }
+  bounded.destroy();
   const xts=lib.createAESXTS(randomBytes(64),{backend,modules,capacity:33});
   for(const n of [0,1,15,34])assert.throws(()=>xts.encrypt(new Uint8Array(16),new Uint8Array(n),out),/length/);
   assert.throws(()=>xts.decrypt(new Uint8Array(15),new Uint8Array(16),out),/tweak/);xts.destroy();

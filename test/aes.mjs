@@ -34,6 +34,33 @@ function nativeCTR(key, iv, input, bits) {
   }
   return out;
 }
+function longIVGCM(key, iv, input, aad) {
+  // Independent polynomial GHASH for IVs beyond OpenSSL's public IV length limit.
+  const integer = bytes => BigInt('0x' + Buffer.from(bytes).toString('hex'));
+  const encode = value => Buffer.from(value.toString(16).padStart(32, '0'), 'hex');
+  const block = value => { const c = createCipheriv('aes-' + key.length * 8 + '-ecb', key, null); c.setAutoPadding(false); return c.update(value); };
+  const h = integer(block(new Uint8Array(16)));
+  function hash(value, data) {
+    for (let pos = 0; pos < data.length; pos += 16) {
+      const padded = new Uint8Array(16); padded.set(data.subarray(pos, pos + 16));
+      const x = value ^ integer(padded); let v = h; value = 0n;
+      for (let bit = 127n; bit >= 0n; bit--) {
+        if ((x >> bit) & 1n) value ^= v;
+        v = (v >> 1n) ^ ((v & 1n) ? 0xe1000000000000000000000000000000n : 0n);
+      }
+    }
+    return value;
+  }
+  const j0 = hash(hash(0n, iv), encode(BigInt(iv.length) * 8n));
+  const counter = encode((j0 & ~0xffffffffn) | ((j0 + 1n) & 0xffffffffn));
+  const ciphertext = nativeCTR(key, counter, input, 32);
+  const tag = hash(hash(hash(0n, aad), ciphertext), encode(BigInt(aad.length) * (1n << 67n) + BigInt(input.length) * 8n)) ^ integer(block(encode(j0)));
+  return new Uint8Array(Buffer.concat([ciphertext, encode(tag)]));
+}
+for (const length of [1, 31]) {
+  const key = bytes(32), iv = bytes(length), input = bytes(33), aad = bytes(17);
+  equal(longIVGCM(key, iv, input, aad), native('gcm', key, iv, input, aad), 'polynomial GCM oracle');
+}
 for (const value of Object.values(modules)) {
   assert(value.length <= 4096);
   const mod = new WebAssembly.Module(value);
@@ -46,7 +73,7 @@ for (const variant of ['js', 'scalar', ...(modules.ctrSimd ? ['simd'] : [])]) {
     const key = bytes(keySize), keyCopy = key.slice(), c = createAES(key, { backend, modules: selectedModules });
     assert.equal(c.backend, backend);
     assert.equal(c.simd, variant === 'simd');
-    for (const n of [0, 1, 2, 15, 16, 17, 31, 32, 63, 128, 255, 1025, 4095, 4096, 4097, 8193, 65536]) {
+    for (const n of [0, 1, 2, 15, 16, 17, 31, 32, 63, 128, 255, 1025, 4095, 4096, 4097, 8193, 53247, 53248, 53249, 65536]) {
       const input = bytes(n), original = input.slice(), iv = bytes(16), ivCopy = iv.slice(), aad = bytes(n % 33);
       for (const mode of ['ctr', 'cbc', 'gcm']) {
         const nonce = mode === 'gcm' ? iv.subarray(0, 12) : iv;
@@ -110,9 +137,8 @@ for (const variant of ['js', 'scalar', ...(modules.ctrSimd ? ['simd'] : [])]) {
         aad[0] ^= 1; iv[0] ^= 1; assert.equal(c.gcmDecrypt(iv, out, dec, aad, tagLength), -1); equal(dec, untouched);
       }
     }
-    // Arbitrary overlap works because each operation stages inputs before writing output.
-    for (const mode of ['ctr', 'cbc', 'gcm']) {
-      const length = variant === 'simd' ? 4137 : 37;
+    // Include overlaps that would overwrite input in the next private window.
+    for (const mode of ['ctr', 'cbc', 'gcm']) for (const length of [37, 4137, 53249, 65536]) {
       for (const shift of [-3, 0, 5]) {
         const storage = bytes(length + 64), input = storage.subarray(8, 8 + length), original = input.slice(), iv = bytes(16);
         const needed = mode === 'cbc' ? (Math.floor(length / 16) + 1) * 16 : mode === 'gcm' ? length + 16 : length;
@@ -165,6 +191,38 @@ for (const variant of ['js', 'scalar', ...(modules.ctrSimd ? ['simd'] : [])]) {
   const vout = new Uint8Array(16);
   vector.ctr(hex('f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff'), hex('6bc1bee22e409f96e93d7e117393172a'), vout);
   equal(vout, hex('874d6191b620e3261bef6864990db6ce'), 'NIST SP 800-38A CTR'); vector.destroy();
+}
+// Cross multiple windows with carries, large AAD/IVs and authenticated failures.
+for (const variant of ['js', 'scalar', ...(modules.ctrSimd ? ['simd'] : [])]) {
+  const backend = variant === 'js' ? 'js' : 'wasm', selected = variant === 'simd' ? modules : scalarModules;
+  for (const keySize of [16, 24, 32]) for (const gcm of [false, true]) {
+    const key = bytes(keySize), input = bytes(106513), iv = bytes(16), out = bytes(input.length + 32);
+    const c = createAES(key, { backend, modules: selected, capacity: input.length, gcm });
+    for (const bits of [13, 17, 31, 32, 33, 65, 128]) {
+      iv.fill(255); iv[0] = 0xa9;
+      c.ctr(iv, input, out, bits);
+      const k = await webcrypto.subtle.importKey('raw', key, 'AES-CTR', false, ['encrypt']);
+      equal(out.subarray(0, input.length), new Uint8Array(await webcrypto.subtle.encrypt(
+        { name: 'AES-CTR', counter: iv, length: bits }, k, input)), 'multiple-window counter carry');
+    }
+    const cipher = native('cbc', key, iv, input), saved = out.slice();
+    cipher[cipher.length - 17] ^= 0x80;
+    assert.equal(c.cbcDecrypt(iv, cipher, out), -1); equal(out, saved, 'large CBC invalid padding');
+    cipher[cipher.length - 17] ^= 0x80;
+    assert.equal(c.cbcDecrypt(iv, cipher, out), input.length); equal(out.subarray(0, input.length), input);
+    if (gcm) {
+      const aad = bytes(106511), nonce = bytes(53249), sealed = bytes(input.length + 16);
+      const expected = longIVGCM(key, nonce, input, aad);
+      c.gcmEncrypt(nonce, input, sealed, aad); equal(sealed, expected, 'multiple-window GCM IV/AAD');
+      const untouched = out.slice();
+      for (const at of [53248, 106496, sealed.length - 1]) {
+        sealed[at] ^= 1; assert.equal(c.gcmDecrypt(nonce, sealed, out, aad), -1);
+        equal(out, untouched, 'large GCM failure preserves output'); sealed[at] ^= 1;
+      }
+      assert.equal(c.gcmDecrypt(nonce, sealed, out, aad), input.length); equal(out.subarray(0, input.length), input);
+    }
+    c.destroy();
+  }
 }
 assert.throws(() => createAES(bytes(15)));
 assert.throws(() => createAES(bytes(16), { capacity: 0 }));

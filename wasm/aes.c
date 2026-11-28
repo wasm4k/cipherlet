@@ -51,14 +51,14 @@ EXPORT("k") void key(u32 nk) {
   a = x; b = y; c = z; d = w; \
 } while (0)
 
-// mode: 0 = block encryption, 2 = CBC (already padded).
+// mode: 0 = block encryption, 2 = padded CBC, 3 = CBC-MAC preserving input.
 EXPORT("r") __attribute__((noinline)) void run(u32 p, u32 n, u32 nr, u32 mode) {
   __builtin_assume(nr == 10 || nr == 12 || nr == 14);
   u32 c0 = IV[0], c1 = IV[1], c2 = IV[2], c3 = IV[3];
   for (u32 pos = 0; pos < n; pos += 16) {
     u8 *q = (u8 *)(p + pos);
     u32 a = load(q), b = load(q+4), c = load(q+8), d = load(q+12);
-    if (mode == 2) { a ^= c0; b ^= c1; c ^= c2; d ^= c3; }
+    if (mode & 2) { a ^= c0; b ^= c1; c ^= c2; d ^= c3; }
     a ^= EK[0]; b ^= EK[1]; c ^= EK[2]; d ^= EK[3];
     STEP(4);
     u32 r = 8;
@@ -67,8 +67,9 @@ EXPORT("r") __attribute__((noinline)) void run(u32 p, u32 n, u32 nr, u32 mode) {
     u32 x = LAST(a,b,c,d) ^ EK[4*nr], y = LAST(b,c,d,a) ^ EK[4*nr+1];
     u32 z = LAST(c,d,a,b) ^ EK[4*nr+2], w = LAST(d,a,b,c) ^ EK[4*nr+3];
     c0 = x; c1 = y; c2 = z; c3 = w;
-    save(q,x); save(q+4,y); save(q+8,z); save(q+12,w);
+    if (mode != 3) { save(q,x); save(q+4,y); save(q+8,z); save(q+12,w); }
   }
+  if (mode == 3) { IV[0]=c0; IV[1]=c1; IV[2]=c2; IV[3]=c3; }
 }
 
 // RFC 3394 semiblock loop; scratch is explicit fixed state, never a C stack.
@@ -86,14 +87,5 @@ EXPORT("w") void wrap(u32 p, u32 n, u32 nr) {
   a[0]=c0;a[1]=c1;
 }
 
-// Preserve plaintext while computing CBC-MAC. Keeping this loop separate leaves
-// the existing CBC/block round function unchanged; all scratch is fixed state.
-EXPORT("m") void mac(u32 p, u32 n, u32 nr) {
-  u32 *s=(u32 *)SCRATCH;
-  for (u32 end=p+n; p<end; p+=16) {
-    const u32 *q=(const u32 *)p;
-    s[0]=q[0];s[1]=q[1];s[2]=q[2];s[3]=q[3];
-    run((u32)SCRATCH,16,nr,2);
-    IV[0]=s[0];IV[1]=s[1];IV[2]=s[2];IV[3]=s[3];
-  }
-}
+// Keep the complete MAC loop and its chaining words inside the round function.
+EXPORT("m") void mac(u32 p, u32 n, u32 nr) { run(p,n,nr,3); }

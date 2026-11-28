@@ -42,13 +42,20 @@ def audit(path, simd=False):
     imports = [s.strip() for s in wat.splitlines() if "(import " in s]
     if len(imports) != 1 or '(import "e" "m" (memory ' not in imports[0]:
         raise RuntimeError(f"{path.name}: expected only shared memory import, got {imports}")
+    limits = re.search(r'\(memory\s+(?:\(;\d+;\)\s+)?(\d+)\s+(\d+)\)', imports[0])
+    expected = (2 if path.stem == "ghash" else 1,
+                32768 if path.stem.startswith(("chacha", "salsa")) else 2)
+    if not limits or tuple(map(int, limits.groups())) != expected:
+        raise RuntimeError(f"{path.name}: unexpected imported memory limits: {imports[0]}")
     if re.search(r"\(data .*\(i32.const (?!0\))", wat):
         raise RuntimeError(f"{path.name}: unexpected data prefix")
     uses_simd = bool(re.search(r"\bv128\b|\b[if]\d+x\d+\.", wat))
     if uses_simd != simd:
         raise RuntimeError(f"{path.name}: expected {'SIMD instructions' if simd else 'scalar fallback'}")
     run(os.environ.get("WASM_VALIDATE", "wasm-validate"), str(path))
-    return {"bytes": len(data), "stack": 0, "functionImports": 0, "start": False, "simd": uses_simd}
+    offsets = list(map(int, re.findall(r"\(data .*?\(i32.const (\d+)\)", wat)))
+    return {"bytes": len(data), "stack": 0, "functionImports": 0, "start": False, "simd": uses_simd,
+            "memoryMinPages": expected[0], "memoryMaxPages": expected[1], "dataOffsets": offsets}
 
 
 def main():
@@ -85,7 +92,8 @@ def main():
             "-fno-vectorize", "-fno-slp-vectorize", "-Wall", "-Wextra", "-Werror",
             "-Wl,--no-entry", "-Xlinker", "--import-memory=e,m", "-Wl,-z,stack-size=0",
             "-Wl,--stack-first", "-Wl,--global-base=0",
-            "-Wl,--initial-memory=" + ("65536" if name.startswith(("chacha", "salsa")) else "131072"), "-Wl,--max-memory=2147483648",
+            "-Wl,--initial-memory=" + ("131072" if name == "ghash" else "65536"),
+            "-Wl,--max-memory=" + ("2147483648" if name.startswith(("chacha", "salsa")) else "131072"),
             "-Wl,--strip-all", str(ROOT / "wasm" / (name + ".c")), "-o", str(raw))
         # Check before optimization too: constant folding must not hide a stack spill.
         raw_wat = run(os.environ.get("WASM2WAT", "wasm2wat"), str(raw))

@@ -2,8 +2,8 @@
 
 // Additional modes reuse prepared AES tables, round keys and fixed storage.
 /** @internal Attach key wrapping and CCM to an explicitly prepared AES context. */
-module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear) {
-  var IV = 9184, HS = 9200, MASK = 9232, S = 9248;
+module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear, io, crypt, counterAt) {
+  var IV = 9184, HS = 9200, MASK = 9232, S = 9248, COUNTER = 9280, MAC = 9328;
   function enc(p) { core.r(p, 16, nr, 0, 128); }
   function move(to, from, n) { for (var i = 0; i < n; i++) b[to + i] = b[from + i]; }
   function putBE(p, n, value) { for (var i = n - 1; i >= 0; i--) { b[p + i] = value % 256; value = Math.floor(value / 256); } }
@@ -13,7 +13,7 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear)
   function wrap(input, output, padded) {
     var n = input.length, length = padded ? Math.ceil(n / 8) * 8 : n, count = length / 8, i, j;
     ready(n, output, length + 8);
-    if (!n || (!padded && (n < 16 || n % 8))) throw new Error('key wrap length');
+    if (!n || length + 8 > io.size || (!padded && (n < 16 || n % 8))) throw new Error('key wrap length');
     b.set(input, DATA + 8); clear(DATA + 8 + n, length - n);
     if (padded) { b[S] = 0xa6; b[S + 1] = 0x59; b[S + 2] = 0x59; b[S + 3] = 0xa6; putBE(S + 4, 4, n); }
     else for (i = 0; i < 8; i++) b[S + i] = 0xa6;
@@ -30,7 +30,7 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear)
   function unwrap(input, output, padded) {
     var length = input.length - 8, count = length / 8, i, j, bad = 0, n = length;
     ready(padded ? length - 7 : length, output, Math.max(0, length));
-    if (input.length % 8 || input.length < (padded ? 16 : 24)) throw new Error('key wrap length');
+    if (input.length > io.size || input.length % 8 || input.length < (padded ? 16 : 24)) throw new Error('key wrap length');
     b.set(input, DATA); clear(IV, 16); move(S, DATA, 8);
     if (count === 1) { move(S + 8, DATA + 8, 8); core.d(S, 16, nr); move(DATA + 8, S + 8, 8); }
     else if (core.v) { core.v(DATA, length, nr); move(S, DATA, 8); }
@@ -51,28 +51,28 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear)
   }
   /**
    * Wrap raw key bytes with RFC 3394 AES-KW and its default integrity value.
-   * @param {Uint8Array} input At least 16 bytes, a multiple of 8, bounded by capacity.
+   * @param {Uint8Array} input At least 16 bytes, a multiple of 8, bounded by wrapCapacity.
    * @param {Uint8Array} output Destination of at least input.length + 8 bytes.
    * @returns {number} Wrapped length. Arbitrary input/output overlap is supported.
    */
   context.kwWrap = function (input, output) { return wrap(input, output, false); };
   /**
    * Unwrap RFC 3394 AES-KW after checking its integrity value.
-   * @param {Uint8Array} input At least 24 bytes and a multiple of 8.
+   * @param {Uint8Array} input 24..53248 bytes and a multiple of 8; the recovered key must fit capacity.
    * @param {Uint8Array} output Destination of at least input.length - 8 bytes.
    * @returns {number} Key length, or -1 on integrity failure with output untouched.
    */
   context.kwUnwrap = function (input, output) { return unwrap(input, output, false); };
   /**
    * Wrap nonempty raw key bytes with RFC 5649 AES-KWP.
-   * @param {Uint8Array} input Nonempty key bytes bounded by capacity.
+   * @param {Uint8Array} input Nonempty key bytes bounded by wrapCapacity.
    * @param {Uint8Array} output Destination of at least ceil(input.length/8)*8 + 8 bytes.
    * @returns {number} Wrapped length, including padding and integrity value.
    */
   context.kwpWrap = function (input, output) { return wrap(input, output, true); };
   /**
    * Unwrap RFC 5649 AES-KWP and validate its integrity value, length and padding.
-   * @param {Uint8Array} input At least 16 bytes and a multiple of 8.
+   * @param {Uint8Array} input 16..53248 bytes and a multiple of 8; the recovered key must fit capacity.
    * @param {Uint8Array} output Destination of at least input.length - 8 bytes.
    * @returns {number} Unpadded key length, or -1 on failure with output untouched.
    */
@@ -94,7 +94,7 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear)
     move(S, IV, 16); b[S] |= (a ? 64 : 0) | ((t - 2) << 2); putBE(S + 16 - l, l, n); enc(S); move(IV, S, 16);
     if (a) {
       clear(S, 16);
-      var prefix = a < 65280 ? 2 : a <= 4294967295 ? 6 : 10, at, pos, size, chunk = context.capacity - context.capacity % 16;
+      var prefix = a < 65280 ? 2 : a <= 4294967295 ? 6 : 10, at, pos, size, chunk = io.size;
       if (prefix > 2) { b[S] = 255; b[S + 1] = prefix === 6 ? 254 : 255; }
       putBE(S + (prefix > 2 ? 2 : 0), prefix > 2 ? prefix - 2 : 2, a);
       pos = Math.min(a, 16 - prefix);
@@ -102,7 +102,7 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear)
       core.r(S, 16, nr, 3, 128);
       while (pos < a) {
         size = Math.min(chunk, a - pos);
-        for (at = 0; at < size; at++) b[DATA + at] = aad[pos + at];
+        io.load(aad, pos, size);
         clear(DATA + size, (16 - size % 16) % 16); core.r(DATA, Math.ceil(size / 16) * 16, nr, 3, 128); pos += size;
       }
     }
@@ -110,6 +110,8 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear)
   }
   function mac(n) {
     clear(DATA + n, (16 - n % 16) % 16); core.r(DATA, Math.ceil(n / 16) * 16, nr, 3, 128);
+  }
+  function finish() {
     for (var i = 0; i < 16; i++) b[HS + i] = b[IV + i] ^ b[MASK + i];
   }
   /**
@@ -122,10 +124,14 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear)
    * @returns {number} Ciphertext plus tag length.
    */
   context.ccmEncrypt = function (nonce, input, output, aad, tagLength) {
-    var n = input.length, t = tagBytes(tagLength), i;
-    ready(n, output, n + t); t = start(nonce, n, aad, t);
-    b.set(input, DATA); mac(n); counter(nonce); b[IV + 15] = 1;
-    core.r(DATA, n, nr, 1, (15 - nonce.length) * 8); copyOut(output, n);
+    var n = input.length, t = tagBytes(tagLength), i, pos, take;
+    ready(n, output, n + t); start(nonce, n, aad, t);
+    for (pos = 0; pos < n; pos += take) {
+      take = Math.min(io.size, n - pos); io.load(input, pos, take); mac(take);
+    }
+    finish(); counter(nonce); b[IV + 15] = 1;
+    if (n <= io.size) { core.r(DATA, n, nr, 1, (15 - nonce.length) * 8); copyOut(output, n); }
+    else crypt(input, output, n, (15 - nonce.length) * 8, false);
     for (i = 0; i < t; i++) output[n + i] = b[HS + i];
     return n + t;
   };
@@ -139,13 +145,18 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear)
    * @returns {number} Plaintext length, or -1 on authentication failure with output untouched.
    */
   context.ccmDecrypt = function (nonce, input, output, aad, tagLength) {
-    var t = tagBytes(tagLength), n = input.length - t, i, bad = 0;
+    var t = tagBytes(tagLength), n = input.length - t, i, bad = 0, pos, take, bits = (15 - nonce.length) * 8;
     ready(Math.max(0, n), output, Math.max(0, n));
     if (n < 0) return -1;
-    start(nonce, n, aad, t); move(HS, IV, 16); counter(nonce); b[IV + 15] = 1;
-    b.set(input, DATA); core.r(DATA, n, nr, 1, (15 - nonce.length) * 8); move(IV, HS, 16); mac(n);
+    start(nonce, n, aad, t); move(MAC, IV, 16); counter(nonce); b[IV + 15] = 1; move(COUNTER, IV, 16);
+    for (pos = 0; pos < n; pos += take) {
+      take = Math.min(io.size, n - pos); io.load(input, pos, take); counterAt(pos / 16, bits);
+      core.r(DATA, take, nr, 1, bits); move(IV, MAC, 16); mac(take); move(MAC, IV, 16);
+    }
+    move(IV, MAC, 16); finish();
     for (i = 0; i < t; i++) bad |= input[n + i] ^ b[HS + i];
-    if (bad) { clear(DATA, input.length); return -1; }
-    return copyOut(output, n);
+    if (bad) { clear(DATA, Math.min(n, io.size)); return -1; }
+    if (n <= io.size) return copyOut(output, n);
+    move(IV, COUNTER, 16); return crypt(input, output, n, bits, false);
   };
 };

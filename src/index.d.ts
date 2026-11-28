@@ -7,29 +7,31 @@ export interface AESModules {
   /** CTR module, also used by GCM. */
   ctr: Uint8Array;
   /**
-   * Optional SIMD CTR/GCM and GHASH accelerator (ctr-simd.wasm); all scalar binaries remain required.
+   * Optional SIMD CTR/GCM and GHASH accelerator (ctr-simd.wasm); scalar AES binaries remain required; GHASH is required when GCM is enabled.
    * Validated once during setup. Unsupported or invalid accelerator bytes select scalar Wasm;
    * binaries larger than 4096 bytes are rejected. Small inputs and unusual counters use scalar.
    */
   ctrSimd?: Uint8Array;
   /**
    * Optional SIMD CBC decryption accelerator (inverse-simd.wasm).
-   * Independent of ctrSimd; all scalar binaries remain required. Setup validates it once.
+   * Independent of ctrSimd; scalar AES binaries remain required; GHASH is required when GCM is enabled. Setup validates it once.
    * Unsupported or invalid bytes select scalar Wasm; sizes above 4096 bytes are rejected.
    * Ciphertexts below 4096 bytes and incomplete batches use scalar inverse AES.
    */
   inverseSimd?: Uint8Array;
-  /** GHASH module sharing the AES context's fixed memory. */
-  ghash: Uint8Array;
+  /** GHASH module using page two; required unless options.gcm is false. */
+  ghash?: Uint8Array;
 }
 
 /** Options used only during explicit, synchronous context creation. */
 export interface AESOptions {
   /** Auto uses Wasm when modules and WebAssembly are available; otherwise handwritten JS. Default: auto. */
   backend?: 'auto' | 'wasm' | 'js';
-  /** Maximum plaintext/CTR length per operation. CBC/GCM overhead has separate reserved space. Default: 65536. */
+  /** Maximum plaintext/CTR length per operation, independent of memory size. Default: 65536. */
   capacity?: number;
-  /** Supply the four scalar artifacts and optional SIMD bytes; all initialization is synchronous. */
+  /** Enable GCM and its second memory page. Default: true. False selects one page and GCM methods throw. */
+  gcm?: boolean;
+  /** Supply the scalar artifacts and optional SIMD bytes; all initialization is synchronous. */
   modules?: AESModules;
 }
 
@@ -46,6 +48,10 @@ export interface AES {
   readonly simd: boolean;
   /** Maximum plaintext/CTR bytes accepted per call. */
   readonly capacity: number;
+  /** Whether GCM is enabled. Enabled contexts use 128 KiB; disabled contexts use 64 KiB. */
+  readonly gcm: boolean;
+  /** Maximum raw KW/KWP key length: min(capacity, 53240). Wrapping uses bounded private storage. */
+  readonly wrapCapacity: number;
   /**
    * Encrypt/decrypt CTR into output; return input.length. Counter is 16 bytes.
    * counterBits is 1..128 (default 128); only its rightmost bits wrap.
@@ -65,7 +71,7 @@ export interface AES {
   cbcDecrypt(iv: Uint8Array, input: Uint8Array, output: Uint8Array): number;
   /**
    * Encrypt GCM, appending the tag as SubtleCrypto does. Return input.length + tagLength/8.
-   * IV must be nonempty; 12 bytes recommended. AAD defaults to empty.
+   * Requires GCM enabled. IV must be nonempty; 12 bytes recommended. AAD defaults to empty.
    * tagLength is 32, 64, 96, 104, 112, 120, or 128 bits (default 128).
    * Output needs plaintext length plus tag bytes; use a unique IV for every encryption with this key.
    */
@@ -73,27 +79,27 @@ export interface AES {
   /**
    * Authenticate then decrypt GCM ciphertext with appended tag. Return plaintext length or -1.
    * On authentication failure output is untouched. Output needs input.length - tagLength/8 bytes.
-   * IV, AAD and tagLength must match encryption; supported tag lengths match gcmEncrypt.
+   * Requires GCM enabled. IV, AAD and tagLength must match encryption; tag lengths match gcmEncrypt.
    */
   gcmDecrypt(iv: Uint8Array, input: Uint8Array, output: Uint8Array, aad?: Uint8Array, tagLength?: number): number;
   /**
-   * RFC 3394 key wrapping. Input is at least 16 bytes and a multiple of 8, at most capacity.
+   * RFC 3394 key wrapping. Input is at least 16 bytes and a multiple of 8, at most wrapCapacity.
    * Output needs input.length + 8 bytes. Returns wrapped length. Supports arbitrary overlap.
    */
   kwWrap(input: Uint8Array, output: Uint8Array): number;
   /**
-   * RFC 3394 unwrapping. Input is at least 24 bytes and a multiple of 8.
+   * RFC 3394 unwrapping. Input is 24..53248 bytes and a multiple of 8; unwrapped key must fit capacity.
    * Output needs input.length - 8 bytes. Returns key length, or -1 with output untouched on integrity failure.
    */
   kwUnwrap(input: Uint8Array, output: Uint8Array): number;
   /**
-   * RFC 5649 padded key wrapping. Input is nonempty and at most capacity.
+   * RFC 5649 padded key wrapping. Input is nonempty and at most wrapCapacity.
    * Output needs ceil(input.length/8)*8 + 8 bytes. Returns wrapped length.
    */
   kwpWrap(input: Uint8Array, output: Uint8Array): number;
   /**
    * RFC 5649 unwrapping, including integrity, length and zero-padding checks.
-   * Input is at least 16 bytes and a multiple of 8. Output needs input.length - 8 bytes.
+   * Input is 16..53248 bytes and a multiple of 8; unwrapped key must fit capacity. Output needs input.length - 8 bytes.
    * Returns unpadded key length, or -1 with output untouched on integrity failure.
    */
   kwpUnwrap(input: Uint8Array, output: Uint8Array): number;
@@ -116,7 +122,8 @@ export interface AES {
 
 /**
  * Explicitly prepare an AES-128/192/256 key using a 16/24/32-byte Uint8Array.
- * Copies the key, allocates fixed memory, builds tables and synchronously initializes the selected backend.
+ * Copies the key, allocates one page (gcm:false) or two pages, builds tables and initializes synchronously.
+ * Messages larger than the private processing window are processed in chunks without per-call allocation.
  * There is no automatic I/O, asynchronous initialization, worker, pool or implicit crypto setup.
  */
 export function createAES(key: Uint8Array, options?: AESOptions): AES;
@@ -319,7 +326,7 @@ export interface AESXTSModules {
 export interface AESXTSOptions {
   /** Auto selects supplied Wasm when available, otherwise handwritten ES5. Default: auto. */
   backend?: 'auto' | 'wasm' | 'js';
-  /** Maximum bytes per storage data unit: 16..16777216, default 65536. */
+  /** Maximum bytes per storage data unit: 16..16777216, default 65536. Memory stays fixed at 64 KiB. */
   capacity?: number;
   /** Caller-loaded scalar AES modules and optional inverse accelerator. */
   modules?: AESXTSModules;
@@ -351,6 +358,6 @@ export interface AESXTS {
 }
 /**
  * Copy a 32- or 64-byte key (data key followed by a distinct tweak key) and prepare AES-XTS.
- * Allocates fixed storage only during explicit synchronous setup. Equal key halves are rejected.
+ * Allocates one 64 KiB page only during explicit synchronous setup. Equal key halves are rejected.
  */
 export function createAESXTS(key: Uint8Array, options?: AESXTSOptions): AESXTS;

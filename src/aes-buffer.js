@@ -1,0 +1,56 @@
+'use strict';
+
+// One in-place window, shared by all AES operations. GHASH occupies page two.
+// Keep the heap a power of two for asm.js; the window need not be a power of two.
+/** @internal Prepare fixed views and allocation-free transfers. */
+module.exports = function (buffer, capacity) {
+  var DATA = 11712, size = 53248, b = new Uint8Array(buffer), w = new Uint32Array(buffer), chunks = [], i;
+  var span = Math.min(size, capacity), payload = new Uint8Array(buffer, DATA, span);
+  for (i = 0; i < size; i += 4096) chunks.push(new Uint8Array(buffer, DATA + i, 4096));
+  function load(input, pos, n) {
+    if (pos === 0 && input.length <= size + 16) { b.set(input, DATA); return; }
+    var j = 0, p = 0, q = 0, end = 0;
+    // AAD/IVs can exceed the message capacity; preserve wide external offsets.
+    if (pos > 2147483647 - n) {
+      for (; j < n; j++) b[DATA + j] = input[pos + j];
+      return;
+    }
+    pos = pos | 0; n = n | 0; end = (n - 31) | 0;
+    // Pack unaligned external bytes into aligned words without allocating views.
+    for (; (j | 0) < (end | 0); j = (j + 32) | 0) {
+      p = (DATA + j) | 0; q = (pos + j) | 0;
+      w[p >> 2] = input[q] | input[(q + 1) | 0] << 8 | input[(q + 2) | 0] << 16 | input[(q + 3) | 0] << 24;
+      w[(p + 4) >> 2] = input[(q + 4) | 0] | input[(q + 5) | 0] << 8 | input[(q + 6) | 0] << 16 | input[(q + 7) | 0] << 24;
+      w[(p + 8) >> 2] = input[(q + 8) | 0] | input[(q + 9) | 0] << 8 | input[(q + 10) | 0] << 16 | input[(q + 11) | 0] << 24;
+      w[(p + 12) >> 2] = input[(q + 12) | 0] | input[(q + 13) | 0] << 8 | input[(q + 14) | 0] << 16 | input[(q + 15) | 0] << 24;
+      w[(p + 16) >> 2] = input[(q + 16) | 0] | input[(q + 17) | 0] << 8 | input[(q + 18) | 0] << 16 | input[(q + 19) | 0] << 24;
+      w[(p + 20) >> 2] = input[(q + 20) | 0] | input[(q + 21) | 0] << 8 | input[(q + 22) | 0] << 16 | input[(q + 23) | 0] << 24;
+      w[(p + 24) >> 2] = input[(q + 24) | 0] | input[(q + 25) | 0] << 8 | input[(q + 26) | 0] << 16 | input[(q + 27) | 0] << 24;
+      w[(p + 28) >> 2] = input[(q + 28) | 0] | input[(q + 29) | 0] << 8 | input[(q + 30) | 0] << 16 | input[(q + 31) | 0] << 24;
+    }
+    for (; (j | 0) < (n | 0); j = (j + 1) | 0) b[(DATA + j) | 0] = input[(pos + j) | 0] | 0;
+  }
+  function copy(out, n, offset) {
+    offset = offset || 0;
+    var j = 0, p, q;
+    if (n >= span) { out.set(payload, offset); j = span; }
+    else for (; j + 4096 <= n; j += 4096) out.set(chunks[j / 4096], offset + j);
+    for (; j + 8 <= n; j += 8) {
+      p = DATA + j; q = offset + j;
+      out[q] = b[p]; out[q + 1] = b[p + 1]; out[q + 2] = b[p + 2]; out[q + 3] = b[p + 3];
+      out[q + 4] = b[p + 4]; out[q + 5] = b[p + 5]; out[q + 6] = b[p + 6]; out[q + 7] = b[p + 7];
+    }
+    for (; j < n; j++) out[offset + j] = b[DATA + j];
+    return n;
+  }
+  function source(input, out, n) {
+    // A forward output overlapping unread input needs one external memmove.
+    if (input.buffer === out.buffer && out.byteOffset > input.byteOffset && out.byteOffset < input.byteOffset + n) {
+      if (n === input.length) out.set(input);
+      else for (var j = n - 1; j >= 0; j--) out[j] = input[j];
+      return out;
+    }
+    return input;
+  }
+  return { data: DATA, size: size, load: load, copy: copy, source: source };
+};

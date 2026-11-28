@@ -35,7 +35,10 @@ try {
   await page.goto('http://127.0.0.1:' + server.address().port);
   await page.addScriptTag({ content: 'window.checkChaCha = ' + checkChaCha.toString() + ';' });
   await page.addScriptTag({ content: 'window.checkSalsa = ' + checkSalsa.toString() + '; window.checkAESModes = ' + checkAESModes.toString() + ';' });
-  const report = await page.evaluate(async ({ binaries, aes192, chacha, xchacha, salsa, aesModes }) => {
+  // Send fixtures as JSON: recursive protocol serialization creates an object
+  // per byte and can exhaust Node's heap for the chunk-boundary vectors.
+  const report = await page.evaluate(async serialized => {
+    const { binaries, aes192, chacha, xchacha, salsa, aesModes } = JSON.parse(serialized);
     const modules = Object.fromEntries(Object.entries(binaries).map(([k, v]) => [k, new Uint8Array(v)]));
     const scalarModules = { ...modules }; delete scalarModules.ctrSimd; delete scalarModules.inverseSimd;
     const equal = (a, b) => { if (a.length !== b.length || !a.every((x, i) => x === b[i])) throw new Error('ciphertext mismatch'); };
@@ -64,7 +67,7 @@ try {
         window.Promise = savedPromise; WebAssembly.compile = savedCompile; WebAssembly.instantiate = savedInstantiate;
         if (ctx.backend !== backend) throw new Error('unexpected backend');
         if (ctx.simd !== (variant === 'simd' || variant === 'inverse-only')) throw new Error('unexpected SIMD selection');
-        for (const size of [0, 1, 15, 16, 17, 1024, 4095, 4096, 4097, 65536]) {
+        for (const size of [0, 1, 15, 16, 17, 1024, 4095, 4096, 4097, 53247, 53248, 53249, 65536]) {
           const input = crypto.getRandomValues(new Uint8Array(size)), iv = crypto.getRandomValues(new Uint8Array(16));
           const aad = crypto.getRandomValues(new Uint8Array(31));
           for (const mode of ['ctr', 'cbc', 'gcm']) {
@@ -126,7 +129,7 @@ try {
       chachaSubtle = true;
     } catch (error) { if (error.name !== 'NotSupportedError') throw error; }
     return { checks, chachaChecks, xchachaChecks, salsaChecks, aesModeChecks, kwChecks, chachaSubtle, userAgent: navigator.userAgent, syncInitialization: true };
-  }, { binaries: modules, aes192, chacha: chachaVectors(), xchacha: chachaVectors(true), salsa: salsaVectors(), aesModes: aesModeVectors() });
+  }, JSON.stringify({ binaries: modules, aes192, chacha: chachaVectors(), xchacha: chachaVectors(true), salsa: salsaVectors(), aesModes: aesModeVectors() }));
   writeFileSync(resolve(dir, 'browser-result.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(`Chromium: ${report.checks} AES, ${report.chachaChecks} ChaCha and ${report.xchachaChecks} XChaCha checks passed; ${report.salsaChecks} Salsa, ${report.aesModeChecks} AES modes, ${report.kwChecks} SubtleCrypto KW; synchronous initialization; ChaCha SubtleCrypto: ${report.chachaSubtle}`);
 } finally {

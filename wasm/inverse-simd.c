@@ -8,7 +8,6 @@
 #include "layout.h"
 #include <wasm_simd128.h>
 // Eight 16-byte bitplanes for each of at most 15 expanded round keys.
-#define BK DATA
 #define XOR(a,b) wasm_v128_xor(a,b)
 #define ROW1(v) wasm_i8x16_shuffle(v,v,1,2,3,0,5,6,7,4,9,10,11,8,13,14,15,12)
 #define ROW2(v) wasm_i8x16_shuffle(v,v,2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13)
@@ -28,9 +27,11 @@ EXPORT("k") __attribute__((minsize)) void key(u32 nr) {
     }
   }
 }
-// Whole batches of eight ciphertext blocks. IV is updated for the scalar tail.
-EXPORT("r") void run(u32 p,u32 n,u32 nr) {
-  v128_t prev=wasm_v128_load(IV);
+// Whole batches of eight blocks. ecb=1 omits CBC chaining for XTS.
+// CBC preserves IV for the scalar tail; ECB leaves it zero.
+EXPORT("r") void run(u32 p,u32 n,u32 nr,u32 ecb) {
+  v128_t mask=wasm_i32x4_splat(-(ecb == 0));
+  v128_t prev=wasm_v128_and(wasm_v128_load(IV),mask);
   for (u32 pos=0;pos<n;pos+=128) {
     v128_t q0=wasm_v128_load((u8 *)(p+pos+0));
     v128_t q1=wasm_v128_load((u8 *)(p+pos+16));
@@ -358,42 +359,42 @@ EXPORT("r") void run(u32 p,u32 n,u32 nr) {
     {
       v128_t next = wasm_v128_load((u8 *)(p + pos + 0));
       wasm_v128_store((u8 *)(p + pos + 0), XOR(q0, prev));
-      prev = next;
+      prev = wasm_v128_and(next,mask);
     }
     {
       v128_t next = wasm_v128_load((u8 *)(p + pos + 16));
       wasm_v128_store((u8 *)(p + pos + 16), XOR(q1, prev));
-      prev = next;
+      prev = wasm_v128_and(next,mask);
     }
     {
       v128_t next = wasm_v128_load((u8 *)(p + pos + 32));
       wasm_v128_store((u8 *)(p + pos + 32), XOR(q2, prev));
-      prev = next;
+      prev = wasm_v128_and(next,mask);
     }
     {
       v128_t next = wasm_v128_load((u8 *)(p + pos + 48));
       wasm_v128_store((u8 *)(p + pos + 48), XOR(q3, prev));
-      prev = next;
+      prev = wasm_v128_and(next,mask);
     }
     {
       v128_t next = wasm_v128_load((u8 *)(p + pos + 64));
       wasm_v128_store((u8 *)(p + pos + 64), XOR(q4, prev));
-      prev = next;
+      prev = wasm_v128_and(next,mask);
     }
     {
       v128_t next = wasm_v128_load((u8 *)(p + pos + 80));
       wasm_v128_store((u8 *)(p + pos + 80), XOR(q5, prev));
-      prev = next;
+      prev = wasm_v128_and(next,mask);
     }
     {
       v128_t next = wasm_v128_load((u8 *)(p + pos + 96));
       wasm_v128_store((u8 *)(p + pos + 96), XOR(q6, prev));
-      prev = next;
+      prev = wasm_v128_and(next,mask);
     }
     {
       v128_t next = wasm_v128_load((u8 *)(p + pos + 112));
       wasm_v128_store((u8 *)(p + pos + 112), XOR(q7, prev));
-      prev = next;
+      prev = wasm_v128_and(next,mask);
     }
   }
   wasm_v128_store(IV,prev);

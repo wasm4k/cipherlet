@@ -3,7 +3,7 @@
 var jsCore = require('./js.js');
 
 /**
- * Prepare AES-XTS for storage data units; includes ciphertext stealing and no padding.
+ * Prepare AES-XTS in one fixed 64 KiB page; includes ciphertext stealing and no padding.
  * @param {Uint8Array} key A 32- or 64-byte key: data key followed by a distinct tweak key.
  * @param {import('./index').AESXTSOptions} [options] Backend, fixed capacity and AES modules.
  * @returns {import('./index').AESXTS} Synchronous storage cipher; provides no authentication.
@@ -24,38 +24,34 @@ module.exports = function (key, options) {
     if (!(modules.inverseSimd instanceof Uint8Array) || modules.inverseSimd.length > 4096) throw new Error('Wasm module size');
     useSimd = typeof WebAssembly.validate === 'function' && WebAssembly.validate(modules.inverseSimd);
   }
-  // The shared inverse accelerator stores its expanded bitplanes at 74816.
-  var DATA = useSimd ? 76736 : 9792, IV = 9184, T = 9200, INITIAL = 9232, S = 9248, nr = half / 4 + 6;
-  var pages = Math.max(2, Math.ceil((DATA + capacity + 32) / 65536));
+  var DATA = 11712, IV = 9184, T = 9200, INITIAL = 9232, S = 9248, nr = half / 4 + 6;
   function instance(bytes) {
     if (!(bytes instanceof Uint8Array) || bytes.length > 4096) throw new Error('Wasm module size');
     return new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { m: memory } }).exports;
   }
   if (useWasm) {
-    memory = new WebAssembly.Memory({ initial: pages, maximum: pages });
+    memory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
     enc = instance(modules.aes); dec = instance(modules.inverse); buffer = memory.buffer;
     if (useSimd) inverseSimd = instance(modules.inverseSimd);
-    core = { t: enc.t, k: enc.k, r: enc.r, d: inverseSimd ? runInverse : dec.r }; backend = 'wasm';
+    core = { t: enc.t, k: enc.k, r: enc.r, d: runInverse }; backend = 'wasm';
   } else {
     if (backend === 'wasm') throw new Error('Wasm modules required');
-    var size = 65536; while (size < pages * 65536) size *= 2;
-    buffer = new ArrayBuffer(size); core = jsCore(buffer); backend = 'js';
+    buffer = new ArrayBuffer(65536); core = jsCore(buffer); backend = 'js';
   }
-  var b = new Uint8Array(buffer), w = new Uint32Array(buffer), payload = new Uint8Array(buffer, DATA, capacity);
+  var b = new Uint8Array(buffer), w = new Uint32Array(buffer), io = require('./aes-buffer.js')(buffer, capacity);
   var tweakKey = new Uint8Array(buffer, 9280, 240), dataKey = new Uint8Array(buffer, 9520, 240);
-  var expanded = new Uint8Array(buffer, 8704, 240), chunks = [];
-  for (i = 0; i + 4096 <= capacity; i += 4096) chunks.push(new Uint8Array(buffer, DATA + i, 4096));
+  var expanded = new Uint8Array(buffer, 8704, 240);
   w[S / 4] = 1; if (b[S] !== 1) throw new Error('little-endian host required'); w[S / 4] = 0;
   core.t(); if (dec) dec.t();
   b.set(key.subarray(half), 8704); core.k(half / 4); tweakKey.set(expanded);
   b.set(key.subarray(0, half), 8704); core.k(half / 4); dataKey.set(expanded); if (dec) dec.k(nr);
   if (inverseSimd) inverseSimd.k(nr);
   function runInverse(p, n, rounds) {
-    if (n < 4096) { dec.r(p, n, rounds); return; }
+    if (!inverseSimd || n < 4096) { dec.r(p, n, rounds, 1); return; }
     var body = n & ~127;
-    inverseSimd.r(p, body, rounds);
-    // CBC chaining survives into the scalar tail; whiten() cancels it below.
-    if (body < n) dec.r(p + body, n - body, rounds);
+    inverseSimd.r(p, body, rounds, 1);
+    // ECB blocks are independent; scalar AES handles the incomplete batch.
+    if (body < n) dec.r(p + body, n - body, rounds, 1);
   }
   function clear(p, n) { for (var j = p; j < p + n; j++) b[j] = 0; }
   function move(to, from, n) { for (var j = 0; j < n; j++) b[to + j] = b[from + j]; }
@@ -68,8 +64,8 @@ module.exports = function (key, options) {
     w[T / 4] = (a << 1) ^ ((e >>> 31) * 135); w[T / 4 + 1] = (c << 1) | (a >>> 31);
     w[T / 4 + 2] = (d << 1) | (c >>> 31); w[T / 4 + 3] = (e << 1) | (d >>> 31);
   }
-  function whiten(p, n, original) {
-    var a = w[T / 4], c = w[T / 4 + 1], d = w[T / 4 + 2], e = w[T / 4 + 3], j, q, h;
+  function whiten(p, n, original, offset) {
+    var a = w[T / 4], c = w[T / 4 + 1], d = w[T / 4 + 2], e = w[T / 4 + 3], j, q, h, at;
     var prev0 = 0, prev1 = 0, prev2 = 0, prev3 = 0;
     for (j = 0; j < n; j += 16) {
       q = (p + j) / 4;
@@ -77,10 +73,11 @@ module.exports = function (key, options) {
       if (original) {
         // CBC inverse XORs the preceding whitened ciphertext. Undo that XOR
         // from the unchanged external input, avoiding a second payload buffer.
-        prev0 = (original[j] | original[j + 1] << 8 | original[j + 2] << 16 | original[j + 3] << 24) ^ a;
-        prev1 = (original[j + 4] | original[j + 5] << 8 | original[j + 6] << 16 | original[j + 7] << 24) ^ c;
-        prev2 = (original[j + 8] | original[j + 9] << 8 | original[j + 10] << 16 | original[j + 11] << 24) ^ d;
-        prev3 = (original[j + 12] | original[j + 13] << 8 | original[j + 14] << 16 | original[j + 15] << 24) ^ e;
+        at = offset + j;
+        prev0 = (original[at] | original[at + 1] << 8 | original[at + 2] << 16 | original[at + 3] << 24) ^ a;
+        prev1 = (original[at + 4] | original[at + 5] << 8 | original[at + 6] << 16 | original[at + 7] << 24) ^ c;
+        prev2 = (original[at + 8] | original[at + 9] << 8 | original[at + 10] << 16 | original[at + 11] << 24) ^ d;
+        prev3 = (original[at + 12] | original[at + 13] << 8 | original[at + 14] << 16 | original[at + 15] << 24) ^ e;
       }
       h = e >>> 31; e = (e << 1) | (d >>> 31); d = (d << 1) | (c >>> 31);
       c = (c << 1) | (a >>> 31); a = (a << 1) ^ (h * 135);
@@ -93,31 +90,33 @@ module.exports = function (key, options) {
     for (j = 0; j < 4; j++) w[p / 4 + j] ^= w[T / 4 + j];
   }
   function run(tweak, input, output, decrypt) {
-    var n = input.length, tail = n % 16, full = n - tail, body = decrypt && tail ? full - 16 : full, j, at = DATA + full - 16;
+    var n = input.length, tail = n % 16, full = n - tail, body = tail ? full - 16 : full, j, pos, take;
     if (dead) throw new Error('destroyed');
     if (n < 16 || n > capacity || output.length < n) throw new Error('XTS length');
     if (tweak.length !== 16) throw new Error('XTS tweak length');
-    b.set(tweak, INITIAL); expanded.set(tweakKey); core.r(INITIAL, 16, nr, 0, 128); expanded.set(dataKey);
-    b.set(input, DATA); move(T, INITIAL, 16); whiten(DATA, body);
-    if (decrypt) { clear(IV, 16); core.d(DATA, body, nr); }
-    else core.r(DATA, body, nr, 0, 128);
-    move(T, INITIAL, 16); whiten(DATA, body, decrypt ? input : null);
-    if (tail) {
-      if (decrypt) {
-        move(INITIAL, T, 16); next(); move(S, at, 16); one(S, true);
-        for (j = 0; j < tail; j++) { b[at + j] = b[DATA + full + j]; b[DATA + full + j] = b[S + j]; }
-        for (; j < 16; j++) b[at + j] = b[S + j];
-        move(T, INITIAL, 16); one(at, true);
-      } else {
-        for (j = 0; j < tail; j++) { b[S + j] = b[DATA + full + j]; b[DATA + full + j] = b[at + j]; }
-        for (; j < 16; j++) b[S + j] = b[at + j];
-        one(S, false); move(at, S, 16);
-      }
+    b.set(tweak, T); expanded.set(tweakKey); core.r(T, 16, nr, 0, 128); expanded.set(dataKey);
+    input = io.source(input, output, n);
+    for (pos = 0; pos < body; pos += take) {
+      take = Math.min(io.size, body - pos); io.load(input, pos, take);
+      move(INITIAL, T, 16); whiten(DATA, take);
+      if (decrypt) { clear(IV, 16); core.d(DATA, take, nr); }
+      else core.r(DATA, take, nr, 0, 128);
+      move(T, INITIAL, 16); whiten(DATA, take, decrypt && backend === 'js' ? input : null, pos); io.copy(output, take, pos);
     }
-    if (n === capacity) output.set(payload);
-    else {
-      for (j = 0; j + 4096 <= n; j += 4096) output.set(chunks[j / 4096], j);
-      for (; j < n; j++) output[j] = b[DATA + j];
+    if (tail) {
+      io.load(input, body, 16 + tail);
+      if (decrypt) {
+        move(INITIAL, T, 16); next(); move(S, DATA, 16); one(S, true);
+        for (j = 0; j < tail; j++) { b[DATA + j] = b[DATA + 16 + j]; b[DATA + 16 + j] = b[S + j]; }
+        for (; j < 16; j++) b[DATA + j] = b[S + j];
+        move(T, INITIAL, 16); one(DATA, true);
+      } else {
+        one(DATA, false); next();
+        for (j = 0; j < tail; j++) { b[S + j] = b[DATA + 16 + j]; b[DATA + 16 + j] = b[DATA + j]; }
+        for (; j < 16; j++) b[S + j] = b[DATA + j];
+        one(S, false); move(DATA, S, 16);
+      }
+      io.copy(output, 16 + tail, body);
     }
     return n;
   }

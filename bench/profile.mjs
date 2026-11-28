@@ -28,7 +28,7 @@ let run, destroy;
 if (scope === 'public') {
   assert((algorithm === 'aes' ? ['ctr', 'cbc', 'gcm', 'ccm', 'kw', 'kwp'] : algorithm === 'xts' ? ['xts'] : algorithm === 'salsa' ? ['xor'] : ['xor', 'aead']).includes(mode));
   const factory = { aes: 'createAES', chacha: 'createChaCha20', xchacha: 'createXChaCha20', salsa: 'createSalsa20', xsalsa: 'createXSalsa20', xts: 'createAESXTS' }[algorithm];
-  const context = lib[factory](f.key, { backend, modules, capacity: 1048576 });
+  const context = lib[factory](f.key, { backend, modules, capacity: 1048576, gcm: mode === 'gcm' });
   const nonce = algorithm[0] === 'x' && algorithm !== 'xts' ? new Uint8Array([...f.iv12, ...f.iv12]) : algorithm === 'salsa' ? f.iv16.subarray(0, 8) : f.iv12;
   const sealed = new Uint8Array(size + 16);
   const operation = (decrypt, input, out) => {
@@ -51,11 +51,13 @@ if (scope === 'public') {
   assert(['aes', 'chacha', 'salsa'].includes(algorithm));
   assert((isAES ? ['cbc', 'ctr', 'ghash', 'mac'] : ['xor', 'poly1305']).includes(mode));
   assert(size % 128 === 0, 'Kernel profiling uses complete scalar/SIMD batches');
-  const memory = backend === 'wasm' ? new WebAssembly.Memory({ initial: 32, maximum: 32 }) : null;
-  const buffer = memory ? memory.buffer : new ArrayBuffer(32 * 65536), bytes = new Uint8Array(buffer);
+  const pages = isAES ? 2 : 32;
+  const memory = backend === 'wasm' ? new WebAssembly.Memory({ initial: pages, maximum: pages }) : null;
+  const buffer = memory ? memory.buffer : new ArrayBuffer(pages * 65536), bytes = new Uint8Array(buffer);
   const instance = name => new WebAssembly.Instance(new WebAssembly.Module(modules[name]), { e: { m: memory } }).exports;
-  const p = isAES ? 76736 : 288;
-  bytes.set(f.input, p);
+  const p = isAES ? 11712 : 288;
+  let length = isAES ? Math.min(size, 53248) : size;
+  bytes.set(f.input.subarray(0, length), p);
   if (isAES) {
     const core = memory ? instance('aes') : jsAES(buffer), inverse = memory ? instance('inverse') : core;
     const hash = memory ? instance('ghash') : core, nr = keyBits / 32 + 6;
@@ -64,17 +66,21 @@ if (scope === 'public') {
     bytes.set(f.iv16, 9184); bytes[9199] &= 248;
     if (mode === 'ctr') {
       const ctr = memory ? instance(modules.ctrSimd ? 'ctrSimd' : 'ctr') : core;
-      if (memory && modules.ctrSimd) { ctr.k(nr); run = () => ctr.r(p, size, nr); }
-      else run = memory ? () => ctr.r(p, size, nr, 128) : () => core.r(p, size, nr, 1, 128);
+      if (memory && modules.ctrSimd) { ctr.k(nr); run = () => ctr.r(p, length, nr); }
+      else run = memory ? () => ctr.r(p, length, nr, 128) : () => core.r(p, length, nr, 1, 128);
     } else if (mode === 'ghash') {
       const gh = memory && modules.ctrSimd ? instance('ctrSimd') : hash;
-      run = () => gh.u(p, size);
-    } else if (mode === 'mac') run = memory ? () => core.m(p, size, nr) : () => core.r(p, size, nr, 3, 128);
-    else if (direction === 'encrypt') run = () => core.r(p, size, nr, 2, 128);
+      run = () => gh.u(p, length);
+    } else if (mode === 'mac') run = memory ? () => core.m(p, length, nr) : () => core.r(p, length, nr, 3, 128);
+    else if (direction === 'encrypt') run = () => core.r(p, length, nr, 2, 128);
     else {
       const inv = memory && modules.inverseSimd ? instance('inverseSimd') : inverse;
       if (memory && modules.inverseSimd) inv.k(nr);
-      run = memory ? () => inv.r(p, size, nr) : () => core.d(p, size, nr);
+      run = memory ? () => inv.r(p, length, nr) : () => core.d(p, length, nr);
+    }
+    if (size > length) {
+      const kernel = run;
+      run = () => { for (let pos = 0; pos < size; pos += length) { length = Math.min(53248, size - pos); kernel(); } };
     }
   } else {
     const core = memory ? instance(algorithm) : (isSalsa ? jsSalsa : jsChaCha)(buffer);

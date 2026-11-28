@@ -25,9 +25,11 @@ EXPORT("k") void key(u32 nr) {
   a = x; b = y; c = z; d = w; \
 } while (0)
 
-EXPORT("r") __attribute__((noinline)) void run(u32 p, u32 n, u32 nr) {
+// ecb=1 omits CBC chaining for XTS; CBC and key wrapping pass zero.
+EXPORT("r") __attribute__((noinline)) void run(u32 p, u32 n, u32 nr, u32 ecb) {
   __builtin_assume(nr == 10 || nr == 12 || nr == 14);
-  u32 c0 = IV[0], c1 = IV[1], c2 = IV[2], c3 = IV[3];
+  u32 mask = -(ecb == 0);
+  u32 c0 = IV[0] & mask, c1 = IV[1] & mask, c2 = IV[2] & mask, c3 = IV[3] & mask;
   for (u32 pos = 0; pos < n; pos += 16) {
     u8 *q = (u8 *)(p + pos);
     u32 i0 = load(q), i1 = load(q+4), i2 = load(q+8), i3 = load(q+12);
@@ -40,7 +42,7 @@ EXPORT("r") __attribute__((noinline)) void run(u32 p, u32 n, u32 nr) {
     save(q+4, LAST(b,a,d,c) ^ DK[4*nr+1] ^ c1);
     save(q+8, LAST(c,b,a,d) ^ DK[4*nr+2] ^ c2);
     save(q+12, LAST(d,c,b,a) ^ DK[4*nr+3] ^ c3);
-    c0 = i0; c1 = i1; c2 = i2; c3 = i3;
+    c0 = i0 & mask; c1 = i1 & mask; c2 = i2 & mask; c3 = i3 & mask;
   }
 }
 
@@ -53,7 +55,7 @@ EXPORT("w") void wrap(u32 p, u32 n, u32 nr) {
   for (u32 j=6;j>0;j--) for (u32 i=count;i>0;i--) {
     u32 *q=(u32 *)(p+8*i);
     s[0]=c0; s[1]=c1^__builtin_bswap32(count*(j-1)+i); s[2]=q[0]; s[3]=q[1];
-    run((u32)SCRATCH,16,nr);
+    run((u32)SCRATCH,16,nr,0);
     c0=s[0];c1=s[1];q[0]=s[2];q[1]=s[3];
   }
   a[0]=c0;a[1]=c1;

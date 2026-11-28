@@ -65,3 +65,11 @@ const xts: AESXTS = createAESXTS(new Uint8Array(64), { modules: { aes: bytes, in
 xts.encrypt(bytes, bytes, bytes); xts.decrypt(bytes, bytes, bytes); xts.destroy();
 // @ts-expect-error required output
 xts.encrypt(bytes, bytes);
+
+const compactAES = createAES(bytes, { gcm: false, modules: { aes: bytes, inverse: bytes, ctr: bytes } });
+const gcmEnabled: boolean = compactAES.gcm;
+const wrappingLimit: number = compactAES.wrapCapacity;
+compactAES.ctr(bytes, bytes, bytes); compactAES.destroy();
+void gcmEnabled; void wrappingLimit;
+// @ts-expect-error memory selection is a boolean setup option
+createAES(bytes, { gcm: 'false' });

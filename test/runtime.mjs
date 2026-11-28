@@ -45,7 +45,7 @@ const sandbox = vm.createContext({
   require(name) { assert(name in runtimeModules); return runtimeModules[name]; },
   module: { exports: {} }
 });
-for (const name of ['js.js', 'poly1305-js.js', 'chacha-js.js', 'chacha.js', 'salsa-js.js', 'salsa.js', 'aes-modes.js', 'xts.js', 'index.js']) {
+for (const name of ['aes-buffer.js', 'js.js', 'poly1305-js.js', 'chacha-js.js', 'chacha.js', 'salsa-js.js', 'salsa.js', 'aes-modes.js', 'xts.js', 'index.js']) {
   sandbox.module = { exports: {} };
   vm.runInContext('(function (module, exports, require) {\n' + readFileSync('src/' + name, 'utf8') +
     '\n}(module, module.exports, require));', sandbox);
@@ -64,6 +64,7 @@ for (const variant of ['scalar', 'js', ...(modules.ctrSimd ? ['simd', 'unsupport
       { ...scalarModules, inverseSimd: modules.inverseSimd } : modules, capacity: input.length
   });
   assert.equal(context.simd, variant === 'simd' || variant === 'inverse-only');
+  assert.equal((backend === 'wasm' ? memories[memories.length - 1].buffer : buffers[buffers.length - 1]).byteLength, 131072);
   const before = allocations, cbc = output.subarray(0, 65552), ctr = output.subarray(0, input.length);
   const savedSubarray = Uint8Array.prototype.subarray;
   Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };
@@ -77,6 +78,29 @@ for (const variant of ['scalar', 'js', ...(modules.ctrSimd ? ['simd', 'unsupport
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
   assert.equal(allocations, before, 'no constructor calls during operations or destruction');
 }
+// Disabling GCM needs no GHASH binary and pins memory to one page, at any capacity.
+for (const backend of ['js', 'wasm']) for (const capacity of [16, 1048576]) {
+  const selected = { ...modules }; delete selected.ghash;
+  const context = sandbox.exports.createAES(new Uint8Array(32), { backend, modules: selected, capacity, gcm: false });
+  assert.equal(context.gcm, false);
+  assert.equal(context.wrapCapacity, Math.min(capacity, 53240));
+  assert.equal((backend === 'wasm' ? memories[memories.length - 1].buffer : buffers[buffers.length - 1]).byteLength, 65536);
+  assert.throws(() => context.gcmEncrypt(iv, input, output), capacity === 16 ? /capacity/ : /disabled/);
+  assert.throws(() => context.gcmDecrypt(iv, new Uint8Array(), output), /disabled/);
+  const source = input.subarray(0, Math.min(capacity, input.length));
+  const cbc = output.subarray(0, source.length + 16), nonce = new Uint8Array(12);
+  const before = allocations, savedSubarray = Uint8Array.prototype.subarray;
+  Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };
+  blocked = true;
+  try {
+    context.ctr(iv, source, output);
+    context.cbcEncrypt(iv, source, output); assert.equal(context.cbcDecrypt(iv, cbc, plain), source.length);
+    assert.deepEqual(plain.slice(0, source.length), source);
+    context.ccmEncrypt(nonce, source, output, aad); assert.equal(context.ccmDecrypt(nonce, cbc, plain, aad), source.length);
+    assert.deepEqual(plain.slice(0, source.length), source); context.destroy();
+  } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
+  assert.equal(allocations, before);
+}
 for (const extended of [false, true]) for (const variant of ['js', 'scalar', ...(chachaModules.chachaSimd ? ['simd', 'unsupported'] : [])]) {
   simdAllowed = variant !== 'unsupported';
   const backend = variant === 'js' ? 'js' : 'wasm';
@@ -84,6 +108,7 @@ for (const extended of [false, true]) for (const variant of ['js', 'scalar', ...
   const context = sandbox.exports[extended ? 'createXChaCha20' : 'createChaCha20'](new Uint8Array(32).fill(7), { backend,
     modules: variant === 'scalar' ? { chacha: chachaModules.chacha } : chachaModules, capacity: input.length });
   assert.equal(context.simd, variant === 'simd');
+  assert.equal((backend === 'wasm' ? memories[memories.length - 1].buffer : buffers[buffers.length - 1]).byteLength, 131072);
   const before = allocations, cipher = output.subarray(0, input.length);
   const savedSubarray = Uint8Array.prototype.subarray;
   Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };
@@ -104,6 +129,7 @@ for (const backend of ['js', 'wasm']) {
   const key = new Uint8Array(64).fill(7); key[32] = 8;
   const aes = sandbox.exports.createAES(key.subarray(0, 32), { backend, modules, capacity: input.length });
   const xts = sandbox.exports.createAESXTS(key, { backend, modules, capacity: input.length });
+  assert.equal((backend === 'wasm' ? memories[memories.length - 1].buffer : buffers[buffers.length - 1]).byteLength, 65536);
   const salsa = sandbox.exports.createSalsa20(key.subarray(0, 32), { backend, modules: salsaModules, capacity: input.length });
   const xsalsa = sandbox.exports.createXSalsa20(key.subarray(0, 32), { backend, modules: salsaModules, capacity: input.length });
   const nonce8 = new Uint8Array(8), nonce24 = new Uint8Array(24), nonce12 = new Uint8Array(12);
@@ -132,6 +158,7 @@ if (modules.inverseSimd) for (const variant of ['scalar', 'simd', 'unsupported']
   const context = sandbox.exports.createAESXTS(key, { backend: 'wasm',
     modules: variant === 'scalar' ? scalarModules : modules, capacity: input.length });
   assert.equal(context.simd, variant === 'simd');
+  assert.equal(memories[memories.length - 1].buffer.byteLength, 65536);
   const before = allocations, cipher = output.subarray(0, input.length);
   const savedSubarray = Uint8Array.prototype.subarray;
   Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };

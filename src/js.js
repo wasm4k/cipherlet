@@ -6,7 +6,7 @@
 /** @internal Create the scalar JavaScript backend over an existing fixed buffer. */
 module.exports = function jsCore(buffer) {
   var b = new Uint8Array(buffer), u = new Uint32Array(buffer);
-  var EK = 2176, DK = 2236, HS = 2300, H = 2304, GH = 2320;
+  var EK = 2176, DK = 2236, HS = 2300, H = 2304, GH = 16384;
 
   function xt(x) { return (x << 1) ^ ((x >>> 7) * 283); }
   function rot(x, n) { return (x << n) | (x >>> (32 - n)); }

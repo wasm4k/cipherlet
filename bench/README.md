@@ -87,7 +87,8 @@ of the selected length). Set `PROFILE_SCALAR=1` to exclude optional accelerators
 `PROFILE_SCOPE=kernel` calls the private cores directly, excluding public copies
 and mode framing. Supported kernels are AES `cbc/ctr/ghash/mac` and
 ChaCha/Salsa `xor/poly1305`; sizes must be multiples of 128 bytes (256 for
-Salsa SIMD `xor`). These fixtures
+Salsa SIMD `xor`). AES sizes above 52 KiB repeat calls through its fixed window.
+These fixtures
 reuse state for profiling and are not application examples or public API timings.
 For example:
 

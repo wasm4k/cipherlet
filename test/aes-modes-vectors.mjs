@@ -16,6 +16,11 @@ export function aesModeVectors() {
         vectors.push({mode:'ccm',key:[...key],nonce:[...nonce],tagLength,aad:[...aad],input:[...input],cipher:[...Buffer.concat([c.update(input),c.final(),c.getAuthTag()])]});
       }
     }
+    for(const n of [53247,53248,53249,106513]) {
+      const nonce=randomBytes(12),input=randomBytes(n),aad=randomBytes(53249),c=createCipheriv('aes-'+keyLength*8+'-ccm',key,nonce,{authTagLength:16});
+      c.setAAD(aad,{plaintextLength:n});
+      vectors.push({mode:'ccm',key:[...key],nonce:[...nonce],tagLength:128,aad:[...aad],input:[...input],cipher:[...Buffer.concat([c.update(input),c.final(),c.getAuthTag()])]});
+    }
     for(const a of [14,15,16,17,65279,65280,65281,65537]) {
       const nonce=randomBytes(12),input=randomBytes(33),aad=randomBytes(a),c=createCipheriv('aes-'+keyLength*8+'-ccm',key,nonce,{authTagLength:16});
       c.setAAD(aad,{plaintextLength:input.length});
@@ -25,7 +30,7 @@ export function aesModeVectors() {
   // Exercise SIMD dispatch, its scalar tail, and every ciphertext-stealing tail
   // after a complete SIMD batch, for both XTS key widths.
   for(const keyLength of [32,64]) for(const n of [16,...Array.from({length:31},(_,i)=>i+17),64,127,128,129,511,512,513,
-    4095,4096,4097,4112,...Array.from({length:15},(_,i)=>4113+i),4225,65536,65537]) {
+    4095,4096,4097,4112,...Array.from({length:15},(_,i)=>4113+i),4225,53247,53248,53249,65536,65537,106513]) {
     const key=randomBytes(keyLength),nonce=randomBytes(16),input=randomBytes(n),c=createCipheriv('aes-'+keyLength*4+'-xts',key,nonce);
     vectors.push({mode:'xts',key:[...key],nonce:[...nonce],input:[...input],cipher:[...Buffer.concat([c.update(input),c.final()])]});
   }
@@ -52,7 +57,7 @@ export function checkAESModes(lib, modules, vectors) {
     const selected=variant==='scalar'?{aes:modules.aes,inverse:modules.inverse}:modules;
     const key=new Uint8Array(v.key),input=new Uint8Array(v.input),expected=new Uint8Array(v.cipher);
     const nonce=new Uint8Array(v.nonce||[]),aad=new Uint8Array(v.aad||[]);
-    const ctx=(v.mode==='xts'?lib.createAESXTS:lib.createAES)(key,{backend,modules:selected,capacity:Math.max(16,input.length)});
+    const ctx=(v.mode==='xts'?lib.createAESXTS:lib.createAES)(key,{backend,modules:selected,capacity:Math.max(16,input.length),gcm:false});
     const wrap=v.mode==='kw'||v.mode==='kwp',csize=expected.length;
     const encrypt=(a,b)=>wrap?ctx[v.mode+'Wrap'](a,b):v.mode==='xts'?ctx.encrypt(nonce,a,b):ctx.ccmEncrypt(nonce,a,b,aad,v.tagLength);
     const decrypt=(a,b)=>wrap?ctx[v.mode+'Unwrap'](a,b):v.mode==='xts'?ctx.decrypt(nonce,a,b):ctx.ccmDecrypt(nonce,a,b,aad,v.tagLength);
