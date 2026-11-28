@@ -1,6 +1,6 @@
 # crypto-4k
 
-Synchronous AES-CTR, AES-CBC, AES-GCM, ChaCha20 and ChaCha20-Poly1305, with freestanding Wasm cores and handwritten ES5 JavaScript fallbacks. AES-128, AES-192 and AES-256 are supported. Every Wasm module must fit in **4096 bytes**, including its data and metadata.
+Synchronous AES-CTR, AES-CBC, AES-GCM, ChaCha20, XChaCha20 and their Poly1305 AEAD modes, with freestanding Wasm cores and handwritten ES5 JavaScript fallbacks. AES-128, AES-192 and AES-256 are supported. Every Wasm module must fit in **4096 bytes**, including its data and metadata.
 
 ```js
 var createAES = require('crypto-4k').createAES;
@@ -33,6 +33,8 @@ Use a unique GCM/CTR nonce for each message under a key; use an unpredictable CB
 The combined scalar ChaCha20/Poly1305 module is 2039 bytes. It reserves 256 bytes for state plus capacity and tag space, rounded to 64 KiB pages in either backend. The ES5 implementation uses exact 13-bit limb arithmetic without BigInt or generated C-to-JS code. Its tests use [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), Node native crypto, and an independent integer-polynomial oracle. SubtleCrypto comparisons run when the engine supports ChaCha20-Poly1305; unsupported engines still check Node-generated vectors in the browser.
 
 The optional 3224-byte `chacha-simd.wasm` processes four blocks at once and shares scalar Poly1305. Setup validates it once; unsupported or invalid bytes select scalar Wasm. `context.simd` reports selection. Inputs below 4 KiB use scalar, including per-message authentication-key generation. Repeated bulk browser comparisons exceeded the 20% retention gate for both raw stream and AEAD calls; results remain dependent on engine, size and host load.
+
+`createXChaCha20(keyBytes, options)` provides the same operations with **24-byte nonces**, using the same binaries, options and fixed memory. It implements the [XChaCha construction](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03); raw `xor` accepts a 32-bit counter and rejects wrap. Each call derives its subkey from the original key; `destroy()` erases both. Tests include published vectors, an independent HChaCha permutation followed by Node crypto, and browser cross-checks. Node and SubtleCrypto do not supply a direct XChaCha oracle in the tested engines.
 
 ## Development
 

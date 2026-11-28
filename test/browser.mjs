@@ -32,7 +32,7 @@ try {
   const page = await browser.newPage();
   await page.goto('http://127.0.0.1:' + server.address().port);
   await page.addScriptTag({ content: 'window.checkChaCha = ' + checkChaCha.toString() + ';' });
-  const report = await page.evaluate(async ({ binaries, aes192, chacha }) => {
+  const report = await page.evaluate(async ({ binaries, aes192, chacha, xchacha }) => {
     const modules = Object.fromEntries(Object.entries(binaries).map(([k, v]) => [k, new Uint8Array(v)]));
     const scalarModules = { ...modules }; delete scalarModules.ctrSimd; delete scalarModules.inverseSimd;
     const equal = (a, b) => { if (a.length !== b.length || !a.every((x, i) => x === b[i])) throw new Error('ciphertext mismatch'); };
@@ -95,6 +95,7 @@ try {
     }
     window.Promise = forbidden; WebAssembly.compile = forbidden; WebAssembly.instantiate = forbidden;
     const chachaChecks = window.checkChaCha(crypto4k, { chacha: modules.chacha, chachaSimd: modules.chachaSimd }, chacha);
+    const xchachaChecks = window.checkChaCha(crypto4k, { chacha: modules.chacha, chachaSimd: modules.chachaSimd }, xchacha, true);
     window.Promise = savedPromise; WebAssembly.compile = savedCompile; WebAssembly.instantiate = savedInstantiate;
     let chachaSubtle = false;
     try {
@@ -104,10 +105,10 @@ try {
         additionalData: new Uint8Array(v.aad) }, key, new Uint8Array(v.input))), new Uint8Array(v.sealed));
       chachaSubtle = true;
     } catch (error) { if (error.name !== 'NotSupportedError') throw error; }
-    return { checks, chachaChecks, chachaSubtle, userAgent: navigator.userAgent, syncInitialization: true };
-  }, { binaries: modules, aes192, chacha: chachaVectors() });
+    return { checks, chachaChecks, xchachaChecks, chachaSubtle, userAgent: navigator.userAgent, syncInitialization: true };
+  }, { binaries: modules, aes192, chacha: chachaVectors(), xchacha: chachaVectors(true) });
   writeFileSync(resolve(dir, 'browser-result.json'), JSON.stringify(report, null, 2) + '\n');
-  console.log(`Chromium: ${report.checks} AES and ${report.chachaChecks} ChaCha checks passed; synchronous initialization; ChaCha SubtleCrypto: ${report.chachaSubtle}`);
+  console.log(`Chromium: ${report.checks} AES, ${report.chachaChecks} ChaCha and ${report.xchachaChecks} XChaCha checks passed; synchronous initialization; ChaCha SubtleCrypto: ${report.chachaSubtle}`);
 } finally {
   await browser.close(); server.close();
 }

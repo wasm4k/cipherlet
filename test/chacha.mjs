@@ -7,9 +7,11 @@ import { chachaVectors, checkChaCha } from './chacha-vectors.mjs';
 
 const modules = loadChaChaModules(process.env.CRYPTO4K_BUILD_DIR), vectors = chachaVectors();
 const checks = checkChaCha(lib, modules, vectors);
-for (const backend of ['js', 'wasm']) {
-  const key = new Uint8Array(32), nonce = new Uint8Array(12), input = new Uint8Array(65), out = new Uint8Array(81);
-  const ctx = lib.createChaCha20(key, { backend, modules, capacity: 65 });
+const extendedChecks = checkChaCha(lib, modules, chachaVectors(true), true);
+for (const extended of [false, true]) for (const backend of ['js', 'wasm']) {
+  const key = new Uint8Array(32), nonce = new Uint8Array(extended ? 24 : 12), input = new Uint8Array(65), out = new Uint8Array(81);
+  const factory = extended ? lib.createXChaCha20 : lib.createChaCha20;
+  const ctx = factory(key, { backend, modules, capacity: 65 });
   ctx.xor(nonce, input.subarray(0, 64), out, 0xffffffff);
   assert.throws(() => ctx.xor(nonce, input, out, 0xffffffff), /counter/);
   for (const counter of [-1, 0x100000000, 1.5, NaN, Infinity]) assert.throws(() => ctx.xor(nonce, input, out, counter), /counter/);
@@ -22,6 +24,19 @@ for (const backend of ['js', 'wasm']) {
   const aad = new Uint8Array(10003).fill(19), expected = new Uint8Array(81);
   ctx.encrypt(nonce, input, expected, aad); ctx.encrypt(nonce, input, aad, aad);
   assert.deepEqual(aad.subarray(0, 81), expected);
+  // Context reuse must derive each subkey from the original key, including
+  // after a failed authentication and changes to either half of the nonce.
+  for (const at of [0, nonce.length - 1, 0]) {
+    nonce[at] ^= 0x81;
+    const fresh = factory(key, { backend, modules, capacity: 65 });
+    fresh.encrypt(nonce, input, expected); ctx.encrypt(nonce, input, out);
+    assert.deepEqual(out, expected); fresh.destroy();
+    out[80] ^= 1; assert.equal(ctx.decrypt(nonce, out, input), -1);
+  }
+  // The nonce may occupy the beginning of the caller's destination.
+  ctx.encrypt(nonce, input, expected); out.set(nonce);
+  ctx.encrypt(out.subarray(0, nonce.length), input, out);
+  assert.deepEqual(out, expected);
   ctx.destroy();
 }
 assert.throws(() => lib.createChaCha20(new Uint8Array(16)), /key/);
@@ -70,4 +85,4 @@ try {
   const result = await webcrypto.subtle.encrypt({ name: 'ChaCha20-Poly1305', iv: new Uint8Array(v.nonce), additionalData: new Uint8Array(v.aad) }, key, new Uint8Array(v.input));
   assert.deepEqual(new Uint8Array(result), new Uint8Array(v.sealed)); subtleChecks++;
 } catch (error) { if (error.name !== 'NotSupportedError') throw error; }
-console.log(`ChaCha20/Poly1305: ${checks} API checks, 206 polynomial cases, ${subtleChecks} supported SubtleCrypto comparisons`);
+console.log(`ChaCha20/Poly1305: ${checks} API checks; XChaCha20/Poly1305: ${extendedChecks}; 206 polynomial cases; ${subtleChecks} supported SubtleCrypto comparisons`);

@@ -23,7 +23,12 @@ samples and experimental sources belong in scratch; these notes record decisions
 | Manual ChaCha SIMD, one block or four blocks | Retained the four-block stream accelerator at 3224 bytes, sharing scalar Poly1305. Repeated stable browser calls exceeded the 20% gate. Scalar handles small inputs and unsupported engines; the one-block vector loop handles batch tails. |
 | V8 CPU profiles and optimization traces | Cipher loops reached optimized code without recurring deoptimization in the sampled workload. Poly1305 arithmetic dominates JS AEAD; AES CBC time remains concentrated in its round function. Trace and profile overhead is excluded from performance gates. |
 | ChaCha scalar double-round loop unrolling | Two- and five-iteration unrolls fit the cap but improved complete calls by at most a few percent. Keep the smaller loop. |
-| AES output chunks reduced from 16 KiB to 4 KiB | One browser CBC sample improved at 4 KiB, but the repeat was noisy. Keep the existing AES copy path pending repeatable evidence. |
+| AES output chunks reduced from 16 KiB to 4 KiB | Retained after two stable complete-call browser CBC improvements and bulk parity. Preallocate views during setup; preserve the full-capacity copy and scalar byte tails. Browser profiles still identify rounds as the primary cost. |
+| AES paired-byte lookup table | Rejected. A stack-free variant fit the cap but its additional 256 KiB table slowed complete browser CBC operations. |
+| AES three-round unroll and restricted key pointer | Both fit the cap; no reliable public-operation gain. Keep the existing round loop. |
+| Scalar ChaCha instruction interleaving and key reloads | Interleaving widths compiled identically to each other; timings did not establish a gain over the current core. Key reloads reduced size slightly without a demonstrated speed benefit. |
+| Integer JS CTR byte increment and word counter | No reliable small-input gain; the stable bulk word-counter case was at parity. Keep the existing counter path. |
+| XChaCha through the existing block core | Retained. Removing feed-forward from a single scalar block yields HChaCha without another Wasm module or memory expansion. Preserve the original key in reserved state and derive each nonce independently. |
 
 Node gains do not imply browser gains. Ordinary ES5 execution remains supported
 when asm.js optimization is unavailable. Some benchmark cases were noisy and do

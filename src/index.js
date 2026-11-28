@@ -55,8 +55,8 @@ function createAES(key, options) {
   var b = new Uint8Array(buffer), words = new Uint32Array(buffer);
   var payload = new Uint8Array(buffer, DATA, capacity);
   var chunks = [], chunkIndex;
-  for (chunkIndex = 0; chunkIndex + 16384 <= capacity; chunkIndex += 16384)
-    chunks.push(new Uint8Array(buffer, DATA + chunkIndex, 16384));
+  for (chunkIndex = 0; chunkIndex + 4096 <= capacity; chunkIndex += 4096)
+    chunks.push(new Uint8Array(buffer, DATA + chunkIndex, 4096));
   function run(p, n, rounds, mode, bits) {
     if (mode === 1) counterRun(p, n, rounds, bits);
     else enc.r(p, n, rounds, mode);
@@ -107,7 +107,7 @@ function createAES(key, options) {
   function copyOut(out, n) {
     var i = 0, p;
     if (n >= capacity) { out.set(payload); i = capacity; }
-    else for (; i + 16384 <= n; i += 16384) out.set(chunks[i / 16384], i);
+    else for (; i + 4096 <= n; i += 4096) out.set(chunks[i / 4096], i);
     for (; i + 8 <= n; i += 8) {
       p = DATA + i;
       out[i] = b[p]; out[i + 1] = b[p + 1]; out[i + 2] = b[p + 2]; out[i + 3] = b[p + 3];
@@ -251,3 +251,14 @@ function createAES(key, options) {
 
 exports.createAES = createAES;
 exports.createChaCha20 = createChaCha20;
+
+/**
+ * Prepare XChaCha20 and XChaCha20-Poly1305 with 24-byte nonces.
+ * Reuses the ChaCha modules and fixed storage; setup and all calls are synchronous.
+ * @param {Uint8Array} key A 32-byte key, copied during setup.
+ * @param {import('./index').ChaCha20Options} [options] Backend, modules and capacity.
+ * @returns {import('./index').XChaCha20} Reusable context; destroy after use.
+ */
+exports.createXChaCha20 = function (key, options) {
+  return createChaCha20(key, options, true);
+};

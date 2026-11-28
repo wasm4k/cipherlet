@@ -10,8 +10,12 @@ import { fixture } from './cases.mjs';
 import { runChaCha } from './chacha-cases.mjs';
 import { loadChaChaModules } from '../tools/modules.mjs';
 import { referenceMetadata } from './references.mjs';
+import { xchachaKey } from '../test/chacha-vectors.mjs';
 
 const dir = process.env.CRYPTO4K_BUILD_DIR, browserMode = process.argv.includes('--browser');
+const algorithm = process.env.BENCH_CIPHER || 'chacha';
+assert(['chacha', 'xchacha'].includes(algorithm), 'BENCH_CIPHER must be chacha or xchacha');
+const extended = algorithm === 'xchacha';
 assert(dir, 'Set CRYPTO4K_BUILD_DIR');
 const allComparisons = [
   { name: 'jsVsNoble', baseline: 'noble', candidate: 'js' },
@@ -24,7 +28,9 @@ assert(selected.length && selected.every(n => allComparisons.some(c => c.name ==
 const comparisons = allComparisons.filter(c => selected.includes(c.name));
 const names = [...new Set(comparisons.flatMap(c => [c.baseline, c.candidate]))];
 assert(!browserMode || !selected.includes('wasmVsNative'), 'Node crypto is a Node-only oracle');
+assert(!extended || !selected.includes('wasmVsNative'), 'Node has no native XChaCha API; derived-key correctness checks are not native XChaCha timings');
 const options = {
+  extended,
   comparisons, samples: Number(process.env.BENCH_SAMPLES || 15), duration: Number(process.env.BENCH_MS || 100),
   sizes: (process.env.BENCH_SIZES || '64,4096,65536,1048576').split(',').map(Number),
   modes: (process.env.BENCH_MODES || 'xor,aead').split(','),
@@ -41,8 +47,14 @@ if (names.includes('awasm')) {
 }
 const references = referenceMetadata(entries), modules = loadChaChaModules(dir), vectors = {};
 for (const size of options.sizes) for (const mode of options.modes) {
-  const { key, iv12, aad, input } = fixture(256, size), iv = Buffer.alloc(16); iv.set(iv12, 4);
-  const cipher = createCipheriv(mode === 'xor' ? 'chacha20' : 'chacha20-poly1305', key, mode === 'xor' ? iv : iv12,
+  const { key, iv12, iv16, aad, input } = fixture(256, size), iv = Buffer.alloc(16);
+  const nonce = extended ? new Uint8Array(24) : iv12;
+  if (extended) { nonce.set(iv16); nonce.set(iv12.subarray(0, 8), 16); }
+  const nativeKey = extended ? xchachaKey(key, nonce) : key;
+  const nativeNonce = extended ? new Uint8Array(12) : nonce;
+  if (extended) nativeNonce.set(nonce.subarray(16), 4);
+  iv.set(nativeNonce, 4);
+  const cipher = createCipheriv(mode === 'xor' ? 'chacha20' : 'chacha20-poly1305', nativeKey, mode === 'xor' ? iv : nativeNonce,
     mode === 'aead' ? { authTagLength: 16 } : undefined);
   if (mode === 'aead') cipher.setAAD(aad);
   const chunks = [cipher.update(input), cipher.final()]; if (mode === 'aead') chunks.push(cipher.getAuthTag());
@@ -76,7 +88,7 @@ if (!browserMode) {
   const { chromium } = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT)));
   const resources = { '/library.js': readFileSync(join(dir, 'crypto4k.js')) };
   for (const [name, config] of Object.entries({ ...entries, helpers: { entry: resolve('bench/chacha-cases.mjs') } })) {
-    const result = await esbuild.build({ entryPoints: [config.entry], bundle: true, format: 'iife', globalName: name, write: false });
+    const result = await esbuild.build({ entryPoints: [config.entry], bundle: true, format: 'iife', globalName: name, tsconfigRaw: {}, write: false });
     resources['/' + name + '.js'] = result.outputFiles[0].text;
   }
   const html = '<!doctype html>' + Object.keys(resources).map(path => '<script src="' + path + '"></script>').join('');
@@ -104,7 +116,7 @@ if (!browserMode) {
     results = report.results; engine = report.engine;
   } finally { await browser.close(); server.close(); }
 }
-writeFileSync(join(dir, browserMode ? 'chacha-browser-benchmark.json' : 'chacha-benchmark.json'), JSON.stringify({ engine, options, references,
+writeFileSync(join(dir, algorithm + (browserMode ? '-browser-benchmark.json' : '-benchmark.json')), JSON.stringify({ engine, options, references,
   policy: 'warm public APIs; crypto-4k retains its key; caller outputs where supported; awasm AEAD and native allocate; no workers', results }, null, 2) + '\n');
 if (process.env.BENCH_GATE === '1' && results.some(row => Object.values(row.comparisons).some(c => !c.stable || c.lower95 <= 1))) process.exitCode = 1;
 if (process.env.BENCH_VARIANT_GATE === '1' && results.filter(row => row.size >= 4096)

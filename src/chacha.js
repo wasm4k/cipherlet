@@ -9,7 +9,7 @@ var jsCore = require('./chacha-js.js');
  * @param {import('./index').ChaCha20Options} [options] Backend, modules and capacity.
  * @returns {import('./index').ChaCha20} Reusable context; destroy after use.
  */
-module.exports = function createChaCha20(key, options) {
+module.exports = function createChaCha20(key, options, extended) {
   options = options || {};
   if (!(key instanceof Uint8Array) || key.length !== 32) throw new Error('ChaCha20 key length');
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
@@ -45,6 +45,10 @@ module.exports = function createChaCha20(key, options) {
   w[48] = 1;
   if (b[192] !== 1) throw new Error('little-endian host required');
   w[48] = 0; b.set(key);
+  // The original XChaCha key survives per-message subkey derivation. These
+  // eight words are outside the length block and inside the existing state.
+  if (extended) b.set(key, 224);
+  var prepareNonce = extended ? nonce24 : nonce12;
   function ready(n, output, needed) {
     if (dead) throw new Error('destroyed');
     if (n > capacity || output.length < needed) throw new Error('capacity');
@@ -52,6 +56,22 @@ module.exports = function createChaCha20(key, options) {
   function nonce12(nonce) {
     if (nonce.length !== 12) throw new Error('nonce length');
     b.set(nonce, 32);
+  }
+  function nonce24(nonce) {
+    if (nonce.length !== 24) throw new Error('nonce length');
+    var i, counter = (nonce[0] | (nonce[1] << 8) | (nonce[2] << 16) | (nonce[3] << 24)) >>> 0;
+    for (i = 0; i < 8; i++) w[i] = w[56 + i];
+    for (i = 0; i < 12; i++) b[32 + i] = nonce[4 + i];
+    clear(64, 64); core.r(64, 64, counter);
+    // HChaCha omits feed-forward. Subtract the original first/last rows
+    // from a zero-input ChaCha block, reusing the audited scalar core.
+    w[0] = w[16] - 0x61707865; w[1] = w[17] - 0x3320646e;
+    w[2] = w[18] - 0x79622d32; w[3] = w[19] - 0x6b206574;
+    w[4] = w[28] - counter; w[5] = w[29] - w[8];
+    w[6] = w[30] - w[9]; w[7] = w[31] - w[10];
+    w[8] = 0;
+    for (i = 0; i < 8; i++) b[36 + i] = nonce[16 + i];
+    clear(64, 64);
   }
   function clear(p, n) { for (var i = p; i < p + n; i++) b[i] = 0; }
   function copyOut(output, n) {
@@ -66,7 +86,7 @@ module.exports = function createChaCha20(key, options) {
     clear(256 + n, end - n); core.u(256, end);
   }
   function begin(nonce, aad) {
-    nonce12(nonce); clear(64, 64); core.r(64, 64, 0); core.k();
+    prepareNonce(nonce); clear(64, 64); core.r(64, 64, 0); core.k();
     if (!aad) return;
     var chunk = capacity - capacity % 16, pos, n, i;
     for (pos = 0; pos < aad.length; pos += chunk) {
@@ -89,8 +109,8 @@ module.exports = function createChaCha20(key, options) {
     /** Maximum plaintext/stream bytes per operation. @type {number} */
     capacity: capacity,
     /**
-     * Encrypt or decrypt raw IETF ChaCha20. This operation provides no authentication.
-     * @param {Uint8Array} nonce A 12-byte nonce, unique for this key and message.
+     * Encrypt or decrypt raw ChaCha20/XChaCha20. This operation provides no authentication.
+     * @param {Uint8Array} nonce A unique nonce: 12 bytes for ChaCha20, 24 for XChaCha20.
      * @param {Uint8Array} input Raw bytes; arbitrary overlap with output is supported.
      * @param {Uint8Array} output Destination of at least input.length bytes.
      * @param {number} [counter=0] Initial unsigned 32-bit block counter. Counter wrap is rejected.
@@ -100,12 +120,12 @@ module.exports = function createChaCha20(key, options) {
       var n = input.length, c = counter === undefined ? 0 : counter;
       ready(n, output, n);
       if (c !== Math.floor(c) || c < 0 || c > 4294967295 || c + Math.ceil(n / 64) > 4294967296) throw new Error('counter');
-      nonce12(nonce); b.set(input, 256); core.r(256, n, c);
+      prepareNonce(nonce); b.set(input, 256); core.r(256, n, c);
       return copyOut(output, n);
     },
     /**
-     * Encrypt RFC 8439 ChaCha20-Poly1305 and append its 16-byte tag.
-     * @param {Uint8Array} nonce A unique 12-byte nonce. Never reuse a nonce with this key.
+     * Encrypt ChaCha20-Poly1305 or XChaCha20-Poly1305 and append its 16-byte tag.
+     * @param {Uint8Array} nonce A unique nonce: 12 bytes for ChaCha20, 24 for XChaCha20.
      * @param {Uint8Array} input Plaintext bytes.
      * @param {Uint8Array} output Destination of at least input.length + 16 bytes.
      * @param {Uint8Array} [aad] Additional authenticated bytes, empty by default.
@@ -120,8 +140,8 @@ module.exports = function createChaCha20(key, options) {
       return n + 16;
     },
     /**
-     * Authenticate ChaCha20-Poly1305 before decrypting or exposing plaintext.
-     * @param {Uint8Array} nonce The 12-byte nonce used for encryption.
+     * Authenticate ChaCha20-Poly1305 or XChaCha20-Poly1305 before exposing plaintext.
+     * @param {Uint8Array} nonce The encryption nonce: 12 bytes for ChaCha20, 24 for XChaCha20.
      * @param {Uint8Array} input Ciphertext followed by its 16-byte tag.
      * @param {Uint8Array} output Destination of at least input.length - 16 bytes.
      * @param {Uint8Array} [aad] Additional data matching encryption.

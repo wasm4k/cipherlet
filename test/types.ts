@@ -1,4 +1,4 @@
-import { createAES, AES, AESModules, createChaCha20, ChaCha20, ChaCha20Modules } from '../src/index';
+import { createAES, AES, AESModules, createChaCha20, ChaCha20, ChaCha20Modules, createXChaCha20, XChaCha20 } from '../src/index';
 const bytes = new Uint8Array(16);
 const modules: AESModules = { aes: bytes, inverse: bytes, ghash: bytes, ctr: bytes };
 modules.ctrSimd = bytes;
@@ -32,3 +32,12 @@ void chachaSimd;
 chacha.encrypt(bytes, bytes);
 // @ts-expect-error no string key encoding in the runtime
 createChaCha20('key');
+const extended: XChaCha20 = createXChaCha20(new Uint8Array(32), { modules: chachaModules });
+extended.xor(new Uint8Array(24), bytes, bytes, 1);
+extended.encrypt(new Uint8Array(24), bytes, new Uint8Array(32), bytes);
+extended.decrypt(new Uint8Array(24), new Uint8Array(32), bytes, bytes);
+extended.destroy();
+// @ts-expect-error caller output is mandatory
+extended.encrypt(bytes, bytes);
+// @ts-expect-error raw bytes only
+createXChaCha20('key');

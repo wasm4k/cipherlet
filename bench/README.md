@@ -62,6 +62,12 @@ Use `BENCH_COMPARE=wasmVsScalar BENCH_VARIANT_GATE=1` to enforce the 20% ChaCha
 SIMD retention gate for selected inputs of at least 4 KiB. Keep scalar and SIMD
 reference results distinct; optional module availability changes the outcome.
 
+Set `BENCH_CIPHER=xchacha` for the corresponding XChaCha20/Poly1305 comparisons.
+It uses 24-byte nonces, the same modules and the same sampling rules. Expected
+bytes come from an independent HChaCha permutation followed by Node's ChaCha
+implementation. Native timing is rejected for XChaCha because Node has no
+matching native API; reports use separate `xchacha-*` filenames.
+
 Profile separately from throughput measurement. For example:
 
 ```sh

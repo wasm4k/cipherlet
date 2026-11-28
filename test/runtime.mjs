@@ -76,11 +76,11 @@ for (const variant of ['scalar', 'js', ...(modules.ctrSimd ? ['simd', 'unsupport
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
   assert.equal(allocations, before, 'no constructor calls during operations or destruction');
 }
-const nonce = new Uint8Array(12);
-for (const variant of ['js', 'scalar', ...(chachaModules.chachaSimd ? ['simd', 'unsupported'] : [])]) {
+for (const extended of [false, true]) for (const variant of ['js', 'scalar', ...(chachaModules.chachaSimd ? ['simd', 'unsupported'] : [])]) {
   simdAllowed = variant !== 'unsupported';
   const backend = variant === 'js' ? 'js' : 'wasm';
-  const context = sandbox.exports.createChaCha20(new Uint8Array(32), { backend,
+  const nonce = new Uint8Array(extended ? 24 : 12);
+  const context = sandbox.exports[extended ? 'createXChaCha20' : 'createChaCha20'](new Uint8Array(32).fill(7), { backend,
     modules: variant === 'scalar' ? { chacha: chachaModules.chacha } : chachaModules, capacity: input.length });
   assert.equal(context.simd, variant === 'simd');
   const before = allocations, cipher = output.subarray(0, input.length);
@@ -96,15 +96,18 @@ for (const variant of ['js', 'scalar', ...(chachaModules.chachaSimd ? ['simd', '
     assert.equal(context.decrypt(nonce, output, plain, aad), -1);
     context.destroy();
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
-  assert.equal(allocations, before, 'ChaCha calls allocate no buffers/views');
+  assert.equal(allocations, before, 'ChaCha/XChaCha calls allocate no buffers/views');
 }
 // The fallback must also run where neither WebAssembly nor Promise exists.
 sandbox.WebAssembly = undefined; sandbox.Promise = undefined;
-const fallbackContext = sandbox.exports.createChaCha20(new Uint8Array(32), { modules: chachaModules });
-assert.equal(fallbackContext.backend, 'js');
-blocked = true;
-try { fallbackContext.encrypt(nonce, input, output, aad); fallbackContext.destroy(); }
-finally { blocked = false; }
+for (const extended of [false, true]) {
+  const fallbackContext = sandbox.exports[extended ? 'createXChaCha20' : 'createChaCha20'](new Uint8Array(32), { modules: chachaModules });
+  const nonce = new Uint8Array(extended ? 24 : 12);
+  assert.equal(fallbackContext.backend, 'js');
+  blocked = true;
+  try { fallbackContext.encrypt(nonce, input, output, aad); fallbackContext.destroy(); }
+  finally { blocked = false; }
+}
 for (const memory of memories) {
   assert.throws(() => memory.grow(1), RangeError);
   assert(new Uint8Array(memory.buffer).every(x => x === 0), 'destroy erases Wasm state');
