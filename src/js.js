@@ -133,7 +133,7 @@ function integerCore(stdlib, foreign, buffer) {
         c = U[2297] | 0;
         d = U[2298] | 0;
         e = U[2299] | 0;
-      } else if ((mode | 0) == 2) {
+      } else if ((mode & 2) != 0) {
         a = a ^ prev0;
         c = c ^ prev1;
         d = d ^ prev2;
@@ -205,10 +205,15 @@ function integerCore(stdlib, foreign, buffer) {
         prev2 = z;
         prev3 = w;
       }
-      U[at >> 2] = x;
-      U[at + 4 >> 2] = y;
-      U[at + 8 >> 2] = z;
-      U[at + 12 >> 2] = w;
+      if ((mode | 0) != 3) {
+        U[at >> 2] = x;
+        U[at + 4 >> 2] = y;
+        U[at + 8 >> 2] = z;
+        U[at + 12 >> 2] = w;
+      }
+    }
+    if ((mode | 0) == 3) {
+      U[2296] = prev0; U[2297] = prev1; U[2298] = prev2; U[2299] = prev3;
     }
   }
   function inverse(p, n, nr) {

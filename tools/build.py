@@ -70,9 +70,9 @@ def main():
     env_tmp.mkdir(exist_ok=True)
     os.environ["TMPDIR"] = str(env_tmp)
     report = {}
-    names = ["aes", "inverse", "ctr", "ghash", "chacha"]
+    names = ["aes", "inverse", "ctr", "ghash", "chacha", "salsa"]
     if "simd128" in features:
-        names.extend(["ctr-simd", "inverse-simd", "chacha-simd"])
+        names.extend(["ctr-simd", "inverse-simd", "chacha-simd", "salsa-simd"])
     for name in names:
         simd = name.endswith("-simd")
         module_features = [feature for feature in features if feature != "simd128" or simd]
@@ -85,7 +85,7 @@ def main():
             "-fno-vectorize", "-fno-slp-vectorize", "-Wall", "-Wextra", "-Werror",
             "-Wl,--no-entry", "-Xlinker", "--import-memory=e,m", "-Wl,-z,stack-size=0",
             "-Wl,--stack-first", "-Wl,--global-base=0",
-            "-Wl,--initial-memory=" + ("65536" if name.startswith("chacha") else "131072"), "-Wl,--max-memory=2147483648",
+            "-Wl,--initial-memory=" + ("65536" if name.startswith(("chacha", "salsa")) else "131072"), "-Wl,--max-memory=2147483648",
             "-Wl,--strip-all", str(ROOT / "wasm" / (name + ".c")), "-o", str(raw))
         # Check before optimization too: constant folding must not hide a stack spill.
         raw_wat = run(os.environ.get("WASM2WAT", "wasm2wat"), str(raw))

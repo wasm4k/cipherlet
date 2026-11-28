@@ -77,8 +77,22 @@ PROFILE_CIPHER=chacha PROFILE_MODE=aead PROFILE_BACKEND=js \
 ```
 
 Use `PROFILE_CIPHER=aes` with `ctr`, `cbc` or `gcm`, or `chacha` with `xor` or
-`aead`. `PROFILE_SIZE` and `PROFILE_SECONDS` control the workload. V8's
+`aead`. `PROFILE_SIZE` and `PROFILE_SECONDS` control the workload. Set `PROFILE_SCALAR=1`
+to profile scalar Wasm even when optional accelerators are present. V8's
 `--print-opt-code --print-opt-code-filter=update` can inspect Poly1305's optimized
 arithmetic. Distinguish harness/warmup deoptimizations from recurring cipher
 deoptimizations. Keep code dumps and CPU profiles in scratch; confirm any change
 with uninstrumented public-operation comparisons in both engines.
+
+`BENCH_CIPHER=salsa` or `xsalsa` uses the same stream harness with the Salsa
+references (`NOBLE_SALSA` optionally overrides noble's entry). Raw Salsa uses
+`xor` only; XSalsa also supports `aead` for secretbox. Noble secretbox requires
+extra caller scratch, allocated outside timing; awasm secretbox allocates.
+Native timings are unavailable; expected bytes use an independent Salsa/Poly1305
+oracle. Compare the optional SIMD build separately from scalar.
+
+`node bench/extra.mjs` compares AES-KW/KWP with both references; add `--browser`
+for Chromium. `BENCH_MODES=ccm,xts BENCH_COMPARE=wasmVsNative` measures Node native
+context, since these reference packages do not implement CCM/XTS. All use the
+existing size, direction, sampling and capacity options. Native timings include
+per-message setup and allocation; correctness vectors also run in the browser.

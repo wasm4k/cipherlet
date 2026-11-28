@@ -10,7 +10,7 @@
   "files": ["src", "dist", "README.md", "LICENSE", "NOTICE", "licenses"],
   "scripts": {
     "build": "python3 tools/build.py --features=simd128",
-    "test": "node test/aes.mjs && node test/chacha.mjs && node test/runtime.mjs",
+    "test": "node test/aes.mjs && node test/chacha.mjs && node test/salsa.mjs && node test/aes-modes.mjs && node test/runtime.mjs",
     "bench": "node bench/aes.mjs"
   },
   "license": "(MIT AND Apache-2.0)",

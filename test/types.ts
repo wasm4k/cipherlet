@@ -41,3 +41,27 @@ extended.destroy();
 extended.encrypt(bytes, bytes);
 // @ts-expect-error raw bytes only
 createXChaCha20('key');
+import { createSalsa20, createXSalsa20, createAESXTS, Salsa20Modules, Salsa20, XSalsa20, AESXTS } from '../src/index';
+const salsaModules: Salsa20Modules = { salsa: bytes, salsaSimd: bytes };
+const salsa: Salsa20 = createSalsa20(new Uint8Array(32), { modules: salsaModules });
+salsa.xor(new Uint8Array(8), bytes, bytes, 0xffffffff, 3);
+salsa.destroy();
+const xsalsa: XSalsa20 = createXSalsa20(new Uint8Array(32), { modules: salsaModules });
+xsalsa.xor(new Uint8Array(24), bytes, bytes, 1, 2);
+xsalsa.encrypt(new Uint8Array(24), bytes, new Uint8Array(32));
+xsalsa.decrypt(new Uint8Array(24), new Uint8Array(32), bytes);
+xsalsa.destroy();
+// @ts-expect-error secretbox does not accept AAD
+xsalsa.encrypt(bytes, bytes, bytes, bytes);
+// @ts-expect-error plain Salsa20 has no secretbox API
+salsa.encrypt(bytes, bytes, bytes);
+cipher.kwWrap(bytes, new Uint8Array(24));
+cipher.kwUnwrap(new Uint8Array(24), bytes);
+cipher.kwpWrap(bytes, new Uint8Array(24));
+cipher.kwpUnwrap(new Uint8Array(24), bytes);
+cipher.ccmEncrypt(new Uint8Array(13), bytes, new Uint8Array(24), bytes, 64);
+cipher.ccmDecrypt(new Uint8Array(13), new Uint8Array(24), bytes, bytes, 64);
+const xts: AESXTS = createAESXTS(new Uint8Array(64), { modules: { aes: bytes, inverse: bytes }, capacity: 4096 });
+xts.encrypt(bytes, bytes, bytes); xts.decrypt(bytes, bytes, bytes); xts.destroy();
+// @ts-expect-error required output
+xts.encrypt(bytes, bytes);

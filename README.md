@@ -1,6 +1,6 @@
 # crypto-4k
 
-Synchronous AES-CTR, AES-CBC, AES-GCM, ChaCha20, XChaCha20 and their Poly1305 AEAD modes, with freestanding Wasm cores and handwritten ES5 JavaScript fallbacks. AES-128, AES-192 and AES-256 are supported. Every Wasm module must fit in **4096 bytes**, including its data and metadata.
+Synchronous AES-CTR/CBC/GCM/CCM, AES-KW/KWP, AES-XTS, ChaCha20/XChaCha20 and Salsa20/XSalsa20 with their authenticated modes, with freestanding Wasm cores and handwritten ES5 JavaScript fallbacks. AES-128, AES-192 and AES-256 are supported. Every Wasm module must fit in **4096 bytes**, including its data and metadata.
 
 ```js
 var createAES = require('crypto-4k').createAES;
@@ -36,6 +36,40 @@ The optional 3224-byte `chacha-simd.wasm` processes four blocks at once and shar
 
 `createXChaCha20(keyBytes, options)` provides the same operations with **24-byte nonces**, using the same binaries, options and fixed memory. It implements the [XChaCha construction](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03); raw `xor` accepts a 32-bit counter and rejects wrap. Each call derives its subkey from the original key; `destroy()` erases both. Tests include published vectors, an independent HChaCha permutation followed by Node crypto, and browser cross-checks. Node and SubtleCrypto do not supply a direct XChaCha oracle in the tested engines.
 
+## Additional ciphers
+
+`createSalsa20(key, options)` accepts a 32-byte key and 8-byte nonces;
+`createXSalsa20(key, options)` accepts a 32-byte key and 24-byte nonces.
+Both expose `xor(nonce, input, output, counterLow?, counterHigh?)` with an unsigned
+64-bit block counter expressed as two 32-bit words. XSalsa also exposes
+`encrypt(nonce, input, output)` and `decrypt(nonce, input, output)` compatible
+with NaCl/libsodium secretbox: the 16-byte tag is **prepended**, and there is no AAD.
+Provide `modules: { salsa }` for Wasm. The scalar Salsa/Poly1305 core is 1985 bytes.
+Optional `salsaSimd` bytes (2423 bytes) select a four-block stream accelerator during setup;
+unsupported SIMD falls back to scalar. Small calls and batch tails remain scalar.
+
+AES contexts additionally expose `kwWrap`/`kwUnwrap` (RFC 3394),
+`kwpWrap`/`kwpUnwrap` (RFC 5649), and `ccmEncrypt`/`ccmDecrypt` (RFC 3610).
+KW requires at least 16 input bytes in multiples of eight; KWP accepts any
+nonempty input. Unwrap destinations reserve ciphertext length minus eight;
+the returned length excludes KWP padding. CCM accepts 7..13-byte nonces and
+32..128-bit tags in increments of 16 bits; ciphertext is followed by its tag.
+All integrity failures return -1 and leave caller output untouched.
+
+`createAESXTS(key, options)` is a separate storage cipher using only
+`modules: { aes, inverse }`. Keys are 32 or 64 bytes: distinct data and tweak
+keys concatenated. `encrypt(tweak, input, output)` and `decrypt` accept a raw
+16-byte tweak and 16 bytes through 16 MiB per data unit, with ciphertext stealing
+for partial final blocks. The caller encodes the storage identifier. XTS provides
+confidentiality without authentication; it is not a general message AEAD.
+
+All new contexts retain the same synchronous setup, fixed capacity, caller
+outputs, overlap support and destruction rules. See [the typed API](src/index.d.ts)
+for exact length requirements. CCM and XTS are checked against Node/OpenSSL;
+KW also against SubtleCrypto. Salsa/secretbox use published vectors and an
+independent permutation/BigInt authenticator oracle because these native APIs
+do not expose Salsa. Browser tests repeat the same vectors on both backends.
+
 ## Development
 
 Provide Clang/LLD, Binaryen `wasm-opt`, WABT (`wasm2wat`, `wasm-validate`), Python and Node. Set `CRYPTO4K_BUILD_DIR` to a directory on a RAM disk. Tool locations can be supplied with `CLANG`, `WASM_OPT`, `WASM2WAT` and `WASM_VALIDATE`; nothing is installed into external tool directories.
@@ -44,13 +78,15 @@ Provide Clang/LLD, Binaryen `wasm-opt`, WABT (`wasm2wat`, `wasm-validate`), Pyth
 python3 tools/build.py --features=simd128
 node test/aes.mjs
 node test/chacha.mjs
+node test/salsa.mjs
+node test/aes-modes.mjs
 node test/runtime.mjs
 node bench/aes.mjs
 ```
 
 The build rejects oversized modules, function imports, start functions, stack-pointer accesses and memory growth. `--stack-first`, a zero stack size and a zero global base remove Clang's reserved prefix. The only import is fixed memory shared by the modules. Initialization is explicit; scalar state resides in Wasm locals. The 4096-byte limit is a project compatibility constraint; [Chromium raised its original synchronous compilation limit in 2023](https://chromium.googlesource.com/chromium/src/+/d1a1a8fdd9b28feaf5d3accc0578092444a1083e).
 
-Feature tuning remains open. `tools/build.py --features=simd128,bulk-memory,sign-ext` explicitly enables those extensions in Clang and Binaryen; `--help` lists the supported switches. Selecting `simd128` also builds `ctr-simd.wasm`, `inverse-simd.wasm` and `chacha-simd.wasm`; all scalar binaries are built with SIMD disabled and audited for scalar instructions. Omit that feature for a scalar-only build. Other compiler defaults still apply. Use a separate `--out` directory on the RAM disk for each variant. Auto-vectorization stays disabled: SIMD uses explicit `wasm_simd128.h` intrinsics. Feature flags alone are not evidence of a speedup.
+Feature tuning remains open. `tools/build.py --features=simd128,bulk-memory,sign-ext` explicitly enables those extensions in Clang and Binaryen; `--help` lists the supported switches. Selecting `simd128` also builds `ctr-simd.wasm`, `inverse-simd.wasm`, `chacha-simd.wasm` and `salsa-simd.wasm`; all scalar binaries are built with SIMD disabled and audited for scalar instructions. Omit that feature for a scalar-only build. Other compiler defaults still apply. Use a separate `--out` directory on the RAM disk for each variant. Auto-vectorization stays disabled: SIMD uses explicit `wasm_simd128.h` intrinsics. Feature flags alone are not evidence of a speedup.
 
 For benchmarks, set `AWASM_NOBLE` to the compiled reference's `wasm.js` and optionally `NOBLE_CIPHERS` to its AES entry. The default noble source is in `references/`. Results stay in the build directory. Benchmarks compare warmed public APIs, reuse caller outputs where supported, and state that crypto-4k retains expanded keys. Set `BENCH_GATE=1` to require a stable win over both references. `BENCH_VARIANT_GATE=1` requires a SIMD build and at least a 20% gain over scalar Wasm for measured CTR/GCM and SIMD CBC decryption inputs of 4 KiB or more. Do not generalize results across CPUs, engines, sizes or key reuse patterns. SIMD retention is supported by repeated bulk Chromium measurements; some sizes and engines still produce inconclusive samples. The overall performance gate remains open, particularly CBC encryption and JavaScript CTR cases near parity with references. See [the experiment notes](bench/experiments.md) for retained and rejected candidates.
 

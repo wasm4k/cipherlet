@@ -8,14 +8,15 @@ import { createServer } from 'node:http';
 import lib from '../src/index.js';
 import { fixture } from './cases.mjs';
 import { runChaCha } from './chacha-cases.mjs';
-import { loadChaChaModules } from '../tools/modules.mjs';
+import { loadChaChaModules, loadSalsaModules } from '../tools/modules.mjs';
 import { referenceMetadata } from './references.mjs';
 import { xchachaKey } from '../test/chacha-vectors.mjs';
+import { salsaOracle, secretboxOracle } from '../test/salsa-vectors.mjs';
 
 const dir = process.env.CRYPTO4K_BUILD_DIR, browserMode = process.argv.includes('--browser');
 const algorithm = process.env.BENCH_CIPHER || 'chacha';
-assert(['chacha', 'xchacha'].includes(algorithm), 'BENCH_CIPHER must be chacha or xchacha');
-const extended = algorithm === 'xchacha';
+assert(['chacha', 'xchacha', 'salsa', 'xsalsa'].includes(algorithm), 'BENCH_CIPHER must be chacha, xchacha, salsa or xsalsa');
+const extended = algorithm.startsWith('x'), salsa = algorithm.includes('salsa');
 assert(dir, 'Set CRYPTO4K_BUILD_DIR');
 const allComparisons = [
   { name: 'jsVsNoble', baseline: 'noble', candidate: 'js' },
@@ -28,28 +29,30 @@ assert(selected.length && selected.every(n => allComparisons.some(c => c.name ==
 const comparisons = allComparisons.filter(c => selected.includes(c.name));
 const names = [...new Set(comparisons.flatMap(c => [c.baseline, c.candidate]))];
 assert(!browserMode || !selected.includes('wasmVsNative'), 'Node crypto is a Node-only oracle');
-assert(!extended || !selected.includes('wasmVsNative'), 'Node has no native XChaCha API; derived-key correctness checks are not native XChaCha timings');
+assert(!(extended || salsa) || !selected.includes('wasmVsNative'), 'Node has no matching native XChaCha/Salsa API; derived-key or independent-oracle checks are not native timings');
 const options = {
-  extended,
+  extended, salsa,
   comparisons, samples: Number(process.env.BENCH_SAMPLES || 15), duration: Number(process.env.BENCH_MS || 100),
   sizes: (process.env.BENCH_SIZES || '64,4096,65536,1048576').split(',').map(Number),
-  modes: (process.env.BENCH_MODES || 'xor,aead').split(','),
+  modes: (process.env.BENCH_MODES || (salsa && !extended ? 'xor' : 'xor,aead')).split(','),
   directions: (process.env.BENCH_DIRECTIONS || 'encrypt,decrypt').split(',')
 };
+assert(!(salsa && !extended && options.modes.includes('aead')), 'Salsa20 has no secretbox mode; use xsalsa');
 assert(options.modes.every(m => ['xor', 'aead'].includes(m)) && options.directions.every(d => ['encrypt', 'decrypt'].includes(d)));
 options.capacity = Number(process.env.BENCH_CAPACITY || Math.max(...options.sizes));
 assert(options.capacity >= Math.max(...options.sizes));
 const entries = {};
-if (names.includes('noble')) entries.noble = { entry: resolve(process.env.NOBLE_CHACHA || 'references/noble-ciphers/src/chacha.ts') };
+if (names.includes('noble')) entries.noble = { entry: resolve((salsa ? process.env.NOBLE_SALSA : process.env.NOBLE_CHACHA) || ('references/noble-ciphers/src/' + (salsa ? 'salsa' : 'chacha') + '.ts')) };
 if (names.includes('awasm')) {
   assert(process.env.AWASM_NOBLE, 'Set AWASM_NOBLE');
-  entries.awasm = { entry: resolve(process.env.AWASM_NOBLE), backends: { xor: 'chacha20', aead: 'chacha_poly1305' } };
+  entries.awasm = { entry: resolve(process.env.AWASM_NOBLE), backends: { xor: salsa ? 'salsa20' : 'chacha20', aead: salsa ? 'salsa_poly1305' : 'chacha_poly1305' } };
 }
-const references = referenceMetadata(entries), modules = loadChaChaModules(dir), vectors = {};
+const references = referenceMetadata(entries), modules = (salsa ? loadSalsaModules : loadChaChaModules)(dir), vectors = {};
 for (const size of options.sizes) for (const mode of options.modes) {
   const { key, iv12, iv16, aad, input } = fixture(256, size), iv = Buffer.alloc(16);
-  const nonce = extended ? new Uint8Array(24) : iv12;
+  const nonce = extended ? new Uint8Array(24) : salsa ? iv16.subarray(0, 8) : iv12;
   if (extended) { nonce.set(iv16); nonce.set(iv12.subarray(0, 8), 16); }
+  if (salsa) { vectors[size + '-' + mode] = mode === 'xor' ? salsaOracle(key, nonce, input) : secretboxOracle(key, nonce, input); continue; }
   const nativeKey = extended ? xchachaKey(key, nonce) : key;
   const nativeNonce = extended ? new Uint8Array(12) : nonce;
   if (extended) nativeNonce.set(nonce.subarray(16), 4);
@@ -61,9 +64,9 @@ for (const size of options.sizes) for (const mode of options.modes) {
   vectors[size + '-' + mode] = new Uint8Array(Buffer.concat(chunks));
 }
 const specifications = { js: { backend: 'js' }, wasm: { backend: 'wasm', modules },
-  scalar: { backend: 'wasm', modules: { chacha: modules.chacha } } };
+  scalar: { backend: 'wasm', modules: salsa ? { salsa: modules.salsa } : { chacha: modules.chacha } } };
 if (process.env.BENCH_VARIANT_GATE === '1') {
-  assert(modules.chachaSimd && selected.length === 1 && selected[0] === 'wasmVsScalar',
+  assert((salsa ? modules.salsaSimd : modules.chachaSimd) && selected.length === 1 && selected[0] === 'wasmVsScalar',
     'Build with SIMD and select only wasmVsScalar; allocating reference calls can disturb the variant gate');
   assert(options.sizes.some(n => n >= 4096), 'The variant gate needs bulk inputs');
 }
@@ -110,7 +113,7 @@ if (!browserMode) {
       }
       return { engine: navigator.userAgent, results: helpers.runChaCha({ js: crypto4k, wasm: crypto4k, scalar: crypto4k,
         noble: globalThis.noble, awasm: globalThis.awasm },
-        { js: { backend: 'js' }, wasm: { backend: 'wasm', modules }, scalar: { backend: 'wasm', modules: { chacha: modules.chacha } } }, vectors, options) };
+        { js: { backend: 'js' }, wasm: { backend: 'wasm', modules }, scalar: { backend: 'wasm', modules: options.salsa ? { salsa: modules.salsa } : { chacha: modules.chacha } } }, vectors, options) };
     }, { options, bytes: Object.fromEntries(Object.entries(modules).map(([k, b]) => [k, [...b]])),
       vectors: Object.fromEntries(Object.entries(vectors).map(([k, b]) => [k, Buffer.from(b).toString('base64')])) });
     results = report.results; engine = report.engine;

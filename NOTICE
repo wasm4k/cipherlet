@@ -36,3 +36,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+Salsa20/XSalsa20 follows Daniel J. Bernstein's specification. Its local-word
+organization and HSalsa feed-forward removal were checked against noble-ciphers.
+The secretbox test examples are from the TweetNaCl vectors distributed with
+noble-ciphers. AES-KW/KWP and CCM follow RFC 3394, RFC 5649 and RFC 3610;
+XTS ciphertext stealing is cross-checked with OpenSSL through Node crypto.

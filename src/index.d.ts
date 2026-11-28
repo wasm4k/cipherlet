@@ -76,6 +76,40 @@ export interface AES {
    * IV, AAD and tagLength must match encryption; supported tag lengths match gcmEncrypt.
    */
   gcmDecrypt(iv: Uint8Array, input: Uint8Array, output: Uint8Array, aad?: Uint8Array, tagLength?: number): number;
+  /**
+   * RFC 3394 key wrapping. Input is at least 16 bytes and a multiple of 8, at most capacity.
+   * Output needs input.length + 8 bytes. Returns wrapped length. Supports arbitrary overlap.
+   */
+  kwWrap(input: Uint8Array, output: Uint8Array): number;
+  /**
+   * RFC 3394 unwrapping. Input is at least 24 bytes and a multiple of 8.
+   * Output needs input.length - 8 bytes. Returns key length, or -1 with output untouched on integrity failure.
+   */
+  kwUnwrap(input: Uint8Array, output: Uint8Array): number;
+  /**
+   * RFC 5649 padded key wrapping. Input is nonempty and at most capacity.
+   * Output needs ceil(input.length/8)*8 + 8 bytes. Returns wrapped length.
+   */
+  kwpWrap(input: Uint8Array, output: Uint8Array): number;
+  /**
+   * RFC 5649 unwrapping, including integrity, length and zero-padding checks.
+   * Input is at least 16 bytes and a multiple of 8. Output needs input.length - 8 bytes.
+   * Returns unpadded key length, or -1 with output untouched on integrity failure.
+   */
+  kwpUnwrap(input: Uint8Array, output: Uint8Array): number;
+  /**
+   * AES-CCM with an appended tag. Nonce is 7..13 bytes; use a unique nonce for each message.
+   * tagLength is 32,48,64,80,96,112,128 bits (default 128); AAD defaults to empty.
+   * Input must fit capacity and be shorter than 2^(8*(15-nonce.length)) bytes.
+   * Output needs input.length + tagLength/8 bytes. Returns ciphertext plus tag length.
+   */
+  ccmEncrypt(nonce: Uint8Array, input: Uint8Array, output: Uint8Array, aad?: Uint8Array, tagLength?: number): number;
+  /**
+   * AES-CCM authenticates decrypted bytes in private storage before copying any output.
+   * Nonce, AAD and tagLength must match encryption. Output needs input.length - tagLength/8 bytes.
+   * Returns plaintext length, or -1 on authentication failure with output untouched.
+   */
+  ccmDecrypt(nonce: Uint8Array, input: Uint8Array, output: Uint8Array, aad?: Uint8Array, tagLength?: number): number;
   /** Zero all context memory and permanently disable cipher calls. Safe to call repeatedly. */
   destroy(): void;
 }
@@ -191,3 +225,126 @@ export interface XChaCha20 {
  * Uses ChaCha20Options and the same binaries. Allocates only during explicit synchronous setup.
  */
 export function createXChaCha20(key: Uint8Array, options?: ChaCha20Options): XChaCha20;
+
+/** Freestanding Salsa20/XSalsa20 and Poly1305 module, at most 4096 bytes. */
+export interface Salsa20Modules {
+  /** Caller-loaded salsa.wasm; no imports except fixed memory. */
+  salsa: Uint8Array;
+  /**
+   * Optional four-block salsa-simd.wasm accelerator, at most 4096 bytes. Scalar salsa remains required.
+   * Validated once at setup; unsupported or invalid bytes select scalar. Inputs below 4 KiB and tails use scalar.
+   */
+  salsaSimd?: Uint8Array;
+}
+/** Options read only during explicit synchronous Salsa setup. */
+export interface Salsa20Options {
+  /** Auto selects supplied Wasm when available, otherwise handwritten ES5. Default: auto. */
+  backend?: 'auto' | 'wasm' | 'js';
+  /** Maximum plaintext/stream length; minimum 16, default 65536. Tags use separate reserved space. */
+  capacity?: number;
+  /** Caller-loaded module bytes. */
+  modules?: Salsa20Modules;
+}
+/**
+ * Salsa20/20 with a 32-byte key and 8-byte nonces. Synchronous, with no per-call buffers/views.
+ * Inputs are raw Uint8Array values. Arbitrary input/output overlap is supported; suffixes are untouched.
+ * Ensure nonce uniqueness per key. Raw XOR provides no authentication.
+ */
+export interface Salsa20 {
+  /** Selected execution backend. */
+  readonly backend: 'wasm' | 'js';
+  /** Whether the optional Salsa SIMD stream accelerator was selected. False for JS. */
+  readonly simd: boolean;
+  /** Maximum stream bytes per call. */
+  readonly capacity: number;
+  /**
+   * XOR raw Salsa20 into caller output; nonce is 8 bytes. Output needs input.length bytes.
+   * The optional counterLow and counterHigh are unsigned 32-bit halves of a 64-bit block counter.
+   * Both default to zero; wrap past 2^64 blocks is rejected. Returns bytes written.
+   */
+  xor(nonce: Uint8Array, input: Uint8Array, output: Uint8Array, counterLow?: number, counterHigh?: number): number;
+  /** Erase all fixed memory and permanently disable calls; safe to repeat. */
+  destroy(): void;
+}
+/**
+ * XSalsa20 with 24-byte nonces and NaCl/libsodium secretbox compatibility.
+ * Synchronous and allocation-free after setup. Input/output may overlap arbitrarily.
+ * Nonces must be unique per key; never reuse a key/nonce across xor and secretbox.
+ */
+export interface XSalsa20 {
+  /** Selected execution backend. */
+  readonly backend: 'wasm' | 'js';
+  /** Whether the optional Salsa SIMD stream accelerator was selected. False for JS. */
+  readonly simd: boolean;
+  /** Maximum plaintext/stream bytes per call. */
+  readonly capacity: number;
+  /**
+   * Raw XSalsa20 XOR with a 24-byte nonce and optional unsigned low/high counter words.
+   * Both words default to zero; 64-bit wrap is rejected. Output needs input.length bytes.
+   * Returns bytes written. Provides no authentication.
+   */
+  xor(nonce: Uint8Array, input: Uint8Array, output: Uint8Array, counterLow?: number, counterHigh?: number): number;
+  /**
+   * Encrypt secretbox and PREPEND its 16-byte tag. Does not accept AAD.
+   * Nonce is 24 bytes; output needs input.length + 16 bytes. Returns bytes written.
+   */
+  encrypt(nonce: Uint8Array, input: Uint8Array, output: Uint8Array): number;
+  /**
+   * Authenticate secretbox, then decrypt. Input is tag followed by ciphertext; nonce is 24 bytes.
+   * Output needs input.length - 16 bytes. Returns plaintext length, or -1 with output untouched.
+   */
+  decrypt(nonce: Uint8Array, input: Uint8Array, output: Uint8Array): number;
+  /** Erase the master key, derived key and all fixed storage; permanently disable calls. Safe to repeat. */
+  destroy(): void;
+}
+/** Copy a 32-byte key and synchronously prepare Salsa20/20; allocates only during setup. */
+export function createSalsa20(key: Uint8Array, options?: Salsa20Options): Salsa20;
+/** Copy a 32-byte key and synchronously prepare XSalsa20 and NaCl/libsodium secretbox. */
+export function createXSalsa20(key: Uint8Array, options?: Salsa20Options): XSalsa20;
+
+/** XTS reuses the scalar AES modules; each binary must be at most 4096 bytes. */
+export interface AESXTSModules {
+  /** AES forward rounds, table generation and key setup. */
+  aes: Uint8Array;
+  /** AES inverse rounds and inverse key setup. */
+  inverse: Uint8Array;
+}
+/** Options used during explicit, synchronous XTS setup. */
+export interface AESXTSOptions {
+  /** Auto selects supplied Wasm when available, otherwise handwritten ES5. Default: auto. */
+  backend?: 'auto' | 'wasm' | 'js';
+  /** Maximum bytes per storage data unit: 16..16777216, default 65536. */
+  capacity?: number;
+  /** Caller-loaded scalar AES modules. */
+  modules?: AESXTSModules;
+}
+/**
+ * AES-XTS for storage data units with ciphertext stealing. Provides no authentication.
+ * Supports 128- or 256-bit AES keys in distinct data/tweak pairs. All calls are synchronous,
+ * use fixed private storage, support arbitrary external overlap and preserve output suffixes.
+ */
+export interface AESXTS {
+  /** Selected execution backend. */
+  readonly backend: 'wasm' | 'js';
+  /** Currently false: this context uses scalar AES. */
+  readonly simd: boolean;
+  /** Maximum storage data-unit length, bounded by 16 MiB. */
+  readonly capacity: number;
+  /**
+   * Encrypt 16..capacity bytes, with no padding or expansion. Output needs input.length bytes.
+   * Tweak is a raw 16-byte data-unit identifier encoded by the caller. Returns bytes written.
+   */
+  encrypt(tweak: Uint8Array, input: Uint8Array, output: Uint8Array): number;
+  /**
+   * Decrypt 16..capacity bytes using the same raw 16-byte tweak. Output needs input.length bytes.
+   * Returns bytes written. XTS does not detect tampering or incorrect tweaks.
+   */
+  decrypt(tweak: Uint8Array, input: Uint8Array, output: Uint8Array): number;
+  /** Erase both expanded keys and all fixed storage; permanently disable calls. Safe to repeat. */
+  destroy(): void;
+}
+/**
+ * Copy a 32- or 64-byte key (data key followed by a distinct tweak key) and prepare AES-XTS.
+ * Allocates fixed storage only during explicit synchronous setup. Equal key halves are rejected.
+ */
+export function createAESXTS(key: Uint8Array, options?: AESXTSOptions): AESXTS;

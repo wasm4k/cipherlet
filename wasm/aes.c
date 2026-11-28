@@ -52,7 +52,7 @@ EXPORT("k") void key(u32 nk) {
 } while (0)
 
 // mode: 0 = block encryption, 2 = CBC (already padded).
-EXPORT("r") void run(u32 p, u32 n, u32 nr, u32 mode) {
+EXPORT("r") __attribute__((noinline)) void run(u32 p, u32 n, u32 nr, u32 mode) {
   __builtin_assume(nr == 10 || nr == 12 || nr == 14);
   u32 c0 = IV[0], c1 = IV[1], c2 = IV[2], c3 = IV[3];
   for (u32 pos = 0; pos < n; pos += 16) {
@@ -68,5 +68,32 @@ EXPORT("r") void run(u32 p, u32 n, u32 nr, u32 mode) {
     u32 z = LAST(c,d,a,b) ^ EK[4*nr+2], w = LAST(d,a,b,c) ^ EK[4*nr+3];
     c0 = x; c1 = y; c2 = z; c3 = w;
     save(q,x); save(q+4,y); save(q+8,z); save(q+12,w);
+  }
+}
+
+// RFC 3394 semiblock loop; scratch is explicit fixed state, never a C stack.
+EXPORT("w") void wrap(u32 p, u32 n, u32 nr) {
+  u32 *a=(u32 *)p, *s=(u32 *)SCRATCH;
+  u32 c0=a[0], c1=a[1], count=n/8;
+  // Unrolling six wraps duplicates calls and exceeds the module budget.
+  #pragma clang loop unroll(disable)
+  for (u32 j=0;j<6;j++) for (u32 i=1;i<=count;i++) {
+    u32 *q=(u32 *)(p+8*i);
+    s[0]=c0;s[1]=c1;s[2]=q[0];s[3]=q[1];
+    run((u32)SCRATCH,16,nr,0);
+    c0=s[0];c1=s[1]^__builtin_bswap32(count*j+i);q[0]=s[2];q[1]=s[3];
+  }
+  a[0]=c0;a[1]=c1;
+}
+
+// Preserve plaintext while computing CBC-MAC. Keeping this loop separate leaves
+// the existing CBC/block round function unchanged; all scratch is fixed state.
+EXPORT("m") void mac(u32 p, u32 n, u32 nr) {
+  u32 *s=(u32 *)SCRATCH;
+  for (u32 end=p+n; p<end; p+=16) {
+    const u32 *q=(const u32 *)p;
+    s[0]=q[0];s[1]=q[1];s[2]=q[2];s[3]=q[3];
+    run((u32)SCRATCH,16,nr,2);
+    IV[0]=s[0];IV[1]=s[1];IV[2]=s[2];IV[3]=s[3];
   }
 }

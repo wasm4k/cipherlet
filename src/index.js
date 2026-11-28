@@ -42,7 +42,7 @@ function createAES(key, options) {
     counterRun = ctr.r;
     if (useCounterSimd) { simd = instance(modules.ctrSimd); counterRun = runCounter; }
     if (useInverseSimd) inverseSimd = instance(modules.inverseSimd);
-    core = { t: enc.t, k: enc.k, r: run, d: inverseSimd ? runInverse : dec.r, h: gh.k, u: simd ? simd.u : gh.u };
+    core = { t: enc.t, k: enc.k, w: enc.w, v: dec.w, r: run, d: inverseSimd ? runInverse : dec.r, h: gh.k, u: simd ? simd.u : gh.u };
     backend = 'wasm'; buffer = memory.buffer;
   } else {
     if (backend === 'wasm') throw new Error('Wasm modules required');
@@ -59,6 +59,7 @@ function createAES(key, options) {
     chunks.push(new Uint8Array(buffer, DATA + chunkIndex, 4096));
   function run(p, n, rounds, mode, bits) {
     if (mode === 1) counterRun(p, n, rounds, bits);
+    else if (mode === 3) enc.m(p, n, rounds);
     else enc.r(p, n, rounds, mode);
   }
   function runInverse(p, n, rounds) {
@@ -155,7 +156,7 @@ function createAES(key, options) {
     return bits / 8;
   }
 
-  return {
+  var context = {
     /** Selected execution backend: 'wasm' or 'js'. @type {string} */
     backend: backend,
     /** Whether either optional SIMD accelerator was selected during setup. @type {boolean} */
@@ -247,6 +248,8 @@ function createAES(key, options) {
     /** Erase the context's complete fixed buffer and permanently disable its operations. @returns {void} */
     destroy: function () { clear(0, b.length); dead = true; }
   };
+  require('./aes-modes.js')(context, b, words, core, DATA, nr, ready, copyOut, clear);
+  return context;
 }
 
 exports.createAES = createAES;
@@ -262,3 +265,27 @@ exports.createChaCha20 = createChaCha20;
 exports.createXChaCha20 = function (key, options) {
   return createChaCha20(key, options, true);
 };
+
+/**
+ * Prepare Salsa20/20 with a 32-byte key and 8-byte nonces.
+ * @param {Uint8Array} key Key copied during synchronous setup.
+ * @param {import('./index').Salsa20Options} [options] Fixed capacity and backend modules.
+ * @returns {import('./index').Salsa20} Reusable raw stream context.
+ */
+exports.createSalsa20 = function (key, options) { return require('./salsa.js')(key, options, false); };
+
+/**
+ * Prepare XSalsa20 and NaCl/libsodium-compatible secretbox with 24-byte nonces.
+ * @param {Uint8Array} key A 32-byte key, copied during synchronous setup.
+ * @param {import('./index').Salsa20Options} [options] Fixed capacity and backend modules.
+ * @returns {import('./index').XSalsa20} Reusable stream and authenticated-encryption context.
+ */
+exports.createXSalsa20 = function (key, options) { return require('./salsa.js')(key, options, true); };
+
+/**
+ * Prepare AES-XTS storage encryption with a distinct pair of AES keys.
+ * @param {Uint8Array} key Concatenated data and tweak keys, 32 or 64 bytes total.
+ * @param {import('./index').AESXTSOptions} [options] Fixed capacity and scalar AES modules.
+ * @returns {import('./index').AESXTS} Synchronous storage cipher with ciphertext stealing.
+ */
+exports.createAESXTS = require('./xts.js');

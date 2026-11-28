@@ -13,6 +13,9 @@ assert((algorithm === 'aes' ? ['ctr', 'cbc', 'gcm'] : ['xor', 'aead']).includes(
 assert(Number.isInteger(size) && size >= 16 && size <= 1048576 && seconds > 0 && seconds <= 60);
 const f = fixture(256, size), output = new Uint8Array(size + 16);
 const modules = backend === 'wasm' ? (algorithm === 'aes' ? loadModules : loadChaChaModules)(process.env.CRYPTO4K_BUILD_DIR) : undefined;
+if (modules && process.env.PROFILE_SCALAR === '1') {
+  delete modules.ctrSimd; delete modules.inverseSimd; delete modules.chachaSimd;
+}
 const context = lib[algorithm === 'aes' ? 'createAES' : 'createChaCha20'](f.key, { backend, modules, capacity: 1048576 });
 const run = mode === 'xor' ? () => context.xor(f.iv12, f.input, output)
   : mode === 'aead' ? () => context.encrypt(f.iv12, f.input, output, f.aad)

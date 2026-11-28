@@ -25,7 +25,7 @@ EXPORT("k") void key(u32 nr) {
   a = x; b = y; c = z; d = w; \
 } while (0)
 
-EXPORT("r") void run(u32 p, u32 n, u32 nr) {
+EXPORT("r") __attribute__((noinline)) void run(u32 p, u32 n, u32 nr) {
   __builtin_assume(nr == 10 || nr == 12 || nr == 14);
   u32 c0 = IV[0], c1 = IV[1], c2 = IV[2], c3 = IV[3];
   for (u32 pos = 0; pos < n; pos += 16) {
@@ -42,4 +42,19 @@ EXPORT("r") void run(u32 p, u32 n, u32 nr) {
     save(q+12, LAST(d,c,b,a) ^ DK[4*nr+3] ^ c3);
     c0 = i0; c1 = i1; c2 = i2; c3 = i3;
   }
+}
+
+// RFC 3394 semiblock loop; scratch is explicit fixed state, never a C stack.
+EXPORT("w") void wrap(u32 p, u32 n, u32 nr) {
+  u32 *a=(u32 *)p, *s=(u32 *)SCRATCH;
+  u32 c0=a[0], c1=a[1], count=n/8;
+  // Unrolling six wraps duplicates calls and exceeds the module budget.
+  #pragma clang loop unroll(disable)
+  for (u32 j=6;j>0;j--) for (u32 i=count;i>0;i--) {
+    u32 *q=(u32 *)(p+8*i);
+    s[0]=c0; s[1]=c1^__builtin_bswap32(count*(j-1)+i); s[2]=q[0]; s[3]=q[1];
+    run((u32)SCRATCH,16,nr);
+    c0=s[0];c1=s[1];q[0]=s[2];q[1]=s[3];
+  }
+  a[0]=c0;a[1]=c1;
 }

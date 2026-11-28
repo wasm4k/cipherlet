@@ -30,6 +30,13 @@ samples and experimental sources belong in scratch; these notes record decisions
 | Integer JS CTR byte increment and word counter | No reliable small-input gain; the stable bulk word-counter case was at parity. Keep the existing counter path. |
 | XChaCha through the existing block core | Retained. Removing feed-forward from a single scalar block yields HChaCha without another Wasm module or memory expansion. Preserve the original key in reserved state and derive each nonce independently. |
 
+
+| Salsa four-block SIMD | Retained as optional `salsa-simd.wasm` (2423 bytes). Repeated stable Chromium raw-stream and secretbox cases exceeded the 20% gate. Scalar handles setup, small inputs, tails and unsupported engines; the full 64-bit counter carries across SIMD lanes. Other samples remained noisy. |
+| Scalar ChaCha two-block interleaving, volatile key reloads and compiler passes | Two scalar blocks fit at 3819 bytes but slowed the stable screening case. Reloads showed no reliable gain; size/flatten passes produced the existing bytes. Full unrolling exceeded the cap. Keep the existing scalar core. |
+| AES key-wrap loop inside the existing modules | Retained. Keeps the six wrap/unwrap passes in Wasm instead of crossing JS for each AES block, without another binary. Small-key and browser reference results remain mixed; repeat measurements before generalizing a speed gain. |
+| CCM CBC-MAC placement | Keep a separate function inside `aes.wasm`, preserving the original CBC/block round body. Whole-context CBC samples suggested a small regression but module/wrapper isolation was noisy; the performance gate remains open. |
+| Shared Poly1305 source | Scalar ChaCha bytes remain unchanged. Secretbox adds explicit partial-block handling in its own build; handwritten ES5 shares the arithmetic. Independent integer-polynomial oracles cover both tag layouts. |
+
 Node gains do not imply browser gains. Ordinary ES5 execution remains supported
 when asm.js optimization is unavailable. Some benchmark cases were noisy and do
 not support a performance claim. The reference-wide speed requirement remains
@@ -42,3 +49,10 @@ The retained SIMD configuration won the stable Node reference comparisons at
 they do not close the overall performance gate. Longer sampling cannot fix a
 loaded or stalled browser host. Preserve unsuccessful runs rather than selecting
 only favorable reports.
+
+Salsa/XSalsa and secretbox correctness includes independent permutation and
+integer-polynomial oracles. The optional Salsa accelerator satisfies the
+retention rule in repeated bulk stream and AEAD cases; this does not establish
+wins over every reference or message size. Key wrapping remains near parity in
+some browser comparisons. Node native CCM/XTS is substantially faster in the
+sampled complete-call workloads; their noisy ratios are not release claims.

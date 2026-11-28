@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { loadModules, loadChaChaModules } from '../tools/modules.mjs';
+import { loadModules, loadChaChaModules, loadSalsaModules } from '../tools/modules.mjs';
 const dir = process.env.CRYPTO4K_BUILD_DIR;
 assert(dir, 'Set CRYPTO4K_BUILD_DIR');
+const salsaModules = loadSalsaModules(dir);
 const modules = loadModules(dir), scalarModules = { ...modules }, chachaModules = loadChaChaModules(dir);
 delete scalarModules.ctrSimd; delete scalarModules.inverseSimd;
 let blocked = false, allocations = 0, simdAllowed = true;
@@ -16,7 +17,7 @@ function tracked(Constructor) {
       allocations++;
       if (blocked) throw new Error('operation allocated ' + target.name);
       if (target === WebAssembly.Module && !simdAllowed &&
-          (args[0] === modules.ctrSimd || args[0] === modules.inverseSimd || args[0] === chachaModules.chachaSimd)) throw new Error('compiled unsupported SIMD');
+          (args[0] === modules.ctrSimd || args[0] === modules.inverseSimd || args[0] === chachaModules.chachaSimd || args[0] === salsaModules.salsaSimd)) throw new Error('compiled unsupported SIMD');
       const result = new target(...args);
       if (result instanceof ArrayBuffer) buffers.push(result);
       return result;
@@ -44,7 +45,7 @@ const sandbox = vm.createContext({
   require(name) { assert(name in runtimeModules); return runtimeModules[name]; },
   module: { exports: {} }
 });
-for (const name of ['js.js', 'chacha-js.js', 'chacha.js', 'index.js']) {
+for (const name of ['js.js', 'poly1305-js.js', 'chacha-js.js', 'chacha.js', 'salsa-js.js', 'salsa.js', 'aes-modes.js', 'xts.js', 'index.js']) {
   sandbox.module = { exports: {} };
   vm.runInContext('(function (module, exports, require) {\n' + readFileSync('src/' + name, 'utf8') +
     '\n}(module, module.exports, require));', sandbox);
@@ -98,6 +99,42 @@ for (const extended of [false, true]) for (const variant of ['js', 'scalar', ...
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
   assert.equal(allocations, before, 'ChaCha/XChaCha calls allocate no buffers/views');
 }
+simdAllowed = true;
+for (const backend of ['js', 'wasm']) {
+  const key = new Uint8Array(64).fill(7); key[32] = 8;
+  const aes = sandbox.exports.createAES(key.subarray(0, 32), { backend, modules, capacity: input.length });
+  const xts = sandbox.exports.createAESXTS(key, { backend, modules, capacity: input.length });
+  const salsa = sandbox.exports.createSalsa20(key.subarray(0, 32), { backend, modules: salsaModules, capacity: input.length });
+  const xsalsa = sandbox.exports.createXSalsa20(key.subarray(0, 32), { backend, modules: salsaModules, capacity: input.length });
+  const nonce8 = new Uint8Array(8), nonce24 = new Uint8Array(24), nonce12 = new Uint8Array(12);
+  const kwInput = input.subarray(0, 24), kwOut = output.subarray(0, 32), ccmOut = output.subarray(0, input.length + 16);
+  const streamOut = output.subarray(0, input.length), secretboxOut = output.subarray(0, input.length + 16);
+  const before = allocations, savedSubarray = Uint8Array.prototype.subarray;
+  Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };
+  blocked = true;
+  try {
+    aes.kwWrap(kwInput, output); assert.equal(aes.kwUnwrap(kwOut, plain), 24);
+    aes.kwpWrap(kwInput, output); assert.equal(aes.kwpUnwrap(kwOut, plain), 24);
+    aes.ccmEncrypt(nonce12, input, output, aad); assert.equal(aes.ccmDecrypt(nonce12, ccmOut, plain, aad), input.length);
+    output[0] ^= 1; assert.equal(aes.ccmDecrypt(nonce12, ccmOut, plain, aad), -1);
+    xts.encrypt(iv, input, output); xts.decrypt(iv, streamOut, plain); assert.deepEqual(plain.slice(0, input.length), input);
+    salsa.xor(nonce8, input, output); salsa.xor(nonce8, streamOut, plain); assert.deepEqual(plain.slice(0, input.length), input);
+    xsalsa.encrypt(nonce24, input, output); assert.equal(xsalsa.decrypt(nonce24, secretboxOut, plain), input.length);
+    assert.deepEqual(plain.slice(0, input.length), input);
+    output[0] ^= 1; assert.equal(xsalsa.decrypt(nonce24, secretboxOut, plain), -1);
+    aes.destroy(); xts.destroy(); salsa.destroy(); xsalsa.destroy();
+  } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
+  assert.equal(allocations, before, 'new modes allocate no buffers/views');
+}
+if (salsaModules.salsaSimd) {
+  simdAllowed = false;
+  const context = sandbox.exports.createXSalsa20(new Uint8Array(32).fill(7), { backend: 'wasm', modules: salsaModules });
+  assert.equal(context.simd, false);
+  const nonce = new Uint8Array(24);
+  blocked = true;
+  try { context.encrypt(nonce, input, output); context.destroy(); }
+  finally { blocked = false; simdAllowed = true; }
+}
 // The fallback must also run where neither WebAssembly nor Promise exists.
 sandbox.WebAssembly = undefined; sandbox.Promise = undefined;
 for (const extended of [false, true]) {
@@ -107,6 +144,17 @@ for (const extended of [false, true]) {
   blocked = true;
   try { fallbackContext.encrypt(nonce, input, output, aad); fallbackContext.destroy(); }
   finally { blocked = false; }
+}
+for (const name of ['createSalsa20', 'createXSalsa20', 'createAESXTS']) {
+  const key = new Uint8Array(name === 'createAESXTS' ? 64 : 32).fill(7); if (key.length === 64) key[32] = 8;
+  const context = sandbox.exports[name](key, { modules: name === 'createAESXTS' ? modules : salsaModules });
+  assert.equal(context.backend, 'js');
+  blocked = true;
+  try {
+    if (name === 'createSalsa20') context.xor(new Uint8Array(8), input, output);
+    else context.encrypt(new Uint8Array(name === 'createAESXTS' ? 16 : 24), input, output);
+    context.destroy();
+  } finally { blocked = false; }
 }
 for (const memory of memories) {
   assert.throws(() => memory.grow(1), RangeError);

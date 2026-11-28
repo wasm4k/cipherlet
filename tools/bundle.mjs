@@ -18,7 +18,7 @@ function wrap(file) {
   names.set(file, name);
   let text = readFileSync('src/' + file, 'utf8');
   acorn.parse(text, { ecmaVersion: 5 });
-  text = text.replace(/require\(['"]\.\/([a-z-]+\.js)['"]\)/g, (_, dependency) => wrap(dependency));
+  text = text.replace(/require\(['"]\.\/([a-z0-9-]+\.js)['"]\)/g, (_, dependency) => wrap(dependency));
   assert(!/\brequire\(/.test(text), 'Only local runtime modules are allowed');
   parts.push('var ' + name + ' = (function () { var module = { exports: {} }, exports = module.exports;\n' +
     text + '\nreturn module.exports; }());');
