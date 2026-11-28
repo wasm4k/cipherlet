@@ -6,11 +6,12 @@ import { createServer } from 'node:http';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createCipheriv } from 'node:crypto';
+import { loadModules } from '../tools/modules.mjs';
 
 const dir = process.env.CRYPTO4K_BUILD_DIR;
 assert(dir && process.env.PLAYWRIGHT && process.env.CHROMIUM, 'Set CRYPTO4K_BUILD_DIR, PLAYWRIGHT and CHROMIUM');
 const { chromium } = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT)));
-const modules = Object.fromEntries(['aes', 'inverse', 'ctr', 'ghash'].map(n => [n, [...readFileSync(resolve(dir, n + '.wasm'))]]));
+const modules = Object.fromEntries(Object.entries(loadModules(dir)).map(([key, bytes]) => [key, [...bytes]]));
 const aes192 = Object.fromEntries(['ctr', 'cbc', 'gcm'].map(mode => {
   const iv = new Uint8Array(mode === 'gcm' ? 12 : 16);
   const cipher = createCipheriv('aes-192-' + mode, new Uint8Array(24), iv);
@@ -31,14 +32,16 @@ try {
   await page.goto('http://127.0.0.1:' + server.address().port);
   const report = await page.evaluate(async ({ binaries, aes192 }) => {
     const modules = Object.fromEntries(Object.entries(binaries).map(([k, v]) => [k, new Uint8Array(v)]));
+    const scalarModules = { ...modules }; delete scalarModules.ctrSimd;
     const equal = (a, b) => { if (a.length !== b.length || !a.every((x, i) => x === b[i])) throw new Error('ciphertext mismatch'); };
     let checks = 0;
     // Fail if crypto setup or cipher calls touch any asynchronous API.
     const savedPromise = window.Promise, savedCompile = WebAssembly.compile, savedInstantiate = WebAssembly.instantiate;
     const forbidden = () => { throw new Error('asynchronous library initialization'); };
-    for (const backend of ['wasm', 'js']) {
+    for (const variant of ['scalar', 'js', ...(modules.ctrSimd ? ['simd'] : [])]) {
+      const backend = variant === 'js' ? 'js' : 'wasm', selectedModules = variant === 'simd' ? modules : scalarModules;
       // Chromium SubtleCrypto omits AES-192; check it against Node-generated vectors.
-      const ctx192 = crypto4k.createAES(new Uint8Array(24), { backend, modules });
+      const ctx192 = crypto4k.createAES(new Uint8Array(24), { backend, modules: selectedModules });
       for (const mode of ['ctr', 'cbc', 'gcm']) {
         const out = new Uint8Array(aes192[mode].length), iv = new Uint8Array(mode === 'gcm' ? 12 : 16), input = new Uint8Array(17);
         if (mode === 'ctr') ctx192.ctr(iv, input, out);
@@ -50,10 +53,11 @@ try {
       for (const keySize of [16, 32]) {
         const key = crypto.getRandomValues(new Uint8Array(keySize));
         window.Promise = forbidden; WebAssembly.compile = forbidden; WebAssembly.instantiate = forbidden;
-        const ctx = crypto4k.createAES(key, { backend, modules, capacity: 65536 });
+        const ctx = crypto4k.createAES(key, { backend, modules: selectedModules, capacity: 65536 });
         window.Promise = savedPromise; WebAssembly.compile = savedCompile; WebAssembly.instantiate = savedInstantiate;
         if (ctx.backend !== backend) throw new Error('unexpected backend');
-        for (const size of [0, 1, 15, 16, 17, 1024, 65536]) {
+        if (ctx.simd !== (variant === 'simd')) throw new Error('unexpected SIMD selection');
+        for (const size of [0, 1, 15, 16, 17, 1024, 4095, 4096, 4097, 65536]) {
           const input = crypto.getRandomValues(new Uint8Array(size)), iv = crypto.getRandomValues(new Uint8Array(16));
           const aad = crypto.getRandomValues(new Uint8Array(31));
           for (const mode of ['ctr', 'cbc', 'gcm']) {
@@ -72,6 +76,18 @@ try {
         }
         ctx.destroy();
       }
+    }
+    if (modules.ctrSimd) {
+      const savedValidate = WebAssembly.validate;
+      WebAssembly.validate = () => false;
+      const fallback = crypto4k.createAES(new Uint8Array(16), { backend: 'wasm', modules });
+      WebAssembly.validate = savedValidate;
+      if (fallback.simd || fallback.backend !== 'wasm') throw new Error('missing scalar fallback');
+      const plain = new Uint8Array(4097), counter = new Uint8Array(16), output = new Uint8Array(plain.length);
+      fallback.ctr(counter, plain, output);
+      const key = await crypto.subtle.importKey('raw', new Uint8Array(16), 'AES-CTR', false, ['encrypt']);
+      equal(output, new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CTR', counter, length: 128 }, key, plain)));
+      fallback.destroy(); checks++;
     }
     return { checks, userAgent: navigator.userAgent, syncInitialization: true };
   }, { binaries: modules, aes192 });

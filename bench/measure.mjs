@@ -1,0 +1,73 @@
+// Adjacent paired timings reduce sensitivity to host load and frequency drift.
+// Raw samples and uncertainty belong in scratch reports, not tracked documents.
+export function selectComparisons(include) {
+  const all = [
+    { name: 'wasmVsScalar', baseline: 'scalar', candidate: 'wasm' },
+    { name: 'jsVsNoble', baseline: 'noble', candidate: 'js' },
+    { name: 'wasmVsAwasm', baseline: 'awasm', candidate: 'wasm' }
+  ];
+  if (include?.some(name => !all.some(c => c.name === name))) throw new Error('Unknown comparison');
+  return all.filter(c => !include || include.includes(c.name));
+}
+
+export function measureRuns(runs, options) {
+  const { samples, duration } = options;
+  if (!Number.isInteger(samples) || samples < 1 || !Number.isFinite(duration) || duration <= 0)
+    throw new Error('Use positive sample counts and durations');
+  const comparisons = (options.comparisons || selectComparisons(options.include))
+    .map(c => ({ ...c, baselineSamples: [], candidateSamples: [] }));
+  if (!comparisons.length) throw new Error('Select at least one comparison');
+  const selected = new Set(comparisons.flatMap(c => [c.baseline, c.candidate]));
+  runs = runs.filter(r => selected.has(r.name));
+  const byName = Object.fromEntries(runs.map(r => [r.name, r]));
+  const timings = Object.fromEntries(runs.map(r => [r.name, []]));
+  function time(fn, milliseconds = duration) {
+    const start = performance.now(); let count = 0, elapsed;
+    do {
+      for (let i = 0; i < 8; i++) fn();
+      count += 8; elapsed = performance.now() - start;
+    } while (elapsed < milliseconds);
+    return elapsed * 1e6 / count;
+  }
+  const sorted = a => a.slice().sort((a, b) => a - b);
+  const quantile = (a, p) => a[Math.floor((a.length - 1) * p)];
+  const median = a => quantile(sorted(a), 0.5);
+  function spread(a) {
+    const s = sorted(a);
+    return (quantile(s, 0.75) - quantile(s, 0.25)) / quantile(s, 0.5);
+  }
+  for (const run of runs) time(run.fn, Math.max(250, duration * 3));
+  for (let sample = 0; sample < samples; sample++) {
+    for (let j = 0; j < comparisons.length; j++) {
+      const c = comparisons[(sample + j) % comparisons.length];
+      const order = sample % 2 ? ['candidate', 'baseline'] : ['baseline', 'candidate'];
+      for (const side of order) {
+        const value = time(byName[c[side]].fn);
+        c[side + 'Samples'].push(value); timings[c[side]].push(value);
+      }
+    }
+  }
+  const stats = {};
+  for (const c of comparisons) {
+    const ratios = c.baselineSamples.map((value, i) => value / c.candidateSamples[i]);
+    // Bootstrap the median of paired speed ratios, with a reproducible seed.
+    const boot = []; let seed = 0x7351;
+    for (let trial = 0; trial < 2048; trial++) {
+      const sample = [];
+      for (let i = 0; i < ratios.length; i++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        sample.push(ratios[seed % ratios.length]);
+      }
+      boot.push(median(sample));
+    }
+    boot.sort((a, b) => a - b);
+    const relativeIqr = spread(ratios), baselineIqr = spread(c.baselineSamples), candidateIqr = spread(c.candidateSamples);
+    stats[c.name] = {
+      median: median(ratios), lower95: quantile(boot, 0.025), upper95: quantile(boot, 0.975),
+      relativeIqr, baselineIqr, candidateIqr,
+      stable: samples >= 9 && relativeIqr <= 0.10 && baselineIqr <= 0.15 && candidateIqr <= 0.15,
+      baselineSamples: c.baselineSamples, candidateSamples: c.candidateSamples
+    };
+  }
+  return { ns: Object.fromEntries(Object.entries(timings).map(([name, values]) => [name, median(values)])), comparisons: stats };
+}

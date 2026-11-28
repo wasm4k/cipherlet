@@ -6,6 +6,12 @@ export interface AESModules {
   inverse: Uint8Array;
   /** CTR module, also used by GCM. */
   ctr: Uint8Array;
+  /**
+   * Optional SIMD CTR/GCM and GHASH accelerator (ctr-simd.wasm); all scalar binaries remain required.
+   * Validated once during setup. Unsupported or invalid accelerator bytes select scalar Wasm;
+   * binaries larger than 4096 bytes are rejected. Small inputs and unusual counters use scalar.
+   */
+  ctrSimd?: Uint8Array;
   /** GHASH module sharing the AES context's fixed memory. */
   ghash: Uint8Array;
 }
@@ -16,7 +22,7 @@ export interface AESOptions {
   backend?: 'auto' | 'wasm' | 'js';
   /** Maximum plaintext/CTR length per operation. CBC/GCM overhead has separate reserved space. Default: 65536. */
   capacity?: number;
-  /** Supply the four build artifacts as raw bytes; compilation and instantiation are synchronous. */
+  /** Supply the four scalar artifacts and optional ctrSimd bytes; all initialization is synchronous. */
   modules?: AESModules;
 }
 
@@ -29,6 +35,8 @@ export interface AESOptions {
 export interface AES {
   /** The selected execution backend. */
   readonly backend: 'wasm' | 'js';
+  /** Whether a supported SIMD accelerator was selected at setup. False for the JS backend. */
+  readonly simd: boolean;
   /** Maximum plaintext/CTR bytes accepted per call. */
   readonly capacity: number;
   /**

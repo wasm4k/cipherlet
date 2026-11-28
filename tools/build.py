@@ -28,7 +28,7 @@ def run(*args):
     return result.stdout
 
 
-def audit(path):
+def audit(path, simd=False):
     data = path.read_bytes()
     if len(data) > 4096:
         raise RuntimeError(f"{path.name}: {len(data)} bytes exceeds 4096")
@@ -44,8 +44,11 @@ def audit(path):
         raise RuntimeError(f"{path.name}: expected only shared memory import, got {imports}")
     if re.search(r"\(data .*\(i32.const (?!0\))", wat):
         raise RuntimeError(f"{path.name}: unexpected data prefix")
+    uses_simd = bool(re.search(r"\bv128\b|\b[if]\d+x\d+\.", wat))
+    if uses_simd != simd:
+        raise RuntimeError(f"{path.name}: expected {'SIMD instructions' if simd else 'scalar fallback'}")
     run(os.environ.get("WASM_VALIDATE", "wasm-validate"), str(path))
-    return {"bytes": len(data), "stack": 0, "functionImports": 0, "start": False}
+    return {"bytes": len(data), "stack": 0, "functionImports": 0, "start": False, "simd": uses_simd}
 
 
 def main():
@@ -67,10 +70,16 @@ def main():
     env_tmp.mkdir(exist_ok=True)
     os.environ["TMPDIR"] = str(env_tmp)
     report = {}
-    for name in ["aes", "inverse", "ctr", "ghash"]:
+    names = ["aes", "inverse", "ctr", "ghash"]
+    if "simd128" in features:
+        names.append("ctr-simd")
+    for name in names:
+        simd = name.endswith("-simd")
+        module_features = [feature for feature in features if feature != "simd128" or simd]
         raw, final = out / (name + ".raw.wasm"), out / (name + ".wasm")
         run(os.environ.get("CLANG", "clang"), "--target=wasm32-unknown-unknown", args.opt,
-            *("-m" + feature for feature in features),
+            *("-m" + feature for feature in module_features),
+            *([] if simd else ["-mno-simd128"]),
             "-std=c11", "-ffreestanding", "-nostdlib", "-fno-builtin", "-fno-stack-protector",
             "-fno-delete-null-pointer-checks", "-fno-strict-aliasing", "-fvisibility=hidden",
             "-fno-vectorize", "-fno-slp-vectorize", "-Wall", "-Wextra", "-Werror",
@@ -82,9 +91,9 @@ def main():
         if re.search(r"\bglobal\.(get|set)\b", raw_wat):
             raise RuntimeError(f"{name}: raw compiler output accesses a global/stack pointer")
         run(os.environ.get("WASM_OPT", "wasm-opt"), str(raw),
-            *("--enable-" + FEATURES[feature] for feature in features), "-O3", "--strip-debug",
+            *("--enable-" + FEATURES[feature] for feature in module_features), "-O3", "--strip-debug",
             "--strip-producers", "--vacuum", "-o", str(final))
-        report[name] = audit(final)
+        report[name] = audit(final, simd=simd)
         print(f"{name}: {report[name]['bytes']} / 4096 bytes; structural audit passed")
     (out / "sizes.json").write_text(json.dumps(report, indent=2) + "\n")
     (out / "toolchain.json").write_text(json.dumps({

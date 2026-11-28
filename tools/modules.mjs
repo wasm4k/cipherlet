@@ -1,0 +1,11 @@
+// Development harness loader: the build manifest excludes stale optional files.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+export function loadModules(directory) {
+  const manifest = JSON.parse(readFileSync(resolve(directory, 'sizes.json'), 'utf8'));
+  const names = { aes: 'aes', inverse: 'inverse', ctr: 'ctr', ghash: 'ghash' };
+  if (manifest['ctr-simd']) names.ctrSimd = 'ctr-simd';
+  return Object.fromEntries(Object.entries(names).map(([key, file]) =>
+    [key, new Uint8Array(readFileSync(resolve(directory, file + '.wasm')))]));
+}

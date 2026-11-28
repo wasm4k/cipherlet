@@ -18,8 +18,13 @@ function createAES(key, options) {
   var backend = options.backend || 'auto', modules = options.modules;
   if (backend !== 'auto' && backend !== 'wasm' && backend !== 'js') throw new Error('backend');
   var useWasm = backend !== 'js' && modules && typeof WebAssembly === 'object';
-  var DATA = useWasm ? 74816 : 1385536;
-  var memory, buffer, core, enc, dec, gh, ctr, pages = Math.ceil((DATA + capacity + 16) / 65536);
+  var useSimd = false;
+  if (useWasm && modules.ctrSimd) {
+    if (!(modules.ctrSimd instanceof Uint8Array) || modules.ctrSimd.byteLength > 4096) throw new Error('Wasm module size');
+    useSimd = typeof WebAssembly.validate === 'function' && WebAssembly.validate(modules.ctrSimd);
+  }
+  var DATA = useWasm ? (useSimd ? 76736 : 74816) : 1385536;
+  var memory, buffer, core, enc, dec, gh, ctr, simd, counterRun, pages = Math.ceil((DATA + capacity + 16) / 65536);
   var nr = key.length / 4 + 6, dead = false;
   function instance(bytes) {
     if (!(bytes instanceof Uint8Array) || bytes.byteLength > 4096) throw new Error('Wasm module size');
@@ -30,7 +35,9 @@ function createAES(key, options) {
     memory = new WebAssembly.Memory({ initial: pages, maximum: pages });
     enc = instance(modules.aes); dec = instance(modules.inverse); gh = instance(modules.ghash);
     ctr = instance(modules.ctr);
-    core = { t: enc.t, k: enc.k, r: run, d: dec.r, h: gh.k, u: gh.u };
+    counterRun = ctr.r;
+    if (useSimd) { simd = instance(modules.ctrSimd); counterRun = runCounter; }
+    core = { t: enc.t, k: enc.k, r: run, d: dec.r, h: gh.k, u: simd ? simd.u : gh.u };
     backend = 'wasm'; buffer = memory.buffer;
   } else {
     if (backend === 'wasm') throw new Error('Wasm modules required');
@@ -42,8 +49,24 @@ function createAES(key, options) {
   for (chunkIndex = 0; chunkIndex + 16384 <= capacity; chunkIndex += 16384)
     chunks.push(new Uint8Array(buffer, DATA + chunkIndex, 16384));
   function run(p, n, rounds, mode, bits) {
-    if (mode === 1) ctr.r(p, n, rounds, bits);
+    if (mode === 1) counterRun(p, n, rounds, bits);
     else enc.r(p, n, rounds, mode);
+  }
+  function counterLow(low) {
+    words[IV / 4 + 3] = (low >>> 24) | ((low >>> 8) & 65280) | ((low << 8) & 16711680) | (low << 24);
+  }
+  function runCounter(p, n, rounds, bits) {
+    // Small inputs, narrow counters and low-word wrap use the scalar core.
+    // The SIMD loop handles only complete batches of eight aligned counters.
+    if (n < 4096 || bits < 32) { ctr.r(p, n, rounds, bits); return; }
+    var low = b[IV + 12] * 16777216 + (b[IV + 13] << 16) + (b[IV + 14] << 8) + b[IV + 15];
+    if (low + Math.ceil(n / 16) > 4294967296) { ctr.r(p, n, rounds, bits); return; }
+    var first = ((8 - (low & 7)) & 7) * 16, body = (n - first) & ~127;
+    if (first) ctr.r(p, first, rounds, bits);
+    low += first / 16; counterLow(low);
+    simd.r(p + first, body, rounds);
+    low += body / 16; counterLow(low);
+    if (first + body < n) ctr.r(p + first + body, n - first - body, rounds, bits);
   }
   // Wasm and this fixed-buffer JS backend use little-endian words.
   words[SCRATCH / 4] = 1;
@@ -52,6 +75,7 @@ function createAES(key, options) {
   core.t();
   if (dec) dec.t();
   b.set(key, 8704); core.k(key.length / 4);
+  if (simd) simd.k(nr);
   if (dec) dec.k(nr);
   core.r(H, 16, nr, 0, 128); core.h();
 
@@ -117,6 +141,8 @@ function createAES(key, options) {
   return {
     /** Selected execution backend: 'wasm' or 'js'. @type {string} */
     backend: backend,
+    /** Whether the optional SIMD accelerator was selected during setup. @type {boolean} */
+    simd: !!simd,
     /** Maximum plaintext/CTR bytes per operation. @type {number} */
     capacity: capacity,
     /**

@@ -6,7 +6,7 @@ Synchronous AES-CTR, AES-CBC and AES-GCM, with freestanding Wasm cores and a han
 var createAES = require('crypto-4k').createAES;
 var aes = createAES(keyBytes, {
   backend: 'wasm',
-  modules: wasmBytes, // { aes, inverse, ctr, ghash }: Uint8Array build artifacts
+  modules: wasmBytes, // { aes, inverse, ctr, ghash, ctrSimd? }: Uint8Array artifacts
   capacity: 65536
 });
 var length = aes.gcmEncrypt(nonceBytes, plaintextBytes, outputBytes, aadBytes);
@@ -18,9 +18,11 @@ aes.destroy();
 
 Load the module bytes before calling `createAES`; compilation and instantiation use synchronous constructors. The library performs no I/O. Use `backend: 'js'` for the fallback. The default `auto` selects Wasm when supplied and available, otherwise JavaScript. There are no workers, pools, promises or implicit cryptographic initialization.
 
+Supply the optional `ctrSimd` binary alongside all four scalar binaries to accelerate CTR and GCM. Setup validates it once and selects scalar Wasm when SIMD is unavailable; `aes.simd` reports the selection. CTR inputs below 4 KiB, counters narrower than 32 bits, and low-word counter wrap use the scalar AES core. The SIMD loop processes eight blocks together, with scalar prefixes and tails. The same binary includes SIMD GHASH for GCM authentication.
+
 All inputs and outputs are `Uint8Array`. Encode strings in the caller. Setup copies and expands the key, allocates fixed memory and prepares lookup tables. Successful cipher calls allocate no buffers or views, never grow memory and return the number of bytes written. Arbitrary external input/output overlap is supported. `capacity` bounds plaintext/CTR length; CBC padding and GCM tags have separate reserved space. AAD and nonstandard GCM IVs are processed in chunks.
 
-Wasm reserves 74,816 bytes for tables and state; JavaScript uses 1,385,536 bytes for larger lookup tables. Add capacity and 16 bytes, then round up to 64 KiB for the fixed buffer size. These memory costs are separate from the binary-size cap.
+Scalar Wasm reserves 74,816 bytes for tables and state; SIMD adds 1,920 bytes for round-key bitplanes. JavaScript uses 1,385,536 bytes for larger lookup tables. Add capacity and 16 bytes, then round up to 64 KiB for the fixed buffer size. These memory costs are separate from the binary-size cap.
 
 CTR uses a 16-byte counter and an optional counter width of 1–128 bits. CBC uses a 16-byte IV and PKCS#7 padding. GCM accepts additional authenticated data and WebCrypto tag lengths, with 128-bit tags by default. See [the typed API](src/index.d.ts) for output sizes and error behavior. Keys, counters, nonces and IVs remain unchanged unless aliased by output.
 
@@ -31,7 +33,7 @@ Use a unique GCM/CTR nonce for each message under a key; use an unpredictable CB
 Provide Clang/LLD, Binaryen `wasm-opt`, WABT (`wasm2wat`, `wasm-validate`), Python and Node. Set `CRYPTO4K_BUILD_DIR` to a directory on a RAM disk. Tool locations can be supplied with `CLANG`, `WASM_OPT`, `WASM2WAT` and `WASM_VALIDATE`; nothing is installed into external tool directories.
 
 ```sh
-python3 tools/build.py
+python3 tools/build.py --features=simd128
 node test/aes.mjs
 node test/runtime.mjs
 node bench/aes.mjs
@@ -39,12 +41,14 @@ node bench/aes.mjs
 
 The build rejects oversized modules, function imports, start functions, stack-pointer accesses and memory growth. `--stack-first`, a zero stack size and a zero global base remove Clang's reserved prefix. The only import is fixed memory shared by the modules. Initialization is explicit; scalar state resides in Wasm locals. The 4096-byte limit is a project compatibility constraint; [Chromium raised its original synchronous compilation limit in 2023](https://chromium.googlesource.com/chromium/src/+/d1a1a8fdd9b28feaf5d3accc0578092444a1083e).
 
-Feature tuning remains open. `tools/build.py --features=simd128,bulk-memory,sign-ext` explicitly enables those extensions in Clang and Binaryen; `--help` lists the supported switches. Compiler defaults still apply. Use a separate `--out` directory on the RAM disk for each variant. Auto-vectorization stays disabled: SIMD experiments should use explicit `wasm_simd128.h` intrinsics and verify the emitted instructions. Feature flags alone are not evidence of a speedup.
+Feature tuning remains open. `tools/build.py --features=simd128,bulk-memory,sign-ext` explicitly enables those extensions in Clang and Binaryen; `--help` lists the supported switches. Selecting `simd128` also builds `ctr-simd.wasm`; the four scalar binaries are always built with SIMD disabled and audited for scalar instructions. Omit that feature for a scalar-only build. Other compiler defaults still apply. Use a separate `--out` directory on the RAM disk for each variant. Auto-vectorization stays disabled: SIMD uses explicit `wasm_simd128.h` intrinsics. Feature flags alone are not evidence of a speedup.
 
-For benchmarks, set `AWASM_NOBLE` to the compiled reference's `wasm.js` and optionally `NOBLE_CIPHERS` to its AES entry. The default noble source is in `references/`. Results stay in the build directory. Benchmarks compare warmed public APIs, reuse caller outputs where supported, and state that crypto-4k retains expanded keys. Set `BENCH_GATE=1` to fail on any measured regression. Do not generalize results across CPUs, engines, sizes or key reuse patterns. The initial performance gate remains open: several bulk cases are near parity or slower than their references, especially Wasm in Chromium.
+For benchmarks, set `AWASM_NOBLE` to the compiled reference's `wasm.js` and optionally `NOBLE_CIPHERS` to its AES entry. The default noble source is in `references/`. Results stay in the build directory. Benchmarks compare warmed public APIs, reuse caller outputs where supported, and state that crypto-4k retains expanded keys. Set `BENCH_GATE=1` to require a stable win over both references. `BENCH_VARIANT_GATE=1` requires a SIMD build and at least a 20% gain over scalar Wasm for measured CTR/GCM inputs of 4 KiB or more. Do not generalize results across CPUs, engines, sizes or key reuse patterns. SIMD retention is supported by bulk Chromium measurements; Node throughput still needs stable confirmation in some cases. The overall performance gate remains open, including CBC and JavaScript cases near parity or slower than their references.
 
-Set `BENCH_KEY_BITS` to 128, 192 or 256 (default) in either benchmark. Tune mode, direction, counter width and key length independently. Additional binaries may trade total download size and setup cost for larger hot loops within each module's cap. Keep whole block loops in Wasm and select variants during explicit context setup. Measure complete public calls as well as kernels; copies, authentication and key setup can erase a kernel-level gain.
+Run benchmarks serially on an idle host; CPU affinity can reduce migration but cannot eliminate host interference. Each comparison uses adjacent samples with alternating order, after warmup. Gates use the lower bound of a bootstrap 95% interval for the median paired speed ratio. They reject fewer than nine pairs, ratio interquartile spread above 10%, or either timing spread above 15%. Stable samples alone cannot rule out systematic host interference. Noisy results are inconclusive: retain them in scratch, lengthen samples and repeat in fresh processes. Require repeatable gains before keeping a variant. `BENCH_SAMPLES` (default 15) and `BENCH_MS` (default 100) control sampling; raw pairs and uncertainty are saved with each report.
+
+Set `BENCH_KEY_BITS` to 128, 192 or 256 (default) in either benchmark. `BENCH_SIZES`, `BENCH_MODES` and `BENCH_DIRECTIONS` accept comma-separated lists. Keep `BENCH_CAPACITY` fixed across repeats: it defaults to the largest input, and capacity affects output copying. `BENCH_COMPARE=wasmVsScalar` isolates variant measurements from allocating reference APIs; omit it to compare against both references too. Tune mode, direction, counter width and key length independently. Additional binaries may trade total download size and setup cost for larger hot loops within each module's cap. Keep whole block loops in Wasm and select variants during explicit context setup. Measure complete public calls as well as kernels; copies, authentication and key setup can erase a kernel-level gain.
 
 `tools/bundle.mjs` creates an ES5 browser bundle and checks syntax using external `ESBUILD`, `TERSER` and `ACORN` module paths. `test/browser.mjs` uses external `PLAYWRIGHT` and `CHROMIUM` paths to check real browser execution against SubtleCrypto. `bench/browser.mjs` adds the same reference comparisons inside Chromium. Type-check `test/types.ts` with TypeScript using `--noEmit --strict --target es5 --lib es5,es2015.core,dom`. Async code exists only in development tools and independent WebCrypto tests.
 
-Keep source and concise maintenance notes tracked; keep generated binaries, reference libraries, machine details and raw measurements untracked. Add ChaCha20/Poly1305 after the AES correctness and throughput gates are stable, then evaluate legacy 3DES interoperability separately. SIMD changes require a repeatable improvement above 25% in the public operation and must pass the same 4096-byte and stack checks.
+Keep source and concise maintenance notes tracked; keep generated binaries, reference libraries, machine details and raw measurements untracked. Add ChaCha20/Poly1305 after the AES correctness and throughput gates are stable, then evaluate legacy 3DES interoperability separately. The current optional SIMD module combines CTR and GHASH. Additional module splits and SIMD require a repeatable improvement of at least 20% in the public operation. Every SIMD variant must include a scalar fallback selected during synchronous setup. Both variants must pass the same 4096-byte and stack checks.
