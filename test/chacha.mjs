@@ -55,7 +55,9 @@ for (const backend of ['js', 'wasm']) {
   const memory = backend === 'wasm' ? new WebAssembly.Memory({ initial: 1, maximum: 1 }) : null;
   const buffer = memory ? memory.buffer : new ArrayBuffer(65536), b = new Uint8Array(buffer);
   const core = memory ? new WebAssembly.Instance(new WebAssembly.Module(modules.chacha), { e: { m: memory } }).exports : jsCore(buffer);
-  for (const keyByte of [0, 1, 0x7f, 0xff]) for (const messageByte of [0, 1, 0x80, 0xff]) for (const blocks of [0, 1, 2, 3, 31, 127]) {
+  // Long all-ones cases exercise unsigned half-sum carries across repeated
+  // reductions, as well as persistence across separate update calls.
+  for (const keyByte of [0, 1, 0x7f, 0xff]) for (const messageByte of [0, 1, 0x80, 0xff]) for (const blocks of [0, 1, 2, 3, 31, 127, 1023]) {
     const key = new Uint8Array(32).fill(keyByte), msg = new Uint8Array(blocks * 16).fill(messageByte);
     let h = 0n, r = little(key.subarray(0, 16)) & clamp;
     for (let p = 0; p < msg.length; p += 16) h = ((h + little(msg.subarray(p, p + 16)) + (1n << 128n)) * r) % prime;
@@ -85,4 +87,4 @@ try {
   const result = await webcrypto.subtle.encrypt({ name: 'ChaCha20-Poly1305', iv: new Uint8Array(v.nonce), additionalData: new Uint8Array(v.aad) }, key, new Uint8Array(v.input));
   assert.deepEqual(new Uint8Array(result), new Uint8Array(v.sealed)); subtleChecks++;
 } catch (error) { if (error.name !== 'NotSupportedError') throw error; }
-console.log(`ChaCha20/Poly1305: ${checks} API checks; XChaCha20/Poly1305: ${extendedChecks}; 206 polynomial cases; ${subtleChecks} supported SubtleCrypto comparisons`);
+console.log(`ChaCha20/Poly1305: ${checks} API checks; XChaCha20/Poly1305: ${extendedChecks}; 238 polynomial cases; ${subtleChecks} supported SubtleCrypto comparisons`);

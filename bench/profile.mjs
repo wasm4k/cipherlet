@@ -1,28 +1,93 @@
 // Run separately from benchmarks: V8 profiling/tracing changes execution cost.
 import assert from 'node:assert/strict';
 import lib from '../src/index.js';
-import { loadModules, loadChaChaModules } from '../tools/modules.mjs';
+import jsAES from '../src/js.js';
+import jsChaCha from '../src/chacha-js.js';
+import jsSalsa from '../src/salsa-js.js';
+import { loadModules, loadChaChaModules, loadSalsaModules } from '../tools/modules.mjs';
 import { fixture } from './cases.mjs';
 
 const algorithm = process.env.PROFILE_CIPHER || 'chacha';
-const mode = process.env.PROFILE_MODE || (algorithm === 'aes' ? 'cbc' : 'aead');
+const mode = process.env.PROFILE_MODE || (algorithm === 'aes' ? 'cbc' : algorithm === 'xts' ? 'xts' : algorithm === 'salsa' ? 'xor' : 'aead');
 const backend = process.env.PROFILE_BACKEND || 'js';
+const scope = process.env.PROFILE_SCOPE || 'public';
+const direction = process.env.PROFILE_DIRECTION || 'encrypt';
+const keyBits = Number(process.env.PROFILE_KEY_BITS || 256);
 const size = Number(process.env.PROFILE_SIZE || 4096), seconds = Number(process.env.PROFILE_SECONDS || 10);
-assert(['aes', 'chacha'].includes(algorithm) && ['js', 'wasm'].includes(backend));
-assert((algorithm === 'aes' ? ['ctr', 'cbc', 'gcm'] : ['xor', 'aead']).includes(mode));
+assert(['aes', 'chacha', 'xchacha', 'salsa', 'xsalsa', 'xts'].includes(algorithm) && ['js', 'wasm'].includes(backend));
+assert(['public', 'kernel'].includes(scope) && ['encrypt', 'decrypt'].includes(direction));
+assert((algorithm === 'aes' ? [128, 192, 256] : algorithm === 'xts' ? [128, 256] : [256]).includes(keyBits));
 assert(Number.isInteger(size) && size >= 16 && size <= 1048576 && seconds > 0 && seconds <= 60);
-const f = fixture(256, size), output = new Uint8Array(size + 16);
-const modules = backend === 'wasm' ? (algorithm === 'aes' ? loadModules : loadChaChaModules)(process.env.CRYPTO4K_BUILD_DIR) : undefined;
+const isAES = algorithm === 'aes' || algorithm === 'xts', isSalsa = algorithm === 'salsa' || algorithm === 'xsalsa';
+const f = fixture(algorithm === 'xts' ? keyBits * 2 : keyBits, size), output = new Uint8Array(size + 16);
+const modules = backend === 'wasm' ? (isAES ? loadModules : isSalsa ? loadSalsaModules : loadChaChaModules)(process.env.CRYPTO4K_BUILD_DIR) : undefined;
 if (modules && process.env.PROFILE_SCALAR === '1') {
-  delete modules.ctrSimd; delete modules.inverseSimd; delete modules.chachaSimd;
+  delete modules.ctrSimd; delete modules.inverseSimd; delete modules.chachaSimd; delete modules.salsaSimd;
 }
-const context = lib[algorithm === 'aes' ? 'createAES' : 'createChaCha20'](f.key, { backend, modules, capacity: 1048576 });
-const run = mode === 'xor' ? () => context.xor(f.iv12, f.input, output)
-  : mode === 'aead' ? () => context.encrypt(f.iv12, f.input, output, f.aad)
-  : mode === 'ctr' ? () => context.ctr(f.iv16, f.input, output)
-  : mode === 'cbc' ? () => context.cbcEncrypt(f.iv16, f.input, output)
-  : () => context.gcmEncrypt(f.iv12, f.input, output, f.aad);
+let run, destroy;
+if (scope === 'public') {
+  assert((algorithm === 'aes' ? ['ctr', 'cbc', 'gcm', 'ccm', 'kw', 'kwp'] : algorithm === 'xts' ? ['xts'] : algorithm === 'salsa' ? ['xor'] : ['xor', 'aead']).includes(mode));
+  const factory = { aes: 'createAES', chacha: 'createChaCha20', xchacha: 'createXChaCha20', salsa: 'createSalsa20', xsalsa: 'createXSalsa20', xts: 'createAESXTS' }[algorithm];
+  const context = lib[factory](f.key, { backend, modules, capacity: 1048576 });
+  const nonce = algorithm[0] === 'x' && algorithm !== 'xts' ? new Uint8Array([...f.iv12, ...f.iv12]) : algorithm === 'salsa' ? f.iv16.subarray(0, 8) : f.iv12;
+  const sealed = new Uint8Array(size + 16);
+  const operation = (decrypt, input, out) => {
+    if (mode === 'xor') return context.xor(nonce, input, out);
+    if (mode === 'aead') return context[decrypt ? 'decrypt' : 'encrypt'](nonce, input, out, f.aad);
+    if (mode === 'xts') return context[decrypt ? 'decrypt' : 'encrypt'](f.iv16, input, out);
+    if (mode === 'ctr') return context.ctr(f.iv16, input, out);
+    if (mode === 'kw' || mode === 'kwp') return context[mode + (decrypt ? 'Unwrap' : 'Wrap')](input, out);
+    return context[mode + (decrypt ? 'Decrypt' : 'Encrypt')](mode === 'cbc' ? f.iv16 : f.iv12, input, out, f.aad);
+  };
+  const n = operation(false, f.input, sealed);
+  const source = direction === 'decrypt' ? sealed.subarray(0, n) : f.input;
+  run = () => operation(direction === 'decrypt', source, output);
+  const length = run();
+  assert.deepEqual(output.subarray(0, length), direction === 'decrypt' ? f.input : sealed.subarray(0, n));
+  destroy = () => context.destroy();
+} else {
+  // Direct core calls exclude public input/output copies and mode framing.
+  // Repeated state here is a profiling fixture, never an application example.
+  assert(['aes', 'chacha', 'salsa'].includes(algorithm));
+  assert((isAES ? ['cbc', 'ctr', 'ghash', 'mac'] : ['xor', 'poly1305']).includes(mode));
+  assert(size % 128 === 0, 'Kernel profiling uses complete scalar/SIMD batches');
+  const memory = backend === 'wasm' ? new WebAssembly.Memory({ initial: 32, maximum: 32 }) : null;
+  const buffer = memory ? memory.buffer : new ArrayBuffer(32 * 65536), bytes = new Uint8Array(buffer);
+  const instance = name => new WebAssembly.Instance(new WebAssembly.Module(modules[name]), { e: { m: memory } }).exports;
+  const p = isAES ? 76736 : 288;
+  bytes.set(f.input, p);
+  if (isAES) {
+    const core = memory ? instance('aes') : jsAES(buffer), inverse = memory ? instance('inverse') : core;
+    const hash = memory ? instance('ghash') : core, nr = keyBits / 32 + 6;
+    core.t(); if (memory) inverse.t(); bytes.set(f.key, 8704); core.k(keyBits / 32); if (memory) inverse.k(nr);
+    core.r(9216, 16, nr, 0, 128); (memory ? hash.k : hash.h)();
+    bytes.set(f.iv16, 9184); bytes[9199] &= 248;
+    if (mode === 'ctr') {
+      const ctr = memory ? instance(modules.ctrSimd ? 'ctrSimd' : 'ctr') : core;
+      if (memory && modules.ctrSimd) { ctr.k(nr); run = () => ctr.r(p, size, nr); }
+      else run = memory ? () => ctr.r(p, size, nr, 128) : () => core.r(p, size, nr, 1, 128);
+    } else if (mode === 'ghash') {
+      const gh = memory && modules.ctrSimd ? instance('ctrSimd') : hash;
+      run = () => gh.u(p, size);
+    } else if (mode === 'mac') run = memory ? () => core.m(p, size, nr) : () => core.r(p, size, nr, 3, 128);
+    else if (direction === 'encrypt') run = () => core.r(p, size, nr, 2, 128);
+    else {
+      const inv = memory && modules.inverseSimd ? instance('inverseSimd') : inverse;
+      if (memory && modules.inverseSimd) inv.k(nr);
+      run = memory ? () => inv.r(p, size, nr) : () => core.d(p, size, nr);
+    }
+  } else {
+    const core = memory ? instance(algorithm) : (isSalsa ? jsSalsa : jsChaCha)(buffer);
+    bytes.set(f.key); bytes.set(f.iv12, 32); bytes.set(f.key, 64); core.k();
+    const accelerator = algorithm + 'Simd';
+    if (algorithm === 'salsa' && memory && modules[accelerator] && mode === 'xor')
+      assert(size % 256 === 0, 'Salsa SIMD requires complete four-block batches');
+    const stream = memory && modules[accelerator] ? instance(accelerator) : core;
+    run = mode === 'poly1305' ? () => core.u(p, size) : () => stream.r(p, size, 1, 0);
+  }
+  destroy = () => bytes.fill(0);
+}
 const deadline = performance.now() + seconds * 1000;
 while (performance.now() < deadline) for (let i = 0; i < 64; i++) run();
-context.destroy();
-console.log('Profile workload completed:', algorithm, mode, backend, size);
+destroy();
+console.log('Profile workload completed:', scope, algorithm, mode, direction, backend, size);

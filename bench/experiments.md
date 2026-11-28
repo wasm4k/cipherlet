@@ -29,13 +29,14 @@ samples and experimental sources belong in scratch; these notes record decisions
 | Scalar ChaCha instruction interleaving and key reloads | Interleaving widths compiled identically to each other; timings did not establish a gain over the current core. Key reloads reduced size slightly without a demonstrated speed benefit. |
 | Integer JS CTR byte increment and word counter | No reliable small-input gain; the stable bulk word-counter case was at parity. Keep the existing counter path. |
 | XChaCha through the existing block core | Retained. Removing feed-forward from a single scalar block yields HChaCha without another Wasm module or memory expansion. Preserve the original key in reserved state and derive each nonce independently. |
-
-
 | Salsa four-block SIMD | Retained as optional `salsa-simd.wasm` (2423 bytes). Repeated stable Chromium raw-stream and secretbox cases exceeded the 20% gate. Scalar handles setup, small inputs, tails and unsupported engines; the full 64-bit counter carries across SIMD lanes. Other samples remained noisy. |
 | Scalar ChaCha two-block interleaving, volatile key reloads and compiler passes | Two scalar blocks fit at 3819 bytes but slowed the stable screening case. Reloads showed no reliable gain; size/flatten passes produced the existing bytes. Full unrolling exceeded the cap. Keep the existing scalar core. |
 | AES key-wrap loop inside the existing modules | Retained. Keeps the six wrap/unwrap passes in Wasm instead of crossing JS for each AES block, without another binary. Small-key and browser reference results remain mixed; repeat measurements before generalizing a speed gain. |
 | CCM CBC-MAC placement | Keep a separate function inside `aes.wasm`, preserving the original CBC/block round body. Whole-context CBC samples suggested a small regression but module/wrapper isolation was noisy; the performance gate remains open. |
 | Shared Poly1305 source | Scalar ChaCha bytes remain unchanged. Secretbox adds explicit partial-block handling in its own build; handwritten ES5 shares the arithmetic. Independent integer-polynomial oracles cover both tag layouts. |
+| JS Poly1305 split integer accumulation | Retained. Carry after each five-product half sum, using unsigned shifts and explicit integer coercions. Products stay below 2^30 and half sums below 2^32. Two stable bulk Chromium ChaCha AEAD repeats improved by more than 20%; secretbox also showed a stable gain. Node and smaller inputs remained inconclusive. Long integer-polynomial cases cover repeated carries. |
+| Scalar Wasm Poly1305 key reloads and carry ordering | Reloading 32- or 64-bit key limbs did not establish a gain. Carry reordering compiled to identical bytes. Keep the existing kernel. |
+| SIMD dispatch for narrow AES counters | Deferred. The existing counter kernel can handle a narrow field when the complete operation avoids its wrap boundary. CCM correctness and boundary experiments passed, but repeated public-operation timings failed the noise gate. Keep the existing dispatcher until stable measurements support the change. |
 
 Node gains do not imply browser gains. Ordinary ES5 execution remains supported
 when asm.js optimization is unavailable. Some benchmark cases were noisy and do

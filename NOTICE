@@ -5,6 +5,9 @@ Its integer typing and small-table experiment was informed by asmCrypto's
 MIT-licensed AES implementation; the ES5 loop was written independently.
 asmCrypto: https://github.com/asmcrypto/asmcrypto.js
 
+Poly1305's split integer accumulation was informed by noble-ciphers; the
+shared ES5 arithmetic is handwritten over this library's fixed state layout.
+
 The Boolean S-box, MixColumns and their inverses in wasm/ctr-simd.c and
 wasm/inverse-simd.c are adapted from
 BoringSSL's crypto/fipsmodule/aes/aes_nohw.cc.inc, Copyright 2019 The BoringSSL

@@ -1,7 +1,7 @@
 # Reference benchmarks
 
-Run `bench/aes.mjs` in Node or `bench/browser.mjs` in Chromium. Install optional
-references outside the repository and keep build output and reports on a RAM disk.
+Run `bench/aes.mjs` in Node or `bench/browser.mjs` in Chromium. Keep optional
+references untracked and build output and reports on a RAM disk.
 No benchmark dependency is part of the library runtime.
 
 | Reference | Selection in `BENCH_COMPARE` | API and setup |
@@ -76,13 +76,34 @@ PROFILE_CIPHER=chacha PROFILE_MODE=aead PROFILE_BACKEND=js \
   bench/profile.mjs > "$CRYPTO4K_BUILD_DIR/jit.log" 2>&1
 ```
 
-Use `PROFILE_CIPHER=aes` with `ctr`, `cbc` or `gcm`, or `chacha` with `xor` or
-`aead`. `PROFILE_SIZE` and `PROFILE_SECONDS` control the workload. Set `PROFILE_SCALAR=1`
-to profile scalar Wasm even when optional accelerators are present. V8's
-`--print-opt-code --print-opt-code-filter=update` can inspect Poly1305's optimized
-arithmetic. Distinguish harness/warmup deoptimizations from recurring cipher
-deoptimizations. Keep code dumps and CPU profiles in scratch; confirm any change
-with uninstrumented public-operation comparisons in both engines.
+Public profiles support AES `ctr/cbc/gcm/ccm/kw/kwp`, ChaCha/XChaCha
+`xor/aead`, Salsa `xor`, XSalsa `xor/aead`, and XTS `xts`.
+`PROFILE_CIPHER` selects `aes/chacha/xchacha/salsa/xsalsa/xts`;
+`PROFILE_MODE` selects the operation. `PROFILE_DIRECTION=decrypt` profiles opening
+after preparing ciphertext and checking the result. `PROFILE_SIZE`,
+`PROFILE_SECONDS`, and `PROFILE_KEY_BITS` control the fixture (XTS uses two keys
+of the selected length). Set `PROFILE_SCALAR=1` to exclude optional accelerators.
+
+`PROFILE_SCOPE=kernel` calls the private cores directly, excluding public copies
+and mode framing. Supported kernels are AES `cbc/ctr/ghash/mac` and
+ChaCha/Salsa `xor/poly1305`; sizes must be multiples of 128 bytes (256 for
+Salsa SIMD `xor`). These fixtures
+reuse state for profiling and are not application examples or public API timings.
+For example:
+
+```sh
+PROFILE_SCOPE=kernel PROFILE_CIPHER=chacha PROFILE_MODE=poly1305 \
+  PROFILE_BACKEND=wasm node --print-wasm-code --trace-wasm-compilation-times \
+  bench/profile.mjs > "$CRYPTO4K_BUILD_DIR/wasm-code.log" 2>&1
+```
+
+V8's `--print-opt-code --print-opt-code-filter=update` inspects handwritten
+Poly1305's optimized JavaScript. `--print-wasm-code` includes baseline and
+optimized kernel machine code; compare the optimized tier. Engine register
+spills use its native stack, independently of the audited absence of a Wasm
+linear-memory stack. Distinguish warmup deoptimizations from recurring cipher
+deoptimizations. Keep code dumps and CPU profiles in scratch; confirm changes
+with tracing disabled and paired public-operation comparisons in both engines.
 
 `BENCH_CIPHER=salsa` or `xsalsa` uses the same stream harness with the Salsa
 references (`NOBLE_SALSA` optionally overrides noble's entry). Raw Salsa uses
