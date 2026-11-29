@@ -6,7 +6,7 @@
 /** @internal Create the scalar JavaScript backend over an existing fixed buffer. */
 module.exports = function jsCore(buffer) {
   var b = new Uint8Array(buffer), u = new Uint32Array(buffer);
-  var EK = 2176, DK = 2236, HS = 2300, H = 2304, GH = 16384;
+  var EK = 2176, DK = 2236, H = 2304, GH = 16384;
 
   function xt(x) { return (x << 1) ^ ((x >>> 7) * 283); }
   function rot(x, n) { return (x << n) | (x >>> (32 - n)); }
@@ -76,37 +76,16 @@ module.exports = function jsCore(buffer) {
     }
   }
 
-  function hash(p, n) {
-    var h0 = u[HS], h1 = u[HS + 1], h2 = u[HS + 2], h3 = u[HS + 3];
-    var pos, j, k, a, c, d, e, x, at;
-    for (pos = 0; pos < n; pos += 16) {
-      at = (p + pos) >>> 2;
-      if (n - pos >= 16) { h0 ^= u[at]; h1 ^= u[at + 1]; h2 ^= u[at + 2]; h3 ^= u[at + 3]; }
-      else {
-        for (j = 0; j < n - pos; j++) {
-          x = b[p + pos + j] << (8 * (j & 3));
-          if (j < 4) h0 ^= x; else if (j < 8) h1 ^= x; else if (j < 12) h2 ^= x; else h3 ^= x;
-        }
-      }
-      a = c = d = e = 0;
-      for (j = 0; j < 16; j++) {
-        x = j < 4 ? h0 : j < 8 ? h1 : j < 12 ? h2 : h3;
-        k = GH + 1024 * j + 4 * ((x >>> (8 * (j & 3))) & 255);
-        a ^= u[k]; c ^= u[k + 1]; d ^= u[k + 2]; e ^= u[k + 3];
-      }
-      h0 = a; h1 = c; h2 = d; h3 = e;
-    }
-    u[HS] = h0; u[HS + 1] = h1; u[HS + 2] = h2; u[HS + 3] = h3;
-  }
   var intCore = integerCore({ Uint8Array: Uint8Array, Uint32Array: Uint32Array }, {}, buffer);
-  return { t: tables, k: key, r: intCore.r, d: intCore.d, h: hashKey, u: hash };
+  return { t: tables, k: key, r: intCore.r, d: intCore.d, h: hashKey, u: intCore.u };
 };
 
 // Explicit integer coercions and byte offsets are part of the asm.js contract.
 // This is handwritten JavaScript and also runs as ordinary ES5 when asm.js is
 // unavailable. Keep the function intact through bundling: optimizers that drop
 // its directive can disable integer compilation. The heap is fixed at setup.
-// ABI: S=0, inverse S=256, TE=512, TD=4608, EK=8704, DK=8944, IV=9184.
+// ABI: S=0, inverse S=256, TE=512, TD=4608, EK=8704, DK=8944, IV=9184,
+// GHASH accumulator=9200, position-specific GHASH tables=65536.
 function integerCore(stdlib, foreign, buffer) {
   "use asm";
   var B = new stdlib.Uint8Array(buffer), U = new stdlib.Uint32Array(buffer);
@@ -288,8 +267,45 @@ function integerCore(stdlib, foreign, buffer) {
       U[at + 12 >> 2] = w;
     }
   }
+  function hash(p, n) {
+    p = p | 0;
+    n = n | 0;
+    var h0 = 0, h1 = 0, h2 = 0, h3 = 0, a = 0, c = 0, d = 0, e = 0, at = 0, end = 0, j = 0, k = 0, x = 0;
+    h0 = U[2300] | 0; h1 = U[2301] | 0; h2 = U[2302] | 0; h3 = U[2303] | 0;
+    end = p + n | 0;
+    // Input starts at a block boundary in our private window, with tail room.
+    // Pad once, keeping the complete-block loop and its state in integer locals.
+    for (at = end; (at & 15) != 0; at = at + 1 | 0) B[at >> 0] = 0;
+    for (at = p; (at | 0) < (end | 0); at = at + 16 | 0) {
+      h0 = h0 ^ (U[at >> 2] | 0); h1 = h1 ^ (U[at + 4 >> 2] | 0);
+      h2 = h2 ^ (U[at + 8 >> 2] | 0); h3 = h3 ^ (U[at + 12 >> 2] | 0);
+      a = 0; c = 0; d = 0; e = 0;
+      // Visit one byte of each word per iteration, avoiding a word selector.
+      for (j = 0; (j | 0) < 4; j = j + 1 | 0) {
+        x = h0 >>> (j << 3) & 255;
+        k = 65536 + (j << 12) + (x << 4) | 0;
+        a = a ^ (U[k >> 2] | 0); c = c ^ (U[k + 4 >> 2] | 0);
+        d = d ^ (U[k + 8 >> 2] | 0); e = e ^ (U[k + 12 >> 2] | 0);
+        x = h1 >>> (j << 3) & 255;
+        k = 81920 + (j << 12) + (x << 4) | 0;
+        a = a ^ (U[k >> 2] | 0); c = c ^ (U[k + 4 >> 2] | 0);
+        d = d ^ (U[k + 8 >> 2] | 0); e = e ^ (U[k + 12 >> 2] | 0);
+        x = h2 >>> (j << 3) & 255;
+        k = 98304 + (j << 12) + (x << 4) | 0;
+        a = a ^ (U[k >> 2] | 0); c = c ^ (U[k + 4 >> 2] | 0);
+        d = d ^ (U[k + 8 >> 2] | 0); e = e ^ (U[k + 12 >> 2] | 0);
+        x = h3 >>> (j << 3) & 255;
+        k = 114688 + (j << 12) + (x << 4) | 0;
+        a = a ^ (U[k >> 2] | 0); c = c ^ (U[k + 4 >> 2] | 0);
+        d = d ^ (U[k + 8 >> 2] | 0); e = e ^ (U[k + 12 >> 2] | 0);
+      }
+      h0 = a; h1 = c; h2 = d; h3 = e;
+    }
+    U[2300] = h0; U[2301] = h1; U[2302] = h2; U[2303] = h3;
+  }
   return {
     r: run,
-    d: inverse
+    d: inverse,
+    u: hash
   };
 }

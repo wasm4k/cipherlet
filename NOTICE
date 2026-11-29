@@ -15,6 +15,11 @@ Authors, under Apache-2.0. The adaptation uses Wasm SIMD intrinsics, local
 bitplanes, direct counter construction and CBC chaining. See licenses/Apache-2.0.txt.
 BoringSSL: https://boringssl.googlesource.com/boringssl/
 
+GHASH's SIMD tail mask was informed by StringZilla's cipher/v128.h,
+by Ash Vardanian, under Apache-2.0. Its separation of partial and complete
+blocks also informed the scalar GHASH loop. See licenses/Apache-2.0.txt.
+StringZilla: https://github.com/ashvardanian/StringZilla
+
 noble-ciphers: https://github.com/paulmillr/noble-ciphers
 awasm-noble: https://github.com/paulmillr/awasm-noble
 

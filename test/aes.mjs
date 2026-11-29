@@ -137,6 +137,16 @@ for (const variant of ['js', 'scalar', ...(modules.ctrSimd ? ['simd'] : [])]) {
         aad[0] ^= 1; iv[0] ^= 1; assert.equal(c.gcmDecrypt(iv, out, dec, aad, tagLength), -1); equal(dec, untouched);
       }
     }
+    // Every tail width follows a full private window, leaving stale bytes after
+    // the short final input. Neither the IV, AAD nor ciphertext may hash them.
+    for (let tail = 0; tail < 16; tail++) {
+      const nonce = bytes(48 + tail), aad = bytes(53248 + tail), input = bytes(53248 + tail);
+      const out = bytes(input.length + 16), plain = bytes(input.length);
+      c.gcmEncrypt(nonce, input, out, aad);
+      equal(out, native('gcm', key, nonce, input, aad), 'GCM all window tail widths');
+      assert.equal(c.gcmDecrypt(nonce, out, plain, aad), input.length);
+      equal(plain, input, 'GCM all window tail widths decrypt');
+    }
     // Include overlaps that would overwrite input in the next private window.
     for (const mode of ['ctr', 'cbc', 'gcm']) for (const length of [37, 4137, 53249, 65536]) {
       for (const shift of [-3, 0, 5]) {
