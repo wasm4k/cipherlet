@@ -16,13 +16,17 @@ module.exports = function (key, options) {
   if (!different) throw new Error('XTS key halves must differ');
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
   if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 16777216) throw new Error('capacity');
-  var backend = options.backend || 'auto', modules = options.modules, memory, buffer, enc, dec, core, inverseSimd, dead = false;
+  var backend = options.backend || 'auto', modules = options.modules, memory, buffer, enc, dec, core, inverseSimd, forwardSimd, dead = false;
   if (backend !== 'auto' && backend !== 'wasm' && backend !== 'js') throw new Error('backend');
   var useWasm = backend !== 'js' && modules && typeof WebAssembly === 'object';
-  var useSimd = false;
+  var useSimd = false, useForward = false;
   if (useWasm && modules.inverseSimd) {
     if (!(modules.inverseSimd instanceof Uint8Array) || modules.inverseSimd.length > 4096) throw new Error('Wasm module size');
     useSimd = typeof WebAssembly.validate === 'function' && WebAssembly.validate(modules.inverseSimd);
+  }
+  if (useWasm && modules.forwardSimd) {
+    if (!(modules.forwardSimd instanceof Uint8Array) || modules.forwardSimd.length > 4096) throw new Error('Wasm module size');
+    useForward = typeof WebAssembly.validate === 'function' && WebAssembly.validate(modules.forwardSimd);
   }
   var DATA = 11712, IV = 9184, T = 9200, INITIAL = 9232, S = 9248, nr = half / 4 + 6;
   function instance(bytes) {
@@ -33,7 +37,8 @@ module.exports = function (key, options) {
     memory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
     enc = instance(modules.aes); dec = instance(modules.inverse); buffer = memory.buffer;
     if (useSimd) inverseSimd = instance(modules.inverseSimd);
-    core = { t: enc.t, k: enc.k, r: enc.r, d: runInverse }; backend = 'wasm';
+    if (useForward) forwardSimd = instance(modules.forwardSimd);
+    core = { t: enc.t, k: enc.k, r: runForward, x: enc.x, d: runInverse }; backend = 'wasm';
   } else {
     if (backend === 'wasm') throw new Error('Wasm modules required');
     buffer = new ArrayBuffer(65536); core = jsCore(buffer); backend = 'js';
@@ -46,6 +51,13 @@ module.exports = function (key, options) {
   b.set(key.subarray(half), 8704); core.k(half / 4); tweakKey.set(expanded);
   b.set(key.subarray(0, half), 8704); core.k(half / 4); dataKey.set(expanded); if (dec) dec.k(nr);
   if (inverseSimd) inverseSimd.k(nr);
+  else if (forwardSimd) forwardSimd.k(nr);
+  function runForward(p, n, rounds) {
+    if (!forwardSimd || n < 4096) { enc.r(p, n, rounds, 0); return; }
+    var body = n & ~127;
+    forwardSimd.r(p, body, rounds);
+    if (body < n) enc.r(p + body, n - body, rounds, 0);
+  }
   function runInverse(p, n, rounds) {
     if (!inverseSimd || n < 4096) { dec.r(p, n, rounds, 1); return; }
     var body = n & ~127;
@@ -56,33 +68,13 @@ module.exports = function (key, options) {
   function clear(p, n) { for (var j = p; j < p + n; j++) b[j] = 0; }
   function move(to, from, n) { for (var j = 0; j < n; j++) b[to + j] = b[from + j]; }
   function block(p, decrypt) {
-    if (decrypt) { clear(IV, 16); core.d(p, 16, nr); }
+    if (decrypt) { clear(IV, 16); core.d(p, 16, nr, 1); }
     else core.r(p, 16, nr, 0, 128);
   }
   function next() {
     var a = w[T / 4], c = w[T / 4 + 1], d = w[T / 4 + 2], e = w[T / 4 + 3];
     w[T / 4] = (a << 1) ^ ((e >>> 31) * 135); w[T / 4 + 1] = (c << 1) | (a >>> 31);
     w[T / 4 + 2] = (d << 1) | (c >>> 31); w[T / 4 + 3] = (e << 1) | (d >>> 31);
-  }
-  function whiten(p, n, original, offset) {
-    var a = w[T / 4], c = w[T / 4 + 1], d = w[T / 4 + 2], e = w[T / 4 + 3], j, q, h, at;
-    var prev0 = 0, prev1 = 0, prev2 = 0, prev3 = 0;
-    for (j = 0; j < n; j += 16) {
-      q = (p + j) / 4;
-      w[q] ^= a ^ prev0; w[q + 1] ^= c ^ prev1; w[q + 2] ^= d ^ prev2; w[q + 3] ^= e ^ prev3;
-      if (original) {
-        // CBC inverse XORs the preceding whitened ciphertext. Undo that XOR
-        // from the unchanged external input, avoiding a second payload buffer.
-        at = offset + j;
-        prev0 = (original[at] | original[at + 1] << 8 | original[at + 2] << 16 | original[at + 3] << 24) ^ a;
-        prev1 = (original[at + 4] | original[at + 5] << 8 | original[at + 6] << 16 | original[at + 7] << 24) ^ c;
-        prev2 = (original[at + 8] | original[at + 9] << 8 | original[at + 10] << 16 | original[at + 11] << 24) ^ d;
-        prev3 = (original[at + 12] | original[at + 13] << 8 | original[at + 14] << 16 | original[at + 15] << 24) ^ e;
-      }
-      h = e >>> 31; e = (e << 1) | (d >>> 31); d = (d << 1) | (c >>> 31);
-      c = (c << 1) | (a >>> 31); a = (a << 1) ^ (h * 135);
-    }
-    w[T / 4] = a; w[T / 4 + 1] = c; w[T / 4 + 2] = d; w[T / 4 + 3] = e;
   }
   function one(p, decrypt) {
     var j; for (j = 0; j < 4; j++) w[p / 4 + j] ^= w[T / 4 + j];
@@ -98,10 +90,10 @@ module.exports = function (key, options) {
     input = io.source(input, output, n);
     for (pos = 0; pos < body; pos += take) {
       take = Math.min(io.size, body - pos); io.load(input, pos, take);
-      move(INITIAL, T, 16); whiten(DATA, take);
-      if (decrypt) { clear(IV, 16); core.d(DATA, take, nr); }
+      move(INITIAL, T, 16); core.x(DATA, take);
+      if (decrypt) { clear(IV, 16); core.d(DATA, take, nr, 1); }
       else core.r(DATA, take, nr, 0, 128);
-      move(T, INITIAL, 16); whiten(DATA, take, decrypt && backend === 'js' ? input : null, pos); io.copy(output, take, pos);
+      move(T, INITIAL, 16); core.x(DATA, take); io.copy(output, take, pos);
     }
     if (tail) {
       io.load(input, body, 16 + tail);
@@ -123,8 +115,8 @@ module.exports = function (key, options) {
   return {
     /** Selected execution backend. @type {string} */
     backend: backend,
-    /** Whether SIMD decryption was selected at setup. @type {boolean} */
-    simd: useSimd,
+    /** Whether SIMD encryption or decryption was selected at setup. @type {boolean} */
+    simd: useSimd || useForward,
     /** Maximum bytes in a storage data unit, at most 16 MiB. @type {number} */
     capacity: capacity,
     /**

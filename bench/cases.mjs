@@ -31,6 +31,8 @@ export function makeRun(name, contexts, libraries, args) {
     fn = mode === 'ctr' ? () => ctx.ctr(iv, source, output)
       : mode === 'cbc' ? () => ctx[direction === 'encrypt' ? 'cbcEncrypt' : 'cbcDecrypt'](iv, source, output)
       : () => ctx[direction === 'encrypt' ? 'gcmEncrypt' : 'gcmDecrypt'](iv, source, output, aad);
+  } else if (name === 'native') {
+    fn = () => libraries.native(args);
   } else if (name === 'noble' || name === 'awasm' || name === 'awasmJs') {
     const lib = libraries[name];
     // Both one-shot GCM APIs reject caller outputs. CTR/CBC support them.

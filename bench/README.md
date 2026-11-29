@@ -24,6 +24,10 @@ entry hashes. The defaults remain noble, awasm, and the scalar/SIMD comparison.
 Load asmCrypto's published module unchanged in the browser: bundling it with
 esbuild strips `"use asm"` and disables its intended optimization path.
 
+`BENCH_COMPARE=wasmVsNative,jsVsNative` compares AES CTR/CBC/GCM with Node's
+OpenSSL backend, including native per-message setup and output allocation.
+Native comparisons are Node-only; reports record the OpenSSL version.
+
 Fixtures use deterministic pseudorandom keys, IVs, AAD, and messages.
 `BENCH_PATTERN=repeat` reproduces the former repeated-byte fixture for comparison.
 Inputs are plain `Uint8Array` in both engines. Every adapter is checked against
@@ -55,7 +59,7 @@ and awasm-noble; add `--browser` for Chromium. Use `BENCH_MODES=xor,aead` and th
 same size, direction, capacity and sampling settings as AES. `NOBLE_CHACHA`
 optionally selects a different noble ChaCha entry. Both implementations support
 caller outputs for raw streams; noble also accepts an AEAD output, while the
-awasm AEAD adapter allocates. `BENCH_COMPARE=wasmVsNative` adds a Node-only
+awasm AEAD adapter allocates. `BENCH_COMPARE=wasmVsNative,jsVsNative` adds a Node-only
 comparison including native per-message setup and output allocation. Each
 adapter is checked against native expected bytes before and after timing.
 Use `BENCH_COMPARE=wasmVsScalar BENCH_VARIANT_GATE=1` to enforce the 20% ChaCha
@@ -65,8 +69,27 @@ reference results distinct; optional module availability changes the outcome.
 Set `BENCH_CIPHER=xchacha` for the corresponding XChaCha20/Poly1305 comparisons.
 It uses 24-byte nonces, the same modules and the same sampling rules. Expected
 bytes come from an independent HChaCha permutation followed by Node's ChaCha
-implementation. Native timing is rejected for XChaCha because Node has no
-matching native API; reports use separate `xchacha-*` filenames.
+implementation. Node/OpenSSL has no matching XChaCha API; the optional libsodium
+adapter below supplies native timings. Reports use separate `xchacha-*` filenames.
+
+For native ChaCha/XChaCha/Salsa/XSalsa comparisons, build the optional N-API
+adapter against installed Node headers and load an installed libsodium library:
+
+```sh
+cc -O2 -fPIC -shared -I"$NODE_INCLUDE_DIR" bench/sodium.c -ldl \
+  -o "$CRYPTO4K_BUILD_DIR/sodium.node"
+BENCH_CIPHER=xsalsa BENCH_COMPARE=wasmVsSodium,jsVsSodium node bench/chacha.mjs
+```
+
+Set `SODIUM_LIBRARY` to the native library file and `NODE_INCLUDE_DIR` to the
+directory containing `node_api.h`. `SODIUM_ADDON` can override the adapter path.
+This POSIX benchmark helper is excluded from the package runtime. It calls
+libsodium's [stream](https://doc.libsodium.org/advanced/stream_ciphers),
+[AEAD](https://doc.libsodium.org/secret-key_cryptography/aead), and
+[secretbox](https://doc.libsodium.org/secret-key_cryptography/secretbox) APIs
+with reused outputs, including N-API validation overhead. Library initialization
+is untimed; version and library hash are recorded. Outputs are checked against
+the same independent vectors before and after every measurement.
 
 Profile separately from throughput measurement. For example:
 
@@ -110,16 +133,17 @@ with tracing disabled and paired public-operation comparisons in both engines.
 references (`NOBLE_SALSA` optionally overrides noble's entry). Raw Salsa uses
 `xor` only; XSalsa also supports `aead` for secretbox. Noble secretbox requires
 extra caller scratch, allocated outside timing; awasm secretbox allocates.
-Native timings are unavailable; expected bytes use an independent Salsa/Poly1305
-oracle. Compare the optional SIMD build separately from scalar.
+Expected bytes use an independent Salsa/Poly1305 oracle. Native comparisons use
+the optional libsodium adapter. Compare the SIMD build separately from scalar.
 
 `node bench/extra.mjs` compares AES-KW/KWP with both references; add `--browser`
 for Chromium. `BENCH_MODES=ccm,xts BENCH_COMPARE=wasmVsNative` measures Node native
 context, since these reference packages do not implement CCM/XTS. All use the
 existing size, direction, sampling and capacity options. Native timings include
 per-message setup and allocation; correctness vectors also run in the browser.
-Use `BENCH_MODES=xts BENCH_DIRECTIONS=decrypt BENCH_COMPARE=wasmVsScalar`
-to compare the shared inverse accelerator with scalar XTS, including in Chromium.
+Use `BENCH_MODES=xts BENCH_COMPARE=wasmVsScalar` to compare both XTS accelerators
+with scalar XTS, including in Chromium. `forward-simd.wasm` accelerates encryption;
+`inverse-simd.wasm` accelerates decryption. Both are optional and independent.
 `BENCH_KEY_BITS=128` or `256` selects each half of the XTS key.
 `BENCH_VARIANT_GATE=1` requires stable lower confidence bounds of at least 1.2
 for the selected cases of at least 4 KiB. Include smaller sizes separately to

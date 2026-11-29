@@ -3,6 +3,9 @@
 // Handwritten exact 13-bit arithmetic shared by ChaCha and secretbox.
 module.exports = function (buffer) {
   var b = new Uint8Array(buffer), w = new Uint32Array(buffer);
+  // Every product is below 2^30. imul removes speculative overflow checks;
+  // the ordinary multiplication fallback is exact on ES5-only engines.
+  var mul = Math.imul || function (a, b) { return (a * b) | 0; };
   function key() {
     var i, bit, at;
     w[16]&=0x0fffffff; w[17]&=0x0ffffffc; w[18]&=0x0ffffffc; w[19]&=0x0ffffffc;
@@ -31,45 +34,45 @@ module.exports = function (buffer) {
       // Signed coercions keep integer code; unsigned shifts recover the carry
       // even when a sum crosses 2^31. Do not combine the two half sums.
       carry=0;
-      d0=(carry+(h0*r0|0)+(h1*s9|0)+(h2*s8|0)+(h3*s7|0)+(h4*s6|0))|0;
+      d0=(carry+mul(h0,r0)+mul(h1,s9)+mul(h2,s8)+mul(h3,s7)+mul(h4,s6))|0;
       carry=d0>>>13; d0&=8191;
-      d0=(d0+(h5*s5|0)+(h6*s4|0)+(h7*s3|0)+(h8*s2|0)+(h9*s1|0))|0;
+      d0=(d0+mul(h5,s5)+mul(h6,s4)+mul(h7,s3)+mul(h8,s2)+mul(h9,s1))|0;
       carry=(carry+(d0>>>13))|0; d0&=8191;
-      d1=(carry+(h0*r1|0)+(h1*r0|0)+(h2*s9|0)+(h3*s8|0)+(h4*s7|0))|0;
+      d1=(carry+mul(h0,r1)+mul(h1,r0)+mul(h2,s9)+mul(h3,s8)+mul(h4,s7))|0;
       carry=d1>>>13; d1&=8191;
-      d1=(d1+(h5*s6|0)+(h6*s5|0)+(h7*s4|0)+(h8*s3|0)+(h9*s2|0))|0;
+      d1=(d1+mul(h5,s6)+mul(h6,s5)+mul(h7,s4)+mul(h8,s3)+mul(h9,s2))|0;
       carry=(carry+(d1>>>13))|0; d1&=8191;
-      d2=(carry+(h0*r2|0)+(h1*r1|0)+(h2*r0|0)+(h3*s9|0)+(h4*s8|0))|0;
+      d2=(carry+mul(h0,r2)+mul(h1,r1)+mul(h2,r0)+mul(h3,s9)+mul(h4,s8))|0;
       carry=d2>>>13; d2&=8191;
-      d2=(d2+(h5*s7|0)+(h6*s6|0)+(h7*s5|0)+(h8*s4|0)+(h9*s3|0))|0;
+      d2=(d2+mul(h5,s7)+mul(h6,s6)+mul(h7,s5)+mul(h8,s4)+mul(h9,s3))|0;
       carry=(carry+(d2>>>13))|0; d2&=8191;
-      d3=(carry+(h0*r3|0)+(h1*r2|0)+(h2*r1|0)+(h3*r0|0)+(h4*s9|0))|0;
+      d3=(carry+mul(h0,r3)+mul(h1,r2)+mul(h2,r1)+mul(h3,r0)+mul(h4,s9))|0;
       carry=d3>>>13; d3&=8191;
-      d3=(d3+(h5*s8|0)+(h6*s7|0)+(h7*s6|0)+(h8*s5|0)+(h9*s4|0))|0;
+      d3=(d3+mul(h5,s8)+mul(h6,s7)+mul(h7,s6)+mul(h8,s5)+mul(h9,s4))|0;
       carry=(carry+(d3>>>13))|0; d3&=8191;
-      d4=(carry+(h0*r4|0)+(h1*r3|0)+(h2*r2|0)+(h3*r1|0)+(h4*r0|0))|0;
+      d4=(carry+mul(h0,r4)+mul(h1,r3)+mul(h2,r2)+mul(h3,r1)+mul(h4,r0))|0;
       carry=d4>>>13; d4&=8191;
-      d4=(d4+(h5*s9|0)+(h6*s8|0)+(h7*s7|0)+(h8*s6|0)+(h9*s5|0))|0;
+      d4=(d4+mul(h5,s9)+mul(h6,s8)+mul(h7,s7)+mul(h8,s6)+mul(h9,s5))|0;
       carry=(carry+(d4>>>13))|0; d4&=8191;
-      d5=(carry+(h0*r5|0)+(h1*r4|0)+(h2*r3|0)+(h3*r2|0)+(h4*r1|0))|0;
+      d5=(carry+mul(h0,r5)+mul(h1,r4)+mul(h2,r3)+mul(h3,r2)+mul(h4,r1))|0;
       carry=d5>>>13; d5&=8191;
-      d5=(d5+(h5*r0|0)+(h6*s9|0)+(h7*s8|0)+(h8*s7|0)+(h9*s6|0))|0;
+      d5=(d5+mul(h5,r0)+mul(h6,s9)+mul(h7,s8)+mul(h8,s7)+mul(h9,s6))|0;
       carry=(carry+(d5>>>13))|0; d5&=8191;
-      d6=(carry+(h0*r6|0)+(h1*r5|0)+(h2*r4|0)+(h3*r3|0)+(h4*r2|0))|0;
+      d6=(carry+mul(h0,r6)+mul(h1,r5)+mul(h2,r4)+mul(h3,r3)+mul(h4,r2))|0;
       carry=d6>>>13; d6&=8191;
-      d6=(d6+(h5*r1|0)+(h6*r0|0)+(h7*s9|0)+(h8*s8|0)+(h9*s7|0))|0;
+      d6=(d6+mul(h5,r1)+mul(h6,r0)+mul(h7,s9)+mul(h8,s8)+mul(h9,s7))|0;
       carry=(carry+(d6>>>13))|0; d6&=8191;
-      d7=(carry+(h0*r7|0)+(h1*r6|0)+(h2*r5|0)+(h3*r4|0)+(h4*r3|0))|0;
+      d7=(carry+mul(h0,r7)+mul(h1,r6)+mul(h2,r5)+mul(h3,r4)+mul(h4,r3))|0;
       carry=d7>>>13; d7&=8191;
-      d7=(d7+(h5*r2|0)+(h6*r1|0)+(h7*r0|0)+(h8*s9|0)+(h9*s8|0))|0;
+      d7=(d7+mul(h5,r2)+mul(h6,r1)+mul(h7,r0)+mul(h8,s9)+mul(h9,s8))|0;
       carry=(carry+(d7>>>13))|0; d7&=8191;
-      d8=(carry+(h0*r8|0)+(h1*r7|0)+(h2*r6|0)+(h3*r5|0)+(h4*r4|0))|0;
+      d8=(carry+mul(h0,r8)+mul(h1,r7)+mul(h2,r6)+mul(h3,r5)+mul(h4,r4))|0;
       carry=d8>>>13; d8&=8191;
-      d8=(d8+(h5*r3|0)+(h6*r2|0)+(h7*r1|0)+(h8*r0|0)+(h9*s9|0))|0;
+      d8=(d8+mul(h5,r3)+mul(h6,r2)+mul(h7,r1)+mul(h8,r0)+mul(h9,s9))|0;
       carry=(carry+(d8>>>13))|0; d8&=8191;
-      d9=(carry+(h0*r9|0)+(h1*r8|0)+(h2*r7|0)+(h3*r6|0)+(h4*r5|0))|0;
+      d9=(carry+mul(h0,r9)+mul(h1,r8)+mul(h2,r7)+mul(h3,r6)+mul(h4,r5))|0;
       carry=d9>>>13; d9&=8191;
-      d9=(d9+(h5*r4|0)+(h6*r3|0)+(h7*r2|0)+(h8*r1|0)+(h9*r0|0))|0;
+      d9=(d9+mul(h5,r4)+mul(h6,r3)+mul(h7,r2)+mul(h8,r1)+mul(h9,r0))|0;
       carry=(carry+(d9>>>13))|0; d9&=8191;
       h0=(d0+carry*5)|0; h1=(d1+(h0>>>13))|0; h0&=8191;
       h2=d2; h3=d3; h4=d4; h5=d5; h6=d6; h7=d7; h8=d8; h9=d9;

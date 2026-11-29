@@ -20,6 +20,8 @@ export function makeChaChaRun(name, contexts, libraries, args) {
       : () => aead(key, iv, salsa ? undefined : aad)[direction](source);
   } else if (name === 'native') {
     fn = () => libraries.native(args);
+  } else if (name === 'sodium') {
+    fn = () => libraries.sodium(args, output);
   } else throw new Error('Unknown ChaCha benchmark backend: ' + name);
   return { name, fn, output };
 }

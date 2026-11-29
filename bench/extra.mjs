@@ -61,7 +61,7 @@ else {
     },{bytes:Object.fromEntries(Object.entries(modules).map(([k,v])=>[k,[...v]])),vs:Object.fromEntries(Object.entries(vectors).map(([k,v])=>[k,[...v]])),options});results=report.results;engine=report.engine;
   }finally{await browser.close();server.close();}
 }
-writeFileSync(join(dir,'extra-'+(browserMode?'browser-':'')+'benchmark.json'),JSON.stringify({engine,options,references:referenceMetadata(entries),
+writeFileSync(join(dir,'extra-'+(browserMode?'browser-':'')+'benchmark.json'),JSON.stringify({engine,openssl:names.includes('native')?process.versions.openssl:undefined,options,references:referenceMetadata(entries),
   policy:'warm complete public operations; crypto-4k retains keys and reuses outputs; references/native include per-message setup and output allocation',results},null,2)+'\n');
 if(process.env.BENCH_GATE==='1'&&results.some(r=>Object.values(r.comparisons).some(c=>!c.stable||c.lower95<=1)))process.exitCode=1;
 if(process.env.BENCH_VARIANT_GATE==='1') {

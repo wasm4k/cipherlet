@@ -13,6 +13,7 @@ const dir = process.env.CRYPTO4K_BUILD_DIR;
 const keyBits = Number(process.env.BENCH_KEY_BITS || 256);
 const comparisons = selectComparisons(process.env.BENCH_COMPARE?.split(','));
 const names = [...new Set(comparisons.flatMap(c => [c.baseline, c.candidate]))];
+assert(!names.includes('native'), 'Native OpenSSL timing is Node-only');
 const sizes = (process.env.BENCH_SIZES || '16,1024,16384,65536,1048576').split(',').map(Number);
 const modes = (process.env.BENCH_MODES || 'ctr,cbc,gcm').split(',');
 assert([128, 192, 256].includes(keyBits), 'BENCH_KEY_BITS must be 128, 192, or 256');

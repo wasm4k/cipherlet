@@ -27,6 +27,32 @@ EXPORT("k") __attribute__((minsize)) void key(u32 nr) {
     }
   }
 }
+#ifdef CRYPTO4K_AES_ECB
+// Independent ECB blocks for XTS, transposed into the shared bitplane layout.
+EXPORT("r") void run(u32 p,u32 n,u32 nr) {
+  for(u32 pos=0;pos<n;pos+=128) {
+    v128_t q0=wasm_v128_load((u8 *)(p+pos+0));
+    v128_t q1=wasm_v128_load((u8 *)(p+pos+16));
+    v128_t q2=wasm_v128_load((u8 *)(p+pos+32));
+    v128_t q3=wasm_v128_load((u8 *)(p+pos+48));
+    v128_t q4=wasm_v128_load((u8 *)(p+pos+64));
+    v128_t q5=wasm_v128_load((u8 *)(p+pos+80));
+    v128_t q6=wasm_v128_load((u8 *)(p+pos+96));
+    v128_t q7=wasm_v128_load((u8 *)(p+pos+112));
+    // Transpose eight ordinary AES blocks into local bitplanes.
+    SWAP(q0,q1,1,85);
+    SWAP(q2,q3,1,85);
+    SWAP(q4,q5,1,85);
+    SWAP(q6,q7,1,85);
+    SWAP(q0,q2,2,51);
+    SWAP(q1,q3,2,51);
+    SWAP(q4,q6,2,51);
+    SWAP(q5,q7,2,51);
+    SWAP(q0,q4,4,15);
+    SWAP(q1,q5,4,15);
+    SWAP(q2,q6,4,15);
+    SWAP(q3,q7,4,15);
+#else
 // Requires a counter aligned to eight, whole batches, no low-word wrap.
 EXPORT("r") void run(u32 p,u32 n,u32 nr) {
   u32 low=__builtin_bswap32(IV[3]);
@@ -45,6 +71,7 @@ EXPORT("r") void run(u32 p,u32 n,u32 nr) {
     q0=wasm_i8x16_replace_lane(q0,15,-86);
     q1=wasm_i8x16_replace_lane(q1,15,-52);
     q2=wasm_i8x16_replace_lane(q2,15,-16);
+#endif
     q0=XOR(q0,wasm_v128_load(BK+0));
     q1=XOR(q1,wasm_v128_load(BK+16));
     q2=XOR(q2,wasm_v128_load(BK+32));
@@ -258,6 +285,16 @@ EXPORT("r") void run(u32 p,u32 n,u32 nr) {
     SWAP(q1,q5,4,15);
     SWAP(q2,q6,4,15);
     SWAP(q3,q7,4,15);
+#ifdef CRYPTO4K_AES_ECB
+    wasm_v128_store((u8 *)(p+pos+0),q0);
+    wasm_v128_store((u8 *)(p+pos+16),q1);
+    wasm_v128_store((u8 *)(p+pos+32),q2);
+    wasm_v128_store((u8 *)(p+pos+48),q3);
+    wasm_v128_store((u8 *)(p+pos+64),q4);
+    wasm_v128_store((u8 *)(p+pos+80),q5);
+    wasm_v128_store((u8 *)(p+pos+96),q6);
+    wasm_v128_store((u8 *)(p+pos+112),q7);
+#else
     wasm_v128_store((u8 *)(p+pos+0),XOR(q0,wasm_v128_load((u8 *)(p+pos+0))));
     wasm_v128_store((u8 *)(p+pos+16),XOR(q1,wasm_v128_load((u8 *)(p+pos+16))));
     wasm_v128_store((u8 *)(p+pos+32),XOR(q2,wasm_v128_load((u8 *)(p+pos+32))));
@@ -266,9 +303,11 @@ EXPORT("r") void run(u32 p,u32 n,u32 nr) {
     wasm_v128_store((u8 *)(p+pos+80),XOR(q5,wasm_v128_load((u8 *)(p+pos+80))));
     wasm_v128_store((u8 *)(p+pos+96),XOR(q6,wasm_v128_load((u8 *)(p+pos+96))));
     wasm_v128_store((u8 *)(p+pos+112),XOR(q7,wasm_v128_load((u8 *)(p+pos+112))));
+#endif
   }
 }
 
+#ifndef CRYPTO4K_AES_ECB
 // Manual SIMD: table entries and the accumulator are full 128-bit values.
 // Lane masking follows StringZilla's padded-block approach; see NOTICE.
 EXPORT("u") void update(u32 p, u32 n) {
@@ -295,3 +334,5 @@ EXPORT("u") void update(u32 p, u32 n) {
   }
   wasm_v128_store(HASH,state);
 }
+
+#endif

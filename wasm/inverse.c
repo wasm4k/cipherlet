@@ -17,7 +17,8 @@ EXPORT("k") void key(u32 nr) {
     }
   }
 }
-#define ROUND(a,b,c,d) (TD[(a)&255] ^ TD[256+(((b)>>8)&255)] ^ TD[512+(((c)>>16)&255)] ^ TD[768+((d)>>24)])
+#define WORD(x,shift,base) (*(u32 *)(base + (((x) >> (shift)) & 1020)))
+#define ROUND(a,b,c,d) (WORD((a)<<2,0,4608) ^ WORD(b,6,5632) ^ WORD(c,14,6656) ^ WORD(d,22,7680))
 #define LAST(a,b,c,d) (IS[(a)&255] | (IS[((b)>>8)&255]<<8) | (IS[((c)>>16)&255]<<16) | ((u32)IS[(d)>>24]<<24))
 #define STEP(r) do { \
   u32 x = ROUND(a,d,c,b) ^ DK[r], y = ROUND(b,a,d,c) ^ DK[(r)+1]; \

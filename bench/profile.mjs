@@ -22,7 +22,7 @@ const isAES = algorithm === 'aes' || algorithm === 'xts', isSalsa = algorithm ==
 const f = fixture(algorithm === 'xts' ? keyBits * 2 : keyBits, size), output = new Uint8Array(size + 16);
 const modules = backend === 'wasm' ? (isAES ? loadModules : isSalsa ? loadSalsaModules : loadChaChaModules)(process.env.CRYPTO4K_BUILD_DIR) : undefined;
 if (modules && process.env.PROFILE_SCALAR === '1') {
-  delete modules.ctrSimd; delete modules.inverseSimd; delete modules.chachaSimd; delete modules.salsaSimd;
+  delete modules.ctrSimd; delete modules.forwardSimd; delete modules.inverseSimd; delete modules.chachaSimd; delete modules.salsaSimd;
 }
 let run, destroy;
 if (scope === 'public') {

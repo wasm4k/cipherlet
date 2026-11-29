@@ -61,7 +61,7 @@ cipher.kwpWrap(bytes, new Uint8Array(24));
 cipher.kwpUnwrap(new Uint8Array(24), bytes);
 cipher.ccmEncrypt(new Uint8Array(13), bytes, new Uint8Array(24), bytes, 64);
 cipher.ccmDecrypt(new Uint8Array(13), new Uint8Array(24), bytes, bytes, 64);
-const xts: AESXTS = createAESXTS(new Uint8Array(64), { modules: { aes: bytes, inverse: bytes, inverseSimd: bytes }, capacity: 4096 });
+const xts: AESXTS = createAESXTS(new Uint8Array(64), { modules: { aes: bytes, inverse: bytes, forwardSimd: bytes, inverseSimd: bytes }, capacity: 4096 });
 xts.encrypt(bytes, bytes, bytes); xts.decrypt(bytes, bytes, bytes); xts.destroy();
 // @ts-expect-error required output
 xts.encrypt(bytes, bytes);

@@ -77,7 +77,7 @@ module.exports = function jsCore(buffer) {
   }
 
   var intCore = integerCore({ Uint8Array: Uint8Array, Uint32Array: Uint32Array }, {}, buffer);
-  return { t: tables, k: key, r: intCore.r, d: intCore.d, h: hashKey, u: intCore.u };
+  return { t: tables, k: key, r: intCore.r, d: intCore.d, h: hashKey, u: intCore.u, x: intCore.x, w: intCore.w, v: intCore.v };
 };
 
 // Explicit integer coercions and byte offsets are part of the asm.js contract.
@@ -195,10 +195,11 @@ function integerCore(stdlib, foreign, buffer) {
       U[2296] = prev0; U[2297] = prev1; U[2298] = prev2; U[2299] = prev3;
     }
   }
-  function inverse(p, n, nr) {
+  function inverse(p, n, nr, ecb) {
     p = p | 0;
     n = n | 0;
     nr = nr | 0;
+    ecb = ecb | 0;
     var a = 0, c = 0, d = 0, e = 0, x = 0, y = 0, z = 0, w = 0, r = 0, at = 0, end = 0, stop = 0, prev0 = 0, prev1 = 0, prev2 = 0, prev3 = 0, i0 = 0, i1 = 0, i2 = 0, i3 = 0;
     end = p + n | 0;
     stop = nr << 2;
@@ -206,6 +207,7 @@ function integerCore(stdlib, foreign, buffer) {
     prev1 = U[2297] | 0;
     prev2 = U[2298] | 0;
     prev3 = U[2299] | 0;
+    if (ecb) { prev0=0;prev1=0;prev2=0;prev3=0; }
     for (at = p; (at | 0) < (end | 0); at = at + 16 | 0) {
       a = U[at >> 2] | 0;
       c = U[at + 4 >> 2] | 0;
@@ -257,15 +259,54 @@ function integerCore(stdlib, foreign, buffer) {
       y = y ^ prev1;
       z = z ^ prev2;
       w = w ^ prev3;
-      prev0 = i0;
-      prev1 = i1;
-      prev2 = i2;
-      prev3 = i3;
+      if ((ecb|0)==0) { prev0=i0;prev1=i1;prev2=i2;prev3=i3; }
       U[at >> 2] = x;
       U[at + 4 >> 2] = y;
       U[at + 8 >> 2] = z;
       U[at + 12 >> 2] = w;
     }
+  }
+  // XTS uses the GHASH accumulator's reserved words for its current tweak.
+  function whiten(p,n) {
+    p=p|0;n=n|0;
+    var a=0,c=0,d=0,e=0,end=0,h=0;
+    a=U[2300]|0;c=U[2301]|0;d=U[2302]|0;e=U[2303]|0;
+    end=(p+n)|0;
+    for (;(p|0)<(end|0);p=(p+16)|0) {
+      U[p>>2]=(U[p>>2]|0)^a;U[(p+4)>>2]=(U[(p+4)>>2]|0)^c;
+      U[(p+8)>>2]=(U[(p+8)>>2]|0)^d;U[(p+12)>>2]=(U[(p+12)>>2]|0)^e;
+      h=e>>>31;e=(e<<1)|(d>>>31);d=(d<<1)|(c>>>31);c=(c<<1)|(a>>>31);a=(a<<1)^((h*135)|0);
+    }
+    U[2300]=a;U[2301]=c;U[2302]=d;U[2303]=e;
+  }
+  // Keep RFC 3394's complete semiblock passes inside the integer core.
+  function wrap(p,n,nr) {
+    p=p|0;n=n|0;nr=nr|0;
+    var count=0,j=0,i=0,q=0,t=0,a=0,b=0,counter=0;
+    count=n>>>3;a=U[p>>2]|0;b=U[(p+4)>>2]|0;
+    for(j=0;(j|0)<6;j=(j+1)|0) for(i=1;(i|0)<=(count|0);i=(i+1)|0) {
+      q=(p+(i<<3))|0;
+      U[2312]=a;U[2313]=b;U[2314]=U[q>>2]|0;U[2315]=U[(q+4)>>2]|0;
+      run(9248,16,nr,0,128);
+      counter=(counter+1)|0;t=counter;t=(t>>>24)|((t>>>8)&65280)|((t<<8)&16711680)|(t<<24);
+      a=U[2312]|0;b=(U[2313]|0)^t;
+      U[q>>2]=U[2314]|0;U[(q+4)>>2]=U[2315]|0;
+    }
+    U[p>>2]=a;U[(p+4)>>2]=b;
+  }
+  function unwrap(p,n,nr) {
+    p=p|0;n=n|0;nr=nr|0;
+    var count=0,j=0,i=0,q=0,t=0,a=0,b=0,counter=0;
+    count=n>>>3;counter=(count*6)|0;a=U[p>>2]|0;b=U[(p+4)>>2]|0;
+    for(j=5;(j|0)>=0;j=(j-1)|0) for(i=count;(i|0)>0;i=(i-1)|0) {
+      q=(p+(i<<3))|0;t=counter;counter=(counter-1)|0;
+      t=(t>>>24)|((t>>>8)&65280)|((t<<8)&16711680)|(t<<24);
+      U[2312]=a;U[2313]=b^t;U[2314]=U[(q)>>2]|0;U[2315]=U[(q+4)>>2]|0;
+      inverse(9248,16,nr,0);
+      a=U[2312]|0;b=U[2313]|0;
+      U[q>>2]=U[2314]|0;U[(q+4)>>2]=U[2315]|0;
+    }
+    U[p>>2]=a;U[(p+4)>>2]=b;
   }
   function hash(p, n) {
     p = p | 0;
@@ -306,6 +347,9 @@ function integerCore(stdlib, foreign, buffer) {
   return {
     r: run,
     d: inverse,
-    u: hash
+    u: hash,
+    x: whiten,
+    w: wrap,
+    v: unwrap
   };
 }

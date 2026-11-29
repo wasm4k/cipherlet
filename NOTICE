@@ -8,8 +8,8 @@ asmCrypto: https://github.com/asmcrypto/asmcrypto.js
 Poly1305's split integer accumulation was informed by noble-ciphers; the
 shared ES5 arithmetic is handwritten over this library's fixed state layout.
 
-The Boolean S-box, MixColumns and their inverses in wasm/ctr-simd.c and
-wasm/inverse-simd.c are adapted from
+The Boolean S-box, MixColumns and their inverses in wasm/ctr-simd.c,
+its forward-simd.c build, and wasm/inverse-simd.c are adapted from
 BoringSSL's crypto/fipsmodule/aes/aes_nohw.cc.inc, Copyright 2019 The BoringSSL
 Authors, under Apache-2.0. The adaptation uses Wasm SIMD intrinsics, local
 bitplanes, direct counter construction and CBC chaining. See licenses/Apache-2.0.txt.

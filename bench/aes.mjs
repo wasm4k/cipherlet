@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createCipheriv } from 'node:crypto';
+import { createCipheriv, createDecipheriv } from 'node:crypto';
 import { cpus } from 'node:os';
 import lib from '../src/index.js';
 import { loadModules } from '../tools/modules.mjs';
@@ -16,6 +16,17 @@ const comparisons = selectComparisons(process.env.BENCH_COMPARE?.split(','));
 const names = [...new Set(comparisons.flatMap(c => [c.baseline, c.candidate]))];
 assert(dir, 'Set CRYPTO4K_BUILD_DIR');
 const entries = referenceEntries(names), libraries = await loadReferences(entries);
+libraries.native = ({ mode, direction, key, iv, aad, source }) => {
+  const decrypt = direction === 'decrypt';
+  const cipher = (decrypt ? createDecipheriv : createCipheriv)('aes-' + key.length * 8 + '-' + mode, key, iv);
+  if (mode === 'gcm') {
+    cipher.setAAD(aad);
+    if (decrypt) { cipher.setAuthTag(source.subarray(-16)); source = source.subarray(0, -16); }
+  }
+  const parts = [cipher.update(source), cipher.final()];
+  if (mode === 'gcm' && !decrypt) parts.push(cipher.getAuthTag());
+  return Buffer.concat(parts);
+};
 const modules = loadModules(dir), scalarModules = { ...modules };
 delete scalarModules.ctrSimd; delete scalarModules.inverseSimd;
 const samples = Number(process.env.BENCH_SAMPLES || 15), duration = Number(process.env.BENCH_MS || 100);
@@ -59,8 +70,8 @@ for (const size of sizes) {
   }
 }
 assert(results.length, 'No supported benchmark cases selected');
-const report = { engine: process.version, cpu: cpus()[0]?.model, samples, sampleMilliseconds: duration, keyBits, capacity, pattern, simd: !!contexts.wasm?.simd,
-  references: referenceMetadata(entries), policy: 'warm public APIs; crypto-4k and StableLib retain keys; awasm clone retains key/IV/AAD; caller outputs where supported; complete streaming calls; no workers', results };
+const report = { engine: process.version, openssl: names.includes('native') ? process.versions.openssl : undefined, cpu: cpus()[0]?.model, samples, sampleMilliseconds: duration, keyBits, capacity, pattern, simd: !!contexts.wasm?.simd,
+  references: referenceMetadata(entries), policy: 'warm public APIs; crypto-4k and StableLib retain keys; awasm clone retains key/IV/AAD; native includes setup and output allocation; caller outputs where supported; complete streaming calls; no workers', results };
 writeFileSync(resolve(dir, 'benchmark.json'), JSON.stringify(report, null, 2) + '\n');
 for (const ctx of Object.values(contexts)) ctx.destroy();
 if (process.env.BENCH_GATE === '1' && results.some(r => ['jsVsNoble', 'wasmVsAwasm'].some(k => !r.comparisons[k]?.stable || r.comparisons[k].lower95 <= 1))) process.exitCode = 1;

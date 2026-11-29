@@ -38,7 +38,7 @@ samples and experimental sources belong in scratch; these notes record decisions
 | Scalar Wasm Poly1305 key reloads and carry ordering | Reloading 32- or 64-bit key limbs did not establish a gain. Carry reordering compiled to identical bytes. Keep the existing kernel. |
 | SIMD dispatch for narrow AES counters | Retained with a per-chunk counter-boundary check. Reuses the existing SIMD core for CCM's 16/24-bit counters; scalar handles wrap and small chunks. Public CCM comparisons and counter-wrap tests cover the change. |
 | CBC inverse SIMD reused for XTS decryption | Retained without changing a binary. Repeated stable Chromium bulk AES-256-XTS cases exceeded the 20% gate. Expand bitplanes from the data key once; retain scalar handling for small bodies, incomplete batches, ciphertext stealing and unsupported engines. Tests cover both key widths, dispatch boundaries and overlapping outputs. |
-| Wasm key-wrap loop moved into handwritten JS integer core | Deferred. Correctness passed and profiling reduced JS wrapper overhead, but repeated complete-call timings remained noisy. The current wrapper stays until browser gains repeat. |
+| Wasm key-wrap loop moved into handwritten JS integer core | Initially deferred: correctness passed and profiling reduced wrapper overhead, but complete-call timings remained noisy. Superseded by the repeated stable JS key-wrap measurements below. |
 | Four-round Wasm AES unrolling transferred to JS | Rejected. Stable browser CBC cases were about 10% slower; retain the smaller JS round loop. |
 | AES-style integer module for handwritten ChaCha/Salsa | Not retained. Correct vectors and valid asm.js compilation did not produce repeatable public-call gains; stable bulk AEAD cases were near parity. |
 | AES eight-byte output tails transferred to ChaCha/Salsa/XTS | Not retained. The measured stream cases did not establish a gain; keep the existing chunk copies and byte tails. |
@@ -53,23 +53,32 @@ samples and experimental sources belong in scratch; these notes record decisions
 | StringZilla `ff22abc` table-free SIMD GHASH | A 918-byte scratch module passed AES tests, including partial blocks, long IV/AAD, overlap and tampering, using one fixed Wasm page. Two stable Chromium repeats of complete AES-256-GCM encryption at 64 KiB retained about 41% of current throughput. Keep the current GHASH tables for speed. A one-page GCM option would need an explicit memory/performance choice and matching scalar/JS implementations. StringZilla's native Node binding does not remove browser JS-to-Wasm input copies. |
 | StringZilla-inspired GHASH tail handling and byte extraction | Retained in the existing modules. SIMD masks the last private block and extracts constant byte lanes; scalar pads its reserved tail once and pairs the two hash words. `ctr-simd.wasm` falls from 3793 to 3430 bytes and `ghash.wasm` from 1529 to 1326 bytes. Bulk browser throughput was near parity; no Wasm speed gain is established. Existing tables, page limits and scalar fallback remain. Every window tail width is checked against Node; structural, allocation and browser audits pass. |
 | GHASH in the handwritten JS integer core | Retained. Pad the private tail before the full-block loop and visit one byte of each hash word per iteration. Two stable Node AES-256-GCM encryption repeats at 1 MiB improved about 8–10%; Chromium was near parity and later Node repeats were noisy. This does not establish a gain for every size or engine. Simple byte-copy loops replacing the existing packed transfers showed no reliable improvement and were not retained. |
+| Profile-guided scalar AES byte offsets | Retained in forward, inverse and CTR Wasm. Mask the byte offset directly instead of scaling a byte index. Complete scalar AES-256 calls improved about 9–10% in stable Node samples and 4–9% in stable Chromium samples; some AES-128/bulk repeats were noisy. The three scalar binaries shrink by 1008 bytes before adding XTS whitening. The analogous JS rewrite improved Node but consistently lost 2–4% in Chromium, so it is excluded. Smaller round loops also failed to improve throughput. |
+| XTS forward SIMD and core whitening | Retained. Optional `forward-simd.wasm` reuses the existing Boolean rounds and bitplane layout, with independent scalar fallback and one-page memory. Each key width and size at 4 KiB/1 MiB passed the 20% gate in two stable Chromium pairs against the improved scalar implementation; noisy pairs remain inconclusive. Combined encryption improved about 79–87% against the previous public operation. A shared CTR/ECB binary fit but slightly slowed CTR/GCM; the separate 3435-byte build preserves the original CTR/GCM binary. Whitening moves into the existing cores; JS inverse now supports ECB directly. All accelerator combinations, dispatch boundaries, stealing tails and overlap are covered. |
+| Poly1305 explicit integer multiplication | Retained. V8 code inspection exposed speculative multiplication-overflow checks. `Math.imul`, with an exact ES5 multiplication fallback for these bounded limbs, improved stable Chromium ChaCha AEAD samples by about 3–8%; 4 KiB secretbox encryption improved about 10%. Other sizes and repeats were near parity or noisy. The fallback is checked against the independent polynomial oracle. A larger floating-point limb experiment was slower; a separate asm.js core offered no compelling additional gain. |
+| JS key-wrap passes inside the integer core | Retained after the previously deferred approach produced repeated stable browser gains. Both KW/KWP directions improved in stable 32/256-byte repeats; some larger cases remained noisy. Use a running semiblock counter, avoiding per-block wrapper calls and byte moves. RFC, Node, SubtleCrypto, tamper and overlap checks pass. |
+| Fixed-window transfer follow-up | Retained computing the destination word index once per packed batch. Stable bulk raw-ChaCha pairs showed small gains, roughly 2–5%; authenticated and other-family results vary. Byte loops, larger/reversed batches and widened index arithmetic did not establish a better general path. One anomalous Node decryption regression did not repeat in isolated pairs. This does not recover the entire cost of bounded-window copies. |
 
 Node gains do not imply browser gains. Ordinary ES5 execution remains supported
 when asm.js optimization is unavailable. Some benchmark cases were noisy and do
 not support a performance claim. The reference-wide speed requirement remains
-open; CBC encryption and JavaScript CTR still need attention. See the
+open; bounded-window transfers and JavaScript CTR remain costs without a
+universally faster replacement. See the
 [reference guide](README.md) for upstream sources and benchmark setup policies.
-ChaCha's scalar Wasm loses to awasm-noble for bulk raw streams. Benchmark the
-optional SIMD configuration separately from its mandatory scalar fallback.
-The retained SIMD configuration won the stable Node reference comparisons at
-4 KiB. Browser reference results and later bulk repeats were mixed in stability;
-they do not close the overall performance gate. Longer sampling cannot fix a
-loaded or stalled browser host. Preserve unsuccessful runs rather than selecting
-only favorable reports.
+The final Node/Chromium matrix covers both directions at 4 KiB and 1 MiB, plus
+32-byte/4 KiB key wrapping. Bulk browser CTR/GCM Wasm beats awasm in stable
+samples; CBC encryption and key wrapping include parity cases. Bulk raw streams
+still trail awasm even with SIMD, as do some authenticated decryptions. Benchmark
+SIMD separately from its mandatory scalar fallback. Longer sampling cannot fix
+a loaded or stalled browser host. Preserve unsuccessful runs rather than
+selecting only favorable reports.
 
 Salsa/XSalsa and secretbox correctness includes independent permutation and
 integer-polynomial oracles. The optional Salsa accelerator satisfies the
 retention rule in repeated bulk stream and AEAD cases; this does not establish
 wins over every reference or message size. Key wrapping remains near parity in
-some browser comparisons. Node native CCM/XTS is substantially faster in the
-sampled complete-call workloads; their noisy ratios are not release claims.
+some browser comparisons. Native OpenSSL AES/CCM/XTS and native libsodium streams
+are substantially faster in bulk complete-call workloads. Favorable Node
+ChaCha comparisons include context/output allocation; libsodium's reused-output
+adapter exposes a larger native advantage. These are public API measurements,
+not isolated kernel timings; reports record the adapter policy and native version.

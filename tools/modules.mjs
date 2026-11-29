@@ -6,6 +6,7 @@ export function loadModules(directory) {
   const manifest = JSON.parse(readFileSync(resolve(directory, 'sizes.json'), 'utf8'));
   const names = { aes: 'aes', inverse: 'inverse', ctr: 'ctr', ghash: 'ghash' };
   if (manifest['ctr-simd']) names.ctrSimd = 'ctr-simd';
+  if (manifest['forward-simd']) names.forwardSimd = 'forward-simd';
   if (manifest['inverse-simd']) names.inverseSimd = 'inverse-simd';
   return Object.fromEntries(Object.entries(names).map(([key, file]) =>
     [key, new Uint8Array(readFileSync(resolve(directory, file + '.wasm')))]));

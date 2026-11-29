@@ -16,17 +16,17 @@ module.exports = function (buffer, capacity, DATA, size) {
       return;
     }
     pos = pos | 0; n = n | 0; end = (n - 31) | 0;
-    // Pack unaligned external bytes into aligned words without allocating views.
+    // Pack external bytes; compute the aligned destination word index once.
     for (; (j | 0) < (end | 0); j = (j + 32) | 0) {
-      p = (DATA + j) | 0; q = (pos + j) | 0;
-      w[p >> 2] = input[q] | input[(q + 1) | 0] << 8 | input[(q + 2) | 0] << 16 | input[(q + 3) | 0] << 24;
-      w[(p + 4) >> 2] = input[(q + 4) | 0] | input[(q + 5) | 0] << 8 | input[(q + 6) | 0] << 16 | input[(q + 7) | 0] << 24;
-      w[(p + 8) >> 2] = input[(q + 8) | 0] | input[(q + 9) | 0] << 8 | input[(q + 10) | 0] << 16 | input[(q + 11) | 0] << 24;
-      w[(p + 12) >> 2] = input[(q + 12) | 0] | input[(q + 13) | 0] << 8 | input[(q + 14) | 0] << 16 | input[(q + 15) | 0] << 24;
-      w[(p + 16) >> 2] = input[(q + 16) | 0] | input[(q + 17) | 0] << 8 | input[(q + 18) | 0] << 16 | input[(q + 19) | 0] << 24;
-      w[(p + 20) >> 2] = input[(q + 20) | 0] | input[(q + 21) | 0] << 8 | input[(q + 22) | 0] << 16 | input[(q + 23) | 0] << 24;
-      w[(p + 24) >> 2] = input[(q + 24) | 0] | input[(q + 25) | 0] << 8 | input[(q + 26) | 0] << 16 | input[(q + 27) | 0] << 24;
-      w[(p + 28) >> 2] = input[(q + 28) | 0] | input[(q + 29) | 0] << 8 | input[(q + 30) | 0] << 16 | input[(q + 31) | 0] << 24;
+      p = ((DATA + j) >>> 2); q = (pos + j) | 0;
+      w[(p + 0) | 0] = input[(q + 0) | 0] | input[(q + 1) | 0] << 8 | input[(q + 2) | 0] << 16 | input[(q + 3) | 0] << 24;
+      w[(p + 1) | 0] = input[(q + 4) | 0] | input[(q + 5) | 0] << 8 | input[(q + 6) | 0] << 16 | input[(q + 7) | 0] << 24;
+      w[(p + 2) | 0] = input[(q + 8) | 0] | input[(q + 9) | 0] << 8 | input[(q + 10) | 0] << 16 | input[(q + 11) | 0] << 24;
+      w[(p + 3) | 0] = input[(q + 12) | 0] | input[(q + 13) | 0] << 8 | input[(q + 14) | 0] << 16 | input[(q + 15) | 0] << 24;
+      w[(p + 4) | 0] = input[(q + 16) | 0] | input[(q + 17) | 0] << 8 | input[(q + 18) | 0] << 16 | input[(q + 19) | 0] << 24;
+      w[(p + 5) | 0] = input[(q + 20) | 0] | input[(q + 21) | 0] << 8 | input[(q + 22) | 0] << 16 | input[(q + 23) | 0] << 24;
+      w[(p + 6) | 0] = input[(q + 24) | 0] | input[(q + 25) | 0] << 8 | input[(q + 26) | 0] << 16 | input[(q + 27) | 0] << 24;
+      w[(p + 7) | 0] = input[(q + 28) | 0] | input[(q + 29) | 0] << 8 | input[(q + 30) | 0] << 16 | input[(q + 31) | 0] << 24;
     }
     for (; (j | 0) < (n | 0); j = (j + 1) | 0) b[(DATA + j) | 0] = input[(pos + j) | 0] | 0;
   }

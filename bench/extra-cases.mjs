@@ -11,7 +11,7 @@ export function runExtra(libraries, modules, vectors, options) {
     const runs = names.map(name => {
       const output = new Uint8Array(Math.max(source.length, expected.length)); let fn;
       if (name === 'js' || name === 'wasm' || name === 'scalar') {
-        const selected = name === 'scalar' ? { ...modules, ctrSimd: undefined, inverseSimd: undefined } : modules;
+        const selected = name === 'scalar' ? { ...modules, ctrSimd: undefined, forwardSimd: undefined, inverseSimd: undefined } : modules;
         const context = libraries.lib[mode === 'xts' ? 'createAESXTS' : 'createAES'](f.key,
           { backend: name === 'js' ? 'js' : 'wasm', modules: selected, capacity: options.capacity, gcm: false }); contexts.push(context);
         fn = mode === 'xts' ? () => context[direction](iv, source, output)

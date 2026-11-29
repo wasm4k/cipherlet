@@ -1,6 +1,7 @@
 #include "layout.h"
 
-#define ROUND(a,b,c,d) (TE[(a)&255] ^ TE[256+(((b)>>8)&255)] ^ TE[512+(((c)>>16)&255)] ^ TE[768+((d)>>24)])
+#define WORD(x,shift,base) (*(u32 *)(base + (((x) >> (shift)) & 1020)))
+#define ROUND(a,b,c,d) (WORD((a)<<2,0,512) ^ WORD(b,6,1536) ^ WORD(c,14,2560) ^ WORD(d,22,3584))
 #define LAST(a,b,c,d) (S[(a)&255] | (S[((b)>>8)&255]<<8) | (S[((c)>>16)&255]<<16) | ((u32)S[(d)>>24]<<24))
 #define STEP(r) do { \
   u32 x = ROUND(a,b,c,d) ^ EK[r], y = ROUND(b,c,d,a) ^ EK[(r)+1]; \

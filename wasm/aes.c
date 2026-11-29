@@ -42,7 +42,8 @@ EXPORT("k") void key(u32 nk) {
   }
 }
 
-#define ROUND(a,b,c,d) (TE[(a)&255] ^ TE[256+(((b)>>8)&255)] ^ TE[512+(((c)>>16)&255)] ^ TE[768+((d)>>24)])
+#define WORD(x,shift,base) (*(u32 *)(base + (((x) >> (shift)) & 1020)))
+#define ROUND(a,b,c,d) (WORD((a)<<2,0,512) ^ WORD(b,6,1536) ^ WORD(c,14,2560) ^ WORD(d,22,3584))
 #define LAST(a,b,c,d) (S[(a)&255] | (S[((b)>>8)&255]<<8) | (S[((c)>>16)&255]<<16) | ((u32)S[(d)>>24]<<24))
 
 #define STEP(r) do { \
@@ -89,3 +90,14 @@ EXPORT("w") void wrap(u32 p, u32 n, u32 nr) {
 
 // Keep the complete MAC loop and its chaining words inside the round function.
 EXPORT("m") void mac(u32 p, u32 n, u32 nr) { run(p,n,nr,3); }
+
+// XTS tweak multiplication and whitening, using the reserved mode state.
+EXPORT("x") void whiten(u32 p,u32 n) {
+  u32 *t=(u32 *)HASH, a=t[0],b=t[1],c=t[2],d=t[3];
+  for(u32 end=p+n;p<end;p+=16) {
+    u32 *q=(u32 *)p;
+    q[0]^=a;q[1]^=b;q[2]^=c;q[3]^=d;
+    u32 carry=d>>31;d=(d<<1)|(c>>31);c=(c<<1)|(b>>31);b=(b<<1)|(a>>31);a=(a<<1)^(carry*135);
+  }
+  t[0]=a;t[1]=b;t[2]=c;t[3]=d;
+}

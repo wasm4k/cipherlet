@@ -1,9 +1,10 @@
 // Serial public-operation benchmarks. Use --browser for real Chromium.
 import assert from 'node:assert/strict';
-import { createCipheriv, createDecipheriv } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import lib from '../src/index.js';
 import { fixture } from './cases.mjs';
@@ -22,14 +23,18 @@ const allComparisons = [
   { name: 'jsVsNoble', baseline: 'noble', candidate: 'js' },
   { name: 'wasmVsAwasm', baseline: 'awasm', candidate: 'wasm' },
   { name: 'wasmVsScalar', baseline: 'scalar', candidate: 'wasm' },
-  { name: 'wasmVsNative', baseline: 'native', candidate: 'wasm' }
+  { name: 'wasmVsNative', baseline: 'native', candidate: 'wasm' },
+  { name: 'jsVsNative', baseline: 'native', candidate: 'js' },
+  { name: 'wasmVsSodium', baseline: 'sodium', candidate: 'wasm' },
+  { name: 'jsVsSodium', baseline: 'sodium', candidate: 'js' }
 ];
 const selected = (process.env.BENCH_COMPARE || 'jsVsNoble,wasmVsAwasm').split(',');
 assert(selected.length && selected.every(n => allComparisons.some(c => c.name === n)), 'Unknown comparison');
 const comparisons = allComparisons.filter(c => selected.includes(c.name));
 const names = [...new Set(comparisons.flatMap(c => [c.baseline, c.candidate]))];
-assert(!browserMode || !selected.includes('wasmVsNative'), 'Node crypto is a Node-only oracle');
-assert(!(extended || salsa) || !selected.includes('wasmVsNative'), 'Node has no matching native XChaCha/Salsa API; derived-key or independent-oracle checks are not native timings');
+assert(!browserMode || !names.includes('native'), 'Native OpenSSL timing is Node-only');
+assert(!browserMode || !names.includes('sodium'), 'Native libsodium timing is Node-only');
+assert(!(extended || salsa) || !names.includes('native'), 'Node has no matching native XChaCha/Salsa API; derived-key or independent-oracle checks are not native timings');
 const options = {
   extended, salsa,
   comparisons, samples: Number(process.env.BENCH_SAMPLES || 15), duration: Number(process.env.BENCH_MS || 100),
@@ -48,6 +53,13 @@ if (names.includes('awasm')) {
   entries.awasm = { entry: resolve(process.env.AWASM_NOBLE), backends: { xor: salsa ? 'salsa20' : 'chacha20', aead: salsa ? 'salsa_poly1305' : 'chacha_poly1305' } };
 }
 const references = referenceMetadata(entries), modules = (salsa ? loadSalsaModules : loadChaChaModules)(dir), vectors = {};
+let sodium;
+if (names.includes('sodium')) {
+  assert(process.env.SODIUM_LIBRARY, 'Set SODIUM_LIBRARY to the installed native library');
+  sodium = createRequire(import.meta.url)(resolve(process.env.SODIUM_ADDON || join(dir, 'sodium.node')));
+  references.sodium = { version: sodium.version, sha256: createHash('sha256').update(readFileSync(process.env.SODIUM_LIBRARY)).digest('hex'),
+    api: 'native complete calls with reused caller outputs; N-API argument validation included' };
+}
 for (const size of options.sizes) for (const mode of options.modes) {
   const { key, iv12, iv16, aad, input } = fixture(256, size), iv = Buffer.alloc(16);
   const nonce = extended ? new Uint8Array(24) : salsa ? iv16.subarray(0, 8) : iv12;
@@ -84,6 +96,11 @@ if (!browserMode) {
     if (mode === 'aead' && direction === 'encrypt') chunks.push(cipher.getAuthTag());
     return Buffer.concat(chunks);
   };
+  if (sodium) {
+    const id = ['chacha', 'xchacha', 'salsa', 'xsalsa'].indexOf(algorithm);
+    libraries.sodium = ({ mode, direction, key, iv, aad, source }, output) =>
+      sodium.run(id, mode === 'xor' ? 0 : direction === 'encrypt' ? 1 : 2, key, iv, source, output, aad);
+  }
   results = runChaCha(libraries, specifications, vectors, options); engine = process.version;
 } else {
   assert(process.env.ESBUILD && process.env.PLAYWRIGHT && process.env.CHROMIUM, 'Set browser/bundler tool paths');
@@ -119,8 +136,8 @@ if (!browserMode) {
     results = report.results; engine = report.engine;
   } finally { await browser.close(); server.close(); }
 }
-writeFileSync(join(dir, algorithm + (browserMode ? '-browser-benchmark.json' : '-benchmark.json')), JSON.stringify({ engine, options, references,
-  policy: 'warm public APIs; crypto-4k retains its key; caller outputs where supported; awasm AEAD and native allocate; no workers', results }, null, 2) + '\n');
+writeFileSync(join(dir, algorithm + (browserMode ? '-browser-benchmark.json' : '-benchmark.json')), JSON.stringify({ engine, openssl: names.includes('native') ? process.versions.openssl : undefined, options, references,
+  policy: 'warm public APIs; crypto-4k retains its key; caller outputs where supported; awasm AEAD and OpenSSL allocate; libsodium reuses outputs; no workers', results }, null, 2) + '\n');
 if (process.env.BENCH_GATE === '1' && results.some(row => Object.values(row.comparisons).some(c => !c.stable || c.lower95 <= 1))) process.exitCode = 1;
 if (process.env.BENCH_VARIANT_GATE === '1' && results.filter(row => row.size >= 4096)
   .some(row => !row.comparisons.wasmVsScalar.stable || row.comparisons.wasmVsScalar.lower95 < 1.2)) process.exitCode = 1;

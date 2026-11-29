@@ -55,10 +55,14 @@ export function checkAESModes(lib, modules, vectors) {
     try{call();}catch(error){if(error.message!=='CCM authentication failed')throw error;checks++;return;}
     throw new Error('CCM tamper accepted');
   };
-  for(const variant of ['js','wasm',...(modules.inverseSimd||modules.ctrSimd?['scalar']:[])]) for(const v of vectors) {
+  for(const variant of ['js','wasm',...(modules.inverseSimd||modules.forwardSimd||modules.ctrSimd?['scalar']:[]),
+    ...(modules.forwardSimd?['forward-only']:[]),...(modules.inverseSimd?['inverse-only']:[])]) for(const v of vectors) {
     if(variant==='scalar'&&v.mode!=='xts'&&v.mode!=='ccm')continue;
+    if((variant==='forward-only'||variant==='inverse-only')&&v.mode!=='xts')continue;
     const backend=variant==='js'?'js':'wasm';
-    const selected=variant==='scalar'?{aes:modules.aes,inverse:modules.inverse,ctr:modules.ctr}:modules;
+    const selected=variant==='scalar'?{aes:modules.aes,inverse:modules.inverse,ctr:modules.ctr}:
+      variant==='forward-only'?{aes:modules.aes,inverse:modules.inverse,forwardSimd:modules.forwardSimd}:
+      variant==='inverse-only'?{aes:modules.aes,inverse:modules.inverse,inverseSimd:modules.inverseSimd}:modules;
     const key=new Uint8Array(v.key),input=new Uint8Array(v.input),expected=new Uint8Array(v.cipher);
     const nonce=new Uint8Array(v.nonce||[]),aad=new Uint8Array(v.aad||[]);
     const ctx=(v.mode==='xts'?lib.createAESXTS:lib.createAES)(key,{backend,modules:selected,capacity:Math.max(16,input.length),gcm:false});

@@ -317,6 +317,12 @@ export interface AESXTSModules {
   /** AES inverse rounds and inverse key setup. */
   inverse: Uint8Array;
   /**
+   * Optional forward-simd.wasm for independent forward AES blocks; validates once during setup.
+   * Encrypts complete eight-block batches in bodies of at least 4096 bytes.
+   * Invalid or unsupported bytes select scalar AES; sizes above 4096 bytes are rejected.
+   */
+  forwardSimd?: Uint8Array;
+  /**
    * Optional inverse-simd.wasm shared with CBC; validates once during setup.
    * Invalid or unsupported bytes select scalar AES; sizes above 4096 bytes are rejected.
    * Decrypts complete eight-block batches in bodies of at least 4096 bytes.
@@ -329,7 +335,7 @@ export interface AESXTSOptions {
   backend?: 'auto' | 'wasm' | 'js';
   /** Maximum bytes per storage data unit: 16..16777216, default 65536. Memory stays fixed at 64 KiB. */
   capacity?: number;
-  /** Caller-loaded scalar AES modules and optional inverse accelerator. */
+  /** Caller-loaded scalar AES modules and optional forward/inverse accelerators. */
   modules?: AESXTSModules;
 }
 /**
@@ -340,7 +346,7 @@ export interface AESXTSOptions {
 export interface AESXTS {
   /** Selected execution backend. */
   readonly backend: 'wasm' | 'js';
-  /** Whether SIMD decryption was selected at setup; small data units and tails use scalar AES. */
+  /** Whether SIMD encryption or decryption was selected; small data units and tails use scalar AES. */
   readonly simd: boolean;
   /** Maximum storage data-unit length, bounded by 16 MiB. */
   readonly capacity: number;

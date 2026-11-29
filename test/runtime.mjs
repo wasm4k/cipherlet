@@ -7,7 +7,7 @@ const dir = process.env.CRYPTO4K_BUILD_DIR;
 assert(dir, 'Set CRYPTO4K_BUILD_DIR');
 const salsaModules = loadSalsaModules(dir);
 const modules = loadModules(dir), scalarModules = { ...modules }, chachaModules = loadChaChaModules(dir);
-delete scalarModules.ctrSimd; delete scalarModules.inverseSimd;
+delete scalarModules.ctrSimd; delete scalarModules.inverseSimd; delete scalarModules.forwardSimd;
 let blocked = false, allocations = 0, simdAllowed = true;
 const buffers = [], memories = [];
 const runtimeModules = {};
@@ -17,7 +17,7 @@ function tracked(Constructor) {
       allocations++;
       if (blocked) throw new Error('operation allocated ' + target.name);
       if (target === WebAssembly.Module && !simdAllowed &&
-          (args[0] === modules.ctrSimd || args[0] === modules.inverseSimd || args[0] === chachaModules.chachaSimd || args[0] === salsaModules.salsaSimd)) throw new Error('compiled unsupported SIMD');
+          (args[0] === modules.ctrSimd || args[0] === modules.inverseSimd || args[0] === modules.forwardSimd || args[0] === chachaModules.chachaSimd || args[0] === salsaModules.salsaSimd)) throw new Error('compiled unsupported SIMD');
       const result = new target(...args);
       if (result instanceof ArrayBuffer) buffers.push(result);
       return result;
@@ -176,12 +176,14 @@ for (const backend of ['js', 'wasm']) {
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
   assert.equal(allocations, before, 'new modes allocate no buffers/views');
 }
-if (modules.inverseSimd) for (const variant of ['scalar', 'simd', 'unsupported']) {
+if (modules.inverseSimd || modules.forwardSimd) for (const variant of ['scalar', 'simd', 'unsupported',
+  ...(modules.forwardSimd ? ['forward-only'] : []), ...(modules.inverseSimd ? ['inverse-only'] : [])]) {
   simdAllowed = variant !== 'unsupported';
   const key = new Uint8Array(64).fill(7); key[32] = 8;
   const context = sandbox.exports.createAESXTS(key, { backend: 'wasm',
-    modules: variant === 'scalar' ? scalarModules : modules, capacity: input.length });
-  assert.equal(context.simd, variant === 'simd');
+    modules: variant === 'scalar' ? scalarModules : variant === 'forward-only' ? { ...scalarModules, forwardSimd: modules.forwardSimd } :
+      variant === 'inverse-only' ? { ...scalarModules, inverseSimd: modules.inverseSimd } : modules, capacity: input.length });
+  assert.equal(context.simd, variant === 'simd' || variant === 'forward-only' || variant === 'inverse-only');
   assert.equal(memories[memories.length - 1].buffer.byteLength, 65536);
   const before = allocations, cipher = output.subarray(0, input.length);
   const savedSubarray = Uint8Array.prototype.subarray;
