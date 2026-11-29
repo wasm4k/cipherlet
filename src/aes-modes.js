@@ -3,7 +3,7 @@
 // Additional modes reuse prepared AES tables, round keys and fixed storage.
 /** @internal Attach key wrapping and CCM to an explicitly prepared AES context. */
 module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear, io, crypt, counterAt) {
-  var IV = 9184, HS = 9200, MASK = 9232, S = 9248, COUNTER = 9280, MAC = 9328;
+  var IV = 9184, HS = 9200, MASK = 9232, S = 9248, COUNTER = 9280, MAC = 9328, TAG = 9344;
   function enc(p) { core.r(p, 16, nr, 0, 128); }
   function move(to, from, n) { for (var i = 0; i < n; i++) b[to + i] = b[from + i]; }
   function putBE(p, n, value) { for (var i = n - 1; i >= 0; i--) { b[p + i] = value % 256; value = Math.floor(value / 256); } }
@@ -136,27 +136,31 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear,
     return n + t;
   };
   /**
-   * Decrypt AES-CCM in private storage and authenticate before exposing plaintext.
+   * Decrypt AES-CCM into output while computing its authentication tag.
    * @param {Uint8Array} nonce The encryption nonce, 7..13 bytes.
    * @param {Uint8Array} input Ciphertext followed by the authentication tag.
-   * @param {Uint8Array} output Destination of at least input.length - tagLength/8 bytes.
+   * @param {Uint8Array} output Destination of at least input.length - tagLength/8 bytes. Use only after success.
    * @param {Uint8Array} [aad] Additional bytes matching encryption.
    * @param {number} [tagLength=128] Tag bits matching encryption.
-   * @returns {number} Plaintext length, or -1 on authentication failure with output untouched.
+   * @returns {number} Authenticated plaintext length.
+   * @throws {Error} On authentication failure or a truncated tag. Discard output; it may contain unauthenticated plaintext.
    */
   context.ccmDecrypt = function (nonce, input, output, aad, tagLength) {
     var t = tagBytes(tagLength), n = input.length - t, i, bad = 0, pos, take, bits = (15 - nonce.length) * 8;
     ready(Math.max(0, n), output, Math.max(0, n));
-    if (n < 0) return -1;
+    if (n < 0) throw new Error('CCM authentication failed');
     start(nonce, n, aad, t); move(MAC, IV, 16); counter(nonce); b[IV + 15] = 1; move(COUNTER, IV, 16);
+    // Save the tag before overlapping output or the source memmove can overwrite it.
+    for (i = 0; i < t; i++) b[TAG + i] = input[n + i];
+    if (n > io.size) input = io.source(input, output, n);
     for (pos = 0; pos < n; pos += take) {
       take = Math.min(io.size, n - pos); io.load(input, pos, take); counterAt(pos / 16, bits);
       core.r(DATA, take, nr, 1, bits); move(IV, MAC, 16); mac(take); move(MAC, IV, 16);
+      copyOut(output, take, pos);
     }
     move(IV, MAC, 16); finish();
-    for (i = 0; i < t; i++) bad |= input[n + i] ^ b[HS + i];
-    if (bad) { clear(DATA, Math.min(n, io.size)); return -1; }
-    if (n <= io.size) return copyOut(output, n);
-    move(IV, COUNTER, 16); return crypt(input, output, n, bits, false);
+    for (i = 0; i < t; i++) bad |= b[TAG + i] ^ b[HS + i];
+    if (bad) { clear(DATA, Math.min(n, io.size)); throw new Error('CCM authentication failed'); }
+    return n;
   };
 };

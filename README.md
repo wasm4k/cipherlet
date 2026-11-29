@@ -24,9 +24,9 @@ All inputs and outputs are `Uint8Array`. Encode strings in the caller. Setup cop
 
 AES uses one fixed 64 KiB page with `gcm: false`, or two pages with GCM enabled (the default), independently of `capacity` and SIMD selection. With GCM disabled, omit `modules.ghash`; GCM calls throw. XTS always uses one page. Both backends process large messages through a 53,248-byte in-place window; the JavaScript heap remains a power of two for its handwritten asm.js integer core, which also runs as ordinary ES5. These page limits apply to AES/XTS; ChaCha and Salsa still size their fixed storage by capacity.
 
-The AES layout reserves bytes 0..8703 for lookup tables, 8704..9791 for keys and mode state, and 9792..11711 for shared SIMD key bitplanes. The payload begins at 11712. GCM's 65,536-byte GHASH table occupies page two. Chunked decryption checks GCM authentication or CBC padding before writing output; CCM messages exceeding the window require a second CTR pass after authentication.
+The AES layout reserves bytes 0..8703 for lookup tables, 8704..9791 for keys and mode state, and 9792..11711 for shared SIMD key bitplanes. The payload begins at 11712. GCM's 65,536-byte GHASH table occupies page two. Chunked decryption checks GCM authentication or CBC padding before writing output. CCM decrypts and computes its MAC together, writes each chunk to output, and verifies the tag before returning.
 
-Rebuild all AES binaries with the matching JavaScript layout. The bulk-performance acceptance gate is still open; see the [experiment notes](bench/experiments.md) for the transfer and large-CCM costs.
+Rebuild all AES binaries with the matching JavaScript layout. The bulk-performance acceptance gate is still open; see the [experiment notes](bench/experiments.md) for the chunk-transfer costs.
 
 CTR uses a 16-byte counter and an optional counter width of 1–128 bits. CBC uses a 16-byte IV and PKCS#7 padding. GCM accepts additional authenticated data and WebCrypto tag lengths, with 128-bit tags by default. See [the typed API](src/index.d.ts) for output sizes and error behavior. Keys, counters, nonces and IVs remain unchanged unless aliased by output.
 
@@ -59,7 +59,13 @@ nonempty input. Both are bounded by `aes.wrapCapacity = min(capacity, 53240)`;
 wrapped inputs are at most 53,248 bytes. Unwrap destinations reserve ciphertext length minus eight;
 the returned length excludes KWP padding. CCM accepts 7..13-byte nonces and
 32..128-bit tags in increments of 16 bits; ciphertext is followed by its tag.
-All integrity failures return -1 and leave caller output untouched.
+KW/KWP integrity failures return -1 and leave caller output untouched.
+`ccmDecrypt` returns the plaintext length on success and throws on authentication
+failure, including a truncated tag. Use its output only after the call succeeds;
+on failure, discard the output, which may contain unauthenticated plaintext.
+This follows the caller-discard policy of [OpenSSL's AEAD interface](https://docs.openssl.org/3.0/man3/EVP_EncryptInit/#aead-interface).
+CCM uses one decryption pass with fixed working memory; failed output is neither
+restored nor cleared.
 
 `createAESXTS(key, options)` is a separate storage cipher using
 `modules: { aes, inverse, inverseSimd? }`. Optional `inverseSimd` reuses CBC's

@@ -51,10 +51,14 @@ export function aesModeVectors() {
 export function checkAESModes(lib, modules, vectors) {
   let checks=0;
   const equal=(a,b,label)=>{if(a.length!==b.length||!a.every((x,i)=>x===b[i]))throw new Error(label);checks++;};
-  for(const variant of ['js','wasm',...(modules.inverseSimd?['scalar']:[])]) for(const v of vectors) {
-    if(variant==='scalar'&&v.mode!=='xts')continue;
+  const rejectCCM=call=>{
+    try{call();}catch(error){if(error.message!=='CCM authentication failed')throw error;checks++;return;}
+    throw new Error('CCM tamper accepted');
+  };
+  for(const variant of ['js','wasm',...(modules.inverseSimd||modules.ctrSimd?['scalar']:[])]) for(const v of vectors) {
+    if(variant==='scalar'&&v.mode!=='xts'&&v.mode!=='ccm')continue;
     const backend=variant==='js'?'js':'wasm';
-    const selected=variant==='scalar'?{aes:modules.aes,inverse:modules.inverse}:modules;
+    const selected=variant==='scalar'?{aes:modules.aes,inverse:modules.inverse,ctr:modules.ctr}:modules;
     const key=new Uint8Array(v.key),input=new Uint8Array(v.input),expected=new Uint8Array(v.cipher);
     const nonce=new Uint8Array(v.nonce||[]),aad=new Uint8Array(v.aad||[]);
     const ctx=(v.mode==='xts'?lib.createAESXTS:lib.createAES)(key,{backend,modules:selected,capacity:Math.max(16,input.length),gcm:false});
@@ -68,17 +72,37 @@ export function checkAESModes(lib, modules, vectors) {
     if(decrypt(expected,plain)!==input.length)throw new Error(v.mode+' plaintext length');
     equal(plain.subarray(0,input.length),input,v.mode+' decrypt');equal(plain.subarray(input.length),new Uint8Array(plain.length-input.length).fill(91),'plaintext suffix');
     if(v.mode!=='xts') {
-      for(const at of [0,expected.length-1]) {
-        expected[at]^=128;plain.fill(91);if(decrypt(expected,plain)!==-1)throw new Error('tamper accepted');
-        equal(plain,new Uint8Array(plain.length).fill(91),'failed authentication output');expected[at]^=128;
+      for(const at of [0,...(expected.length>53248?[53248]:[]),expected.length-1]) {
+        expected[at]^=128;plain.fill(91);
+        if(v.mode==='ccm') {
+          rejectCCM(()=>decrypt(expected,plain));
+          equal(plain.subarray(input.length),new Uint8Array(plain.length-input.length).fill(91),'failed CCM output suffix');
+        } else {
+          if(decrypt(expected,plain)!==-1)throw new Error('tamper accepted');
+          equal(plain,new Uint8Array(plain.length).fill(91),'failed authentication output');
+        }
+        expected[at]^=128;
       }
     }
-    for(const shift of [-7,0,9]) {
-      const buf=new Uint8Array(csize+96),start=24,end=start+shift;
+    if(v.mode==='ccm') {
+      rejectCCM(()=>decrypt(expected.subarray(0,v.tagLength/8-1),plain));
+      rejectCCM(()=>decrypt(expected.subarray(0,expected.length-1),plain));
+      nonce[0]^=1;rejectCCM(()=>decrypt(expected,plain));nonce[0]^=1;
+      if(aad.length){aad[0]^=1;rejectCCM(()=>decrypt(expected,plain));aad[0]^=1;}
+      else rejectCCM(()=>ctx.ccmDecrypt(nonce,expected,plain,new Uint8Array([1]),v.tagLength));
+    }
+    for(const shift of [-7,0,9,...(v.mode==='ccm'&&input.length>53248?[-53249,53249]:[])]) {
+      const buf=new Uint8Array(csize+Math.abs(shift)+96),start=24+Math.max(0,-shift),end=start+shift;
       const source=buf.subarray(start,start+input.length),target=buf.subarray(end,end+csize);source.set(input);
       encrypt(source,target);equal(target,expected,'encrypt overlap');
       const dest=buf.subarray(start,start+csize);if(decrypt(target,dest)!==input.length)throw new Error('overlap length');
       equal(dest.subarray(0,input.length),input,'decrypt overlap');
+      if(v.mode==='ccm') {
+        target.set(expected);target[csize-1]^=128;
+        rejectCCM(()=>decrypt(target,dest));
+        target.set(expected);if(decrypt(target,dest)!==input.length)throw new Error('CCM reuse length');
+        equal(dest.subarray(0,input.length),input,'CCM reuse after overlapping failure');
+      }
     }
     // Operations after failed authentication and overlapping output must still work.
     encrypt(input,out);equal(out.subarray(0,csize),expected,'reuse');
@@ -89,6 +113,13 @@ export function checkAESModes(lib, modules, vectors) {
       if(v.mode==='xts')ctx.encrypt(aliasNonce,input,aliasBuffer);
       else ctx.ccmEncrypt(aliasNonce,input,aliasBuffer,aad,v.tagLength);
       equal(aliasBuffer.subarray(0,csize),expected,'nonce/output overlap');equal(nonce,saved,'unchanged nonce');
+      if(v.mode==='ccm') {
+        aliasNonce.set(nonce);ctx.ccmDecrypt(aliasNonce,expected,aliasBuffer,aad,v.tagLength);
+        equal(aliasBuffer.subarray(0,input.length),input,'CCM decrypt nonce/output overlap');
+        const aadBuffer=new Uint8Array(Math.max(aad.length,input.length)),aliasAAD=aadBuffer.subarray(0,aad.length);
+        aliasAAD.set(aad);ctx.ccmDecrypt(nonce,expected,aadBuffer,aliasAAD,v.tagLength);
+        equal(aadBuffer.subarray(0,input.length),input,'CCM decrypt AAD/output overlap');
+      }
     }
     ctx.destroy();ctx.destroy();let rejected=false;try{encrypt(input,out);}catch(e){rejected=true;}if(!rejected)throw new Error('destroy');checks++;
   }

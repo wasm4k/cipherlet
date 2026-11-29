@@ -142,7 +142,7 @@ for (const backend of ['js', 'wasm']) {
     aes.kwWrap(kwInput, output); assert.equal(aes.kwUnwrap(kwOut, plain), 24);
     aes.kwpWrap(kwInput, output); assert.equal(aes.kwpUnwrap(kwOut, plain), 24);
     aes.ccmEncrypt(nonce12, input, output, aad); assert.equal(aes.ccmDecrypt(nonce12, ccmOut, plain, aad), input.length);
-    output[0] ^= 1; assert.equal(aes.ccmDecrypt(nonce12, ccmOut, plain, aad), -1);
+    output[0] ^= 1; assert.throws(() => aes.ccmDecrypt(nonce12, ccmOut, plain, aad), /CCM authentication failed/);
     xts.encrypt(iv, input, output); xts.decrypt(iv, streamOut, plain); assert.deepEqual(plain.slice(0, input.length), input);
     salsa.xor(nonce8, input, output); salsa.xor(nonce8, streamOut, plain); assert.deepEqual(plain.slice(0, input.length), input);
     xsalsa.encrypt(nonce24, input, output); assert.equal(xsalsa.decrypt(nonce24, secretboxOut, plain), input.length);
