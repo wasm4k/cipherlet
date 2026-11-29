@@ -22,6 +22,7 @@ assert(dir, 'Set CRYPTO4K_BUILD_DIR');
 const allComparisons = [
   { name: 'jsVsNoble', baseline: 'noble', candidate: 'js' },
   { name: 'wasmVsAwasm', baseline: 'awasm', candidate: 'wasm' },
+  { name: 'scalarVsAwasm', baseline: 'awasm', candidate: 'scalar' },
   { name: 'wasmVsScalar', baseline: 'scalar', candidate: 'wasm' },
   { name: 'wasmVsNative', baseline: 'native', candidate: 'wasm' },
   { name: 'jsVsNative', baseline: 'native', candidate: 'js' },

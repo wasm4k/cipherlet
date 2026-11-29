@@ -23,6 +23,7 @@ EXPORT("r") void stream(u32 p,u32 n,u32 low,u32 high) {
     v128_t k8=ADD(wasm_i32x4_splat(low),wasm_i32x4_const(0,1,2,3));
     v128_t k9=wasm_i32x4_sub(wasm_i32x4_splat(high),wasm_u32x4_lt(k8,wasm_i32x4_splat(low)));
     v128_t x0=k0,x1=k1,x2=k2,x3=k3,x4=k4,x5=k5,x6=k6,x7=k7,x8=k8,x9=k9,x10=k10,x11=k11,x12=k12,x13=k13,x14=k14,x15=k15;
+    #pragma clang loop unroll_count(2)
     for(u32 i=0;i<10;i++) {
       QR(x0,x4,x8,x12); QR(x5,x9,x13,x1); QR(x10,x14,x2,x6); QR(x15,x3,x7,x11);
       QR(x0,x1,x2,x3); QR(x5,x6,x7,x4); QR(x10,x11,x8,x9); QR(x15,x12,x13,x14);

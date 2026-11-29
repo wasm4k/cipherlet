@@ -13,7 +13,8 @@ export function selectComparisons(include) {
     { name: 'jsVsStablelib', baseline: 'stablelib', candidate: 'js' },
     { name: 'wasmVsStablelib', baseline: 'stablelib', candidate: 'wasm' },
     { name: 'wasmVsNative', baseline: 'native', candidate: 'wasm' },
-    { name: 'jsVsNative', baseline: 'native', candidate: 'js' }
+    { name: 'jsVsNative', baseline: 'native', candidate: 'js' },
+    { name: 'scalarVsAwasm', baseline: 'awasm', candidate: 'scalar' }
   ];
   if (include?.some(name => !all.some(c => c.name === name))) throw new Error('Unknown comparison');
   return include ? all.filter(c => include.includes(c.name)) : all.slice(0, 3);

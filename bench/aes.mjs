@@ -28,7 +28,7 @@ libraries.native = ({ mode, direction, key, iv, aad, source }) => {
   return Buffer.concat(parts);
 };
 const modules = loadModules(dir), scalarModules = { ...modules };
-delete scalarModules.ctrSimd; delete scalarModules.inverseSimd;
+delete scalarModules.ctrSimd; delete scalarModules.inverseSimd; delete scalarModules.forwardSimd;
 const samples = Number(process.env.BENCH_SAMPLES || 15), duration = Number(process.env.BENCH_MS || 100);
 const sizes = (process.env.BENCH_SIZES || '16,1024,16384,65536,1048576').split(',').map(Number);
 const capacity = Number(process.env.BENCH_CAPACITY || Math.max(...sizes));
@@ -74,7 +74,7 @@ const report = { engine: process.version, openssl: names.includes('native') ? pr
   references: referenceMetadata(entries), policy: 'warm public APIs; crypto-4k and StableLib retain keys; awasm clone retains key/IV/AAD; native includes setup and output allocation; caller outputs where supported; complete streaming calls; no workers', results };
 writeFileSync(resolve(dir, 'benchmark.json'), JSON.stringify(report, null, 2) + '\n');
 for (const ctx of Object.values(contexts)) ctx.destroy();
-if (process.env.BENCH_GATE === '1' && results.some(r => ['jsVsNoble', 'wasmVsAwasm'].some(k => !r.comparisons[k]?.stable || r.comparisons[k].lower95 <= 1))) process.exitCode = 1;
+if (process.env.BENCH_GATE === '1' && results.some(r => Object.values(r.comparisons).some(c => !c.stable || c.lower95 <= 1))) process.exitCode = 1;
 if (process.env.BENCH_VARIANT_GATE === '1') {
   const accelerated = results.filter(r => r.size >= 4096 && (r.mode !== 'cbc' || (modules.inverseSimd && r.direction === 'decrypt')));
   assert(accelerated.length, 'The variant gate needs bulk CTR/GCM or accelerated CBC decryption cases');

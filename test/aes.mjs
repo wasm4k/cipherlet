@@ -6,7 +6,7 @@ import { loadModules } from '../tools/modules.mjs';
 const directory = process.env.CRYPTO4K_BUILD_DIR;
 assert(directory, 'Set CRYPTO4K_BUILD_DIR to the audited build directory');
 const modules = loadModules(directory), scalarModules = { ...modules };
-delete scalarModules.ctrSimd; delete scalarModules.inverseSimd;
+delete scalarModules.ctrSimd; delete scalarModules.inverseSimd; delete scalarModules.forwardSimd;
 const { createAES } = lib;
 const hex = s => new Uint8Array(Buffer.from(s, 'hex'));
 let seed = 0x19ac04, checks = 0;
@@ -92,7 +92,9 @@ for (const variant of ['js', 'scalar', ...(modules.ctrSimd ? ['simd'] : [])]) {
       }
       equal(input, original, 'input unchanged'); equal(iv, ivCopy, 'IV unchanged');
     }
-    for (const bits of [1, 2, 7, 8, 9, 31, 32, 33, 63, 64, 65, 95, 96, 127, 128]) {
+    // Cached first-round terms must refresh whenever a higher counter word
+    // changes; narrow counters must preserve every possible prefix width.
+    for (let bits = 1; bits <= 128; bits++) {
       const input = bytes(bits === 1 ? 32 : 49), iv = new Uint8Array(16).fill(255), out = bytes(input.length);
       iv[0] = 0xa9;
       c.ctr(iv, input, out, bits); equal(out, nativeCTR(key, iv, input, bits), `CTR wrap ${bits}`);
@@ -107,7 +109,10 @@ for (const variant of ['js', 'scalar', ...(modules.ctrSimd ? ['simd'] : [])]) {
         iv[12] = 0x12; iv[15] = alignment;
         c.ctr(iv, input, out); equal(out, native('ctr', key, iv, input), 'SIMD batch edges');
       }
-      // Exact exhaustion, carry past the low word, and widths routed to scalar.
+    }
+    if (variant !== 'js') {
+      // Exercise both the scalar cache refresh and SIMD-to-scalar dispatch.
+      // Exact exhaustion, carry past the low word, and narrow counter fields.
       for (const bits of [8, 31, 32, 33, 64, 128]) for (const low of [0xfffffeff, 0xffffff00, 0xffffff01, 0xfffffff9]) {
         const iv = bytes(16), input = bytes(4096), out = bytes(4096);
         new DataView(iv.buffer, iv.byteOffset, iv.byteLength).setUint32(12, low);

@@ -15,6 +15,7 @@ assert(dir,'Set CRYPTO4K_BUILD_DIR');
 const modes=(process.env.BENCH_MODES||'kw,kwp').split(',');
 assert(modes.every(m=>['kw','kwp','ccm','xts'].includes(m)));
 const all=[{name:'jsVsNoble',baseline:'noble',candidate:'js'}, {name:'wasmVsAwasm',baseline:'awasm',candidate:'wasm'},
+  {name:'scalarVsAwasm',baseline:'awasm',candidate:'scalar'}, {name:'scalarVsNative',baseline:'native',candidate:'scalar'},
   {name:'wasmVsScalar',baseline:'scalar',candidate:'wasm'},
   {name:'wasmVsNative',baseline:'native',candidate:'wasm'}, {name:'jsVsNative',baseline:'native',candidate:'js'}];
 const select=(process.env.BENCH_COMPARE||(modes.some(m=>m==='ccm'||m==='xts')?'wasmVsNative':'jsVsNoble,wasmVsAwasm')).split(',');

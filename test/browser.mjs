@@ -40,7 +40,7 @@ try {
   const report = await page.evaluate(async serialized => {
     const { binaries, aes192, chacha, xchacha, salsa, aesModes } = JSON.parse(serialized);
     const modules = Object.fromEntries(Object.entries(binaries).map(([k, v]) => [k, new Uint8Array(v)]));
-    const scalarModules = { ...modules }; delete scalarModules.ctrSimd; delete scalarModules.inverseSimd;
+    const scalarModules = { ...modules }; delete scalarModules.ctrSimd; delete scalarModules.inverseSimd; delete scalarModules.forwardSimd;
     const equal = (a, b) => { if (a.length !== b.length || !a.every((x, i) => x === b[i])) throw new Error('ciphertext mismatch'); };
     let checks = 0;
     // Fail if crypto setup or cipher calls touch any asynchronous API.

@@ -7,7 +7,7 @@ No benchmark dependency is part of the library runtime.
 | Reference | Selection in `BENCH_COMPARE` | API and setup |
 | --- | --- | --- |
 | [noble-ciphers](https://github.com/paulmillr/noble-ciphers) | `jsVsNoble` | Public CTR/CBC outputs reused; GCM allocates; key expansion per call. |
-| [awasm-noble](https://github.com/paulmillr/awasm-noble) | `wasmVsAwasm` | Compiled single-thread Wasm; public outputs where supported; key expansion per call. |
+| [awasm-noble](https://github.com/paulmillr/awasm-noble) | `wasmVsAwasm`, `scalarVsAwasm` | Compiled single-thread Wasm; public outputs where supported; key expansion per call. |
 | awasm streaming | `wasmVsAwasmStream` | Complete `create/update/finish` operation with reused destination; includes stream allocation and final padding/tag. |
 | awasm prepared stream | `wasmVsAwasmClone` | Public `clone/update/finish` from prepared state; excludes key/AAD setup but includes clone allocation. |
 | awasm JS backend | `jsVsAwasmJs` | Generated JS reference using the same one-shot API; benchmark-only, never used by our handwritten fallback. |
@@ -21,6 +21,14 @@ the `node_modules/@stablelib` directory containing `aes`, `ctr`, and `gcm`.
 The adapters were checked with noble-ciphers 2.4.0, awasm-noble 0.1.4,
 asmCrypto 2.3.2, and StableLib 2.0.1. Reports record installed versions and
 entry hashes. The defaults remain noble, awasm, and the scalar/SIMD comparison.
+`scalarVsAwasm` removes all our optional SIMD modules during setup; it works for
+AES, ChaCha/XChaCha, Salsa/XSalsa and key wrapping in Node and Chromium.
+`wasmVsAwasm` uses the modules available in the build manifest. Keep each pair
+in a separate run. The awasm reference stays unchanged in both comparisons.
+The inspected awasm-noble 0.1.4 binaries use SIMD for GCM and the ChaCha/Salsa
+families, but scalar instructions for CTR/CBC. Thus `scalarVsAwasm` describes
+our selected backend, not a scalar-only reference. Recheck the reference binaries
+when changing their version or build; reports retain their hashes.
 Load asmCrypto's published module unchanged in the browser: bundling it with
 esbuild strips `"use asm"` and disables its intended optimization path.
 
@@ -144,6 +152,8 @@ per-message setup and allocation; correctness vectors also run in the browser.
 Use `BENCH_MODES=xts BENCH_COMPARE=wasmVsScalar` to compare both XTS accelerators
 with scalar XTS, including in Chromium. `forward-simd.wasm` accelerates encryption;
 `inverse-simd.wasm` accelerates decryption. Both are optional and independent.
+CCM/XTS have no matching awasm API; `scalarVsNative` compares their scalar
+implementation with Node/OpenSSL, using the same policy as `wasmVsNative`.
 `BENCH_KEY_BITS=128` or `256` selects each half of the XTS key.
 `BENCH_VARIANT_GATE=1` requires stable lower confidence bounds of at least 1.2
 for the selected cases of at least 4 KiB. Include smaller sizes separately to
