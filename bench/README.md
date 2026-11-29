@@ -137,6 +137,13 @@ linear-memory stack. Distinguish warmup deoptimizations from recurring cipher
 deoptimizations. Keep code dumps and CPU profiles in scratch; confirm changes
 with tracing disabled and paired public-operation comparisons in both engines.
 
+`node bench/profile-report.mjs profile.cpuprofile` summarizes exclusive,
+time-weighted samples by function and separates Wasm, JavaScript transfers,
+boundary calls, GC and other engine samples. Transfer grouping uses the original
+`buffer.js` URL; bundled browser profiles need their function names/source
+locations inspected instead. Unattributed engine samples remain separate.
+Sample percentages locate costs; they do not establish a throughput gain.
+
 `BENCH_CIPHER=salsa` or `xsalsa` uses the same stream harness with the Salsa
 references (`NOBLE_SALSA` optionally overrides noble's entry). Raw Salsa uses
 `xor` only; XSalsa also supports `aead` for secretbox. Noble secretbox requires

@@ -1,7 +1,7 @@
 'use strict';
 
 // Fixed in-place windows with preallocated output views and unaligned input copies.
-/** @internal Prepare fixed views and allocation-free transfers. */
+/** @internal Prepare fixed windows and transfers without new data buffers. */
 module.exports = function (buffer, capacity, DATA, size) {
   var b = new Uint8Array(buffer), w = new Uint32Array(buffer), chunks = [], i;
   var limit = Math.min(size + 16, buffer.byteLength - DATA);
@@ -9,6 +9,8 @@ module.exports = function (buffer, capacity, DATA, size) {
   for (i = 0; i + 4096 <= size; i += 4096) chunks.push(new Uint8Array(buffer, DATA + i, 4096));
   function load(input, pos, n) {
     if (pos === 0 && input.length <= limit) { b.set(input, DATA); return; }
+    // A temporary view shares the caller's buffer and enables the native bulk copy.
+    if (n >= 256) { b.set(input.subarray(pos, pos + n), DATA); return; }
     var j = 0, p = 0, q = 0, end = 0;
     // AAD/IVs can exceed the message capacity; preserve wide external offsets.
     if (pos > 2147483647 - n) {

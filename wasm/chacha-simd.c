@@ -5,10 +5,12 @@
 #define ADD wasm_i32x4_add
 #define XOR wasm_v128_xor
 #define R16(x) wasm_i8x16_shuffle(x,x,2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13)
-#define R8(x) wasm_i8x16_shuffle(x,x,3,0,1,2,7,4,5,6,11,8,9,10,15,12,13,14)
+// A constant swizzle lets V8 reuse the byte-rotate mask across quarter rounds.
+#define R8(x) wasm_i8x16_swizzle(x,mask8)
 #define ROL(x,n) wasm_v128_or(wasm_i32x4_shl(x,n),wasm_u32x4_shr(x,32-n))
 #define VQR(a,b,c,d) do { a=ADD(a,b); d=R16(XOR(d,a)); c=ADD(c,d); b=ROL(XOR(b,c),12); a=ADD(a,b); d=R8(XOR(d,a)); c=ADD(c,d); b=ROL(XOR(b,c),7); } while(0)
 static void small(u32 p,u32 n,u32 counter) {
+  v128_t mask8=wasm_i8x16_const(3,0,1,2,7,4,5,6,11,8,9,10,15,12,13,14);
   v128_t k0=wasm_v128_load(KEY),k1=wasm_v128_load((const void *)16);
   v128_t sigma=wasm_i32x4_const(0x61707865,0x3320646e,0x79622d32,0x6b206574);
   v128_t nonce=wasm_i32x4_make(0,NONCE[0],NONCE[1],NONCE[2]);
@@ -36,6 +38,7 @@ static inline __attribute__((always_inline)) void transpose(u32 p,v128_t a,v128_
   wasm_v128_store((void*)(p+192),XOR(wasm_v128_load((void*)(p+192)),wasm_i32x4_shuffle(w,x,2,3,6,7)));
 }
 EXPORT("r") void stream(u32 p,u32 n,u32 counter) {
+  v128_t mask8=wasm_i8x16_const(3,0,1,2,7,4,5,6,11,8,9,10,15,12,13,14);
   v128_t k0=wasm_i32x4_splat(0x61707865);
   v128_t k1=wasm_i32x4_splat(0x3320646e);
   v128_t k2=wasm_i32x4_splat(0x79622d32);

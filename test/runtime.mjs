@@ -8,12 +8,24 @@ assert(dir, 'Set CRYPTO4K_BUILD_DIR');
 const salsaModules = loadSalsaModules(dir);
 const modules = loadModules(dir), scalarModules = { ...modules }, chachaModules = loadChaChaModules(dir);
 delete scalarModules.ctrSimd; delete scalarModules.inverseSimd; delete scalarModules.forwardSimd;
-let blocked = false, allocations = 0, simdAllowed = true;
+let blocked = false, allocations = 0, windowViews = 0, simdAllowed = true;
 const buffers = [], memories = [];
 const runtimeModules = {};
+const nativeSubarray = Uint8Array.prototype.subarray;
+function checkWindowView(source, view) {
+  assert.equal(view.buffer, source.buffer, 'temporary views share the existing data buffer');
+  assert(view.byteLength <= 65536, 'temporary input views fit a bounded window');
+  windowViews++;
+  return view;
+}
+function windowSubarray(start, end) {
+  return checkWindowView(this, nativeSubarray.call(this, start, end));
+}
 function tracked(Constructor) {
   return new Proxy(Constructor, {
     construct(target, args) {
+      if (blocked && (target === Uint8Array || target === Uint16Array || target === Uint32Array) && args[0] instanceof ArrayBuffer)
+        return checkWindowView({ buffer: args[0] }, new target(...args));
       allocations++;
       if (blocked) throw new Error('operation allocated ' + target.name);
       if (target === WebAssembly.Module && !simdAllowed &&
@@ -67,7 +79,7 @@ for (const variant of ['scalar', 'js', ...(modules.ctrSimd ? ['simd', 'unsupport
   assert.equal((backend === 'wasm' ? memories[memories.length - 1].buffer : buffers[buffers.length - 1]).byteLength, 131072);
   const before = allocations, cbc = output.subarray(0, 65552), ctr = output.subarray(0, input.length);
   const savedSubarray = Uint8Array.prototype.subarray;
-  Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };
+  Uint8Array.prototype.subarray = windowSubarray;
   blocked = true;
   try {
     context.ctr(iv, input, output); context.ctr(iv, ctr, plain);
@@ -76,7 +88,7 @@ for (const variant of ['scalar', 'js', ...(modules.ctrSimd ? ['simd', 'unsupport
     context.gcmEncrypt(iv, input, output, aad); assert.equal(context.gcmDecrypt(iv, output, plain, aad), input.length);
     context.destroy();
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
-  assert.equal(allocations, before, 'no constructor calls during operations or destruction');
+  assert.equal(allocations, before, 'no data buffers or runtime setup during operations or destruction');
 }
 // Disabling GCM needs no GHASH binary and pins memory to one page, at any capacity.
 for (const backend of ['js', 'wasm']) for (const capacity of [16, 1048576]) {
@@ -90,7 +102,7 @@ for (const backend of ['js', 'wasm']) for (const capacity of [16, 1048576]) {
   const source = input.subarray(0, Math.min(capacity, input.length));
   const cbc = output.subarray(0, source.length + 16), nonce = new Uint8Array(12);
   const before = allocations, savedSubarray = Uint8Array.prototype.subarray;
-  Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };
+  Uint8Array.prototype.subarray = windowSubarray;
   blocked = true;
   try {
     context.ctr(iv, source, output);
@@ -112,7 +124,7 @@ for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true
   assert.equal((backend === 'wasm' ? memories[memories.length - 1].buffer : buffers[buffers.length - 1]).byteLength, 65536);
   const before = allocations, cipher = output.subarray(0, input.length);
   const savedSubarray = Uint8Array.prototype.subarray;
-  Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };
+  Uint8Array.prototype.subarray = windowSubarray;
   blocked = true;
   try {
     context.xor(nonce, input, output); context.xor(nonce, cipher, plain);
@@ -123,7 +135,7 @@ for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true
     assert.equal(context.decrypt(nonce, output, plain, aad), -1);
     context.destroy();
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
-  assert.equal(allocations, before, 'ChaCha/XChaCha calls allocate no buffers/views');
+  assert.equal(allocations, before, 'ChaCha/XChaCha calls allocate no data buffers');
 }
 for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true]) for (const variant of ['js', 'scalar', ...(salsaModules.salsaSimd ? ['simd', 'unsupported'] : [])]) {
   simdAllowed = variant !== 'unsupported';
@@ -135,7 +147,7 @@ for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true
   const input = new Uint8Array(capacity).fill(9), output = new Uint8Array(capacity + (extended ? 16 : 0)), plain = new Uint8Array(capacity);
   const nonce = new Uint8Array(extended ? 24 : 8), cipher = output.subarray(0, capacity);
   const before = allocations, savedSubarray = Uint8Array.prototype.subarray;
-  Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };
+  Uint8Array.prototype.subarray = windowSubarray;
   blocked = true;
   try {
     context.xor(nonce, input, output); context.xor(nonce, cipher, plain); assert.deepEqual(plain, input);
@@ -146,7 +158,7 @@ for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true
     }
     context.destroy();
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
-  assert.equal(allocations, before, 'Salsa/XSalsa calls allocate no buffers/views');
+  assert.equal(allocations, before, 'Salsa/XSalsa calls allocate no data buffers');
 }
 simdAllowed = true;
 for (const backend of ['js', 'wasm']) {
@@ -160,7 +172,7 @@ for (const backend of ['js', 'wasm']) {
   const kwInput = input.subarray(0, 24), kwOut = output.subarray(0, 32), ccmOut = output.subarray(0, input.length + 16);
   const streamOut = output.subarray(0, input.length), secretboxOut = output.subarray(0, input.length + 16);
   const before = allocations, savedSubarray = Uint8Array.prototype.subarray;
-  Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };
+  Uint8Array.prototype.subarray = windowSubarray;
   blocked = true;
   try {
     aes.kwWrap(kwInput, output); assert.equal(aes.kwUnwrap(kwOut, plain), 24);
@@ -174,7 +186,7 @@ for (const backend of ['js', 'wasm']) {
     output[0] ^= 1; assert.equal(xsalsa.decrypt(nonce24, secretboxOut, plain), -1);
     aes.destroy(); xts.destroy(); salsa.destroy(); xsalsa.destroy();
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
-  assert.equal(allocations, before, 'new modes allocate no buffers/views');
+  assert.equal(allocations, before, 'new modes allocate no data buffers');
 }
 if (modules.inverseSimd || modules.forwardSimd) for (const variant of ['scalar', 'simd', 'unsupported',
   ...(modules.forwardSimd ? ['forward-only'] : []), ...(modules.inverseSimd ? ['inverse-only'] : [])]) {
@@ -187,13 +199,13 @@ if (modules.inverseSimd || modules.forwardSimd) for (const variant of ['scalar',
   assert.equal(memories[memories.length - 1].buffer.byteLength, 65536);
   const before = allocations, cipher = output.subarray(0, input.length);
   const savedSubarray = Uint8Array.prototype.subarray;
-  Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };
+  Uint8Array.prototype.subarray = windowSubarray;
   blocked = true;
   try {
     context.encrypt(iv, input, output); context.decrypt(iv, cipher, plain);
     assert.deepEqual(plain.slice(0, input.length), input); context.destroy();
   } finally { blocked = false; simdAllowed = true; Uint8Array.prototype.subarray = savedSubarray; }
-  assert.equal(allocations, before, 'XTS accelerators and fallbacks allocate no buffers/views');
+  assert.equal(allocations, before, 'XTS accelerators and fallbacks allocate no data buffers');
 }
 if (salsaModules.salsaSimd) {
   simdAllowed = false;
@@ -230,4 +242,5 @@ for (const memory of memories) {
   assert(new Uint8Array(memory.buffer).every(x => x === 0), 'destroy erases Wasm state');
 }
 for (const buffer of buffers) assert(new Uint8Array(buffer).every(x => x === 0), 'destroy erases JS state');
-console.log('Runtime: no implicit setup, no per-call buffers/views, fixed memory and full erasure passed');
+assert(windowViews > 0, 'large inputs exercised temporary views');
+console.log('Runtime: no implicit setup or per-call data buffers, shared bounded views, fixed memory and full erasure passed');

@@ -14,10 +14,11 @@ EXPORT("u") void auth_update(u32 p, u32 n) {
   u64 s1=r1*5, s2=r2*5, s3=r3*5, s4=r4*5;
   u32 h0=H[0], h1=H[1], h2=H[2], h3=H[3], h4=H[4];
   for (u32 end=p+n; p<end; p+=16) {
-    const u32 *m=(const u32 *)p;
-    h0+=m[0]&0x3ffffff; h1+=((m[0]>>26)|(m[1]<<6))&0x3ffffff;
-    h2+=((m[1]>>20)|(m[2]<<12))&0x3ffffff;
-    h3+=((m[2]>>14)|(m[3]<<18))&0x3ffffff; h4+=(m[3]>>8)
+    // Two full-width loads avoid stitching adjacent 32-bit words for each limb.
+    u64 lo=*(const u64*)p,hi=*(const u64*)(p+8);
+    h0+=(u32)lo&0x3ffffff;h1+=(u32)(lo>>26)&0x3ffffff;
+    h2+=(u32)((lo>>52)|(hi<<12))&0x3ffffff;
+    h3+=(u32)(hi>>14)&0x3ffffff;h4+=(u32)(hi>>40)
 #ifdef POLY_PARTIAL
       | (end-p >= 16 ? (1u<<24) : 0);
 #else

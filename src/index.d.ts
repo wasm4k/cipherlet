@@ -36,7 +36,8 @@ export interface AESOptions {
 }
 
 /**
- * Reusable key context. Calls are synchronous and allocate no buffers or views.
+ * Reusable key context. Calls are synchronous and allocate no data buffers.
+ * Chunked copies may create temporary views of the caller's input buffer.
  * Inputs must be Uint8Array values. Inputs are unchanged unless aliased by output.
  * Any overlap between external inputs and outputs is supported; output suffixes are untouched.
  * Nonce uniqueness and CBC IV unpredictability are the caller's responsibility.
@@ -124,7 +125,7 @@ export interface AES {
 /**
  * Explicitly prepare an AES-128/192/256 key using a 16/24/32-byte Uint8Array.
  * Copies the key, allocates one page (gcm:false) or two pages, builds tables and initializes synchronously.
- * Messages larger than the private processing window are processed in chunks without per-call allocation.
+ * Messages larger than the private window use bounded chunks and temporary input views, with no new data buffers.
  * There is no automatic I/O, asynchronous initialization, worker, pool or implicit crypto setup.
  */
 export function createAES(key: Uint8Array, options?: AESOptions): AES;
@@ -153,8 +154,8 @@ export interface ChaCha20Options {
 
 /**
  * Reusable IETF ChaCha20 context with RFC 8439 ChaCha20-Poly1305 AEAD.
- * All calls are synchronous with no buffer/view allocations. Uint8Array inputs
- * may overlap outputs arbitrarily; output suffixes are untouched.
+ * All calls are synchronous and allocate no data buffers; temporary input views are allowed.
+ * Uint8Array inputs may overlap outputs arbitrarily; output suffixes are untouched.
  * Nonces are always 12 bytes. The caller must ensure nonce uniqueness per key.
  * Do not reuse a key/nonce between raw xor and AEAD operations.
  */
@@ -197,7 +198,8 @@ export function createChaCha20(key: Uint8Array, options?: ChaCha20Options): ChaC
 /**
  * Reusable XChaCha20 context with XChaCha20-Poly1305 AEAD and 24-byte nonces.
  * Uses the existing ChaCha modules and scalar/SIMD selection. Calls are synchronous,
- * allocate no buffers/views, support arbitrary input/output overlap, and preserve output suffixes.
+ * allocate no data buffers, and may create temporary input views.
+ * Arbitrary input/output overlap is supported; output suffixes are untouched.
  * The caller must ensure nonce uniqueness per key; never reuse a key/nonce across xor and AEAD.
  */
 export interface XChaCha20 {
@@ -254,7 +256,8 @@ export interface Salsa20Options {
   modules?: Salsa20Modules;
 }
 /**
- * Salsa20/20 with a 32-byte key and 8-byte nonces. Synchronous, with no per-call buffers/views.
+ * Salsa20/20 with a 32-byte key and 8-byte nonces. Calls are synchronous and allocate no data buffers.
+ * Chunked copies may create temporary input views.
  * Inputs are raw Uint8Array values. Arbitrary input/output overlap is supported; suffixes are untouched.
  * Ensure nonce uniqueness per key. Raw XOR provides no authentication.
  */
@@ -276,7 +279,8 @@ export interface Salsa20 {
 }
 /**
  * XSalsa20 with 24-byte nonces and NaCl/libsodium secretbox compatibility.
- * Synchronous and allocation-free after setup. Input/output may overlap arbitrarily.
+ * Calls are synchronous and allocate no data buffers after setup; temporary input views are allowed.
+ * Input/output may overlap arbitrarily.
  * Nonces must be unique per key; never reuse a key/nonce across xor and secretbox.
  */
 export interface XSalsa20 {
