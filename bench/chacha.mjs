@@ -1,5 +1,6 @@
-// Serial public-operation benchmarks. Use --browser for real Chromium.
+// Serial public-operation benchmarks. Use --browser for a real browser engine.
 import assert from 'node:assert/strict';
+import { launchBrowser } from '../tools/browser.mjs';
 import { createCipheriv, createDecipheriv, createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -23,6 +24,8 @@ const allComparisons = [
   { name: 'jsVsNoble', baseline: 'noble', candidate: 'js' },
   { name: 'wasmVsAwasm', baseline: 'awasm', candidate: 'wasm' },
   { name: 'scalarVsAwasm', baseline: 'awasm', candidate: 'scalar' },
+  { name: 'wasmVsAwasmClone', baseline: 'awasmClone', candidate: 'wasm' },
+  { name: 'scalarVsAwasmClone', baseline: 'awasmClone', candidate: 'scalar' },
   { name: 'wasmVsScalar', baseline: 'scalar', candidate: 'wasm' },
   { name: 'wasmVsNative', baseline: 'native', candidate: 'wasm' },
   { name: 'jsVsNative', baseline: 'native', candidate: 'js' },
@@ -49,7 +52,7 @@ options.capacity = Number(process.env.BENCH_CAPACITY || Math.max(...options.size
 assert(options.capacity >= Math.max(...options.sizes));
 const entries = {};
 if (names.includes('noble')) entries.noble = { entry: resolve((salsa ? process.env.NOBLE_SALSA : process.env.NOBLE_CHACHA) || ('references/noble-ciphers/src/' + (salsa ? 'salsa' : 'chacha') + '.ts')) };
-if (names.includes('awasm')) {
+if (names.includes('awasm') || names.includes('awasmClone')) {
   assert(process.env.AWASM_NOBLE, 'Set AWASM_NOBLE');
   entries.awasm = { entry: resolve(process.env.AWASM_NOBLE), backends: { xor: salsa ? 'salsa20' : 'chacha20', aead: salsa ? 'salsa_poly1305' : 'chacha_poly1305' } };
 }
@@ -104,9 +107,8 @@ if (!browserMode) {
   }
   results = runChaCha(libraries, specifications, vectors, options); engine = process.version;
 } else {
-  assert(process.env.ESBUILD && process.env.PLAYWRIGHT && process.env.CHROMIUM, 'Set browser/bundler tool paths');
+  assert(process.env.ESBUILD && process.env.PLAYWRIGHT, 'Set browser/bundler tool paths');
   const esbuild = await import(pathToFileURL(resolve(process.env.ESBUILD)));
-  const { chromium } = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT)));
   const resources = { '/library.js': readFileSync(join(dir, 'crypto4k.js')) };
   for (const [name, config] of Object.entries({ ...entries, helpers: { entry: resolve('bench/chacha-cases.mjs') } })) {
     const result = await esbuild.build({ entryPoints: [config.entry], bundle: true, format: 'iife', globalName: name, tsconfigRaw: {}, write: false });
@@ -118,8 +120,7 @@ if (!browserMode) {
   });
   const tmp = join(dir, 'browser-chacha'); mkdirSync(tmp, { recursive: true });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, headless: true,
-    env: { ...process.env, TMPDIR: tmp, XDG_CONFIG_HOME: tmp, XDG_CACHE_HOME: tmp, XDG_RUNTIME_DIR: tmp } });
+  const browser = await launchBrowser(tmp);
   try {
     const page = await browser.newPage(); page.on('console', message => console.log(message.text()));
     await page.goto('http://127.0.0.1:' + server.address().port);
@@ -138,7 +139,7 @@ if (!browserMode) {
   } finally { await browser.close(); server.close(); }
 }
 writeFileSync(join(dir, algorithm + (browserMode ? '-browser-benchmark.json' : '-benchmark.json')), JSON.stringify({ engine, openssl: names.includes('native') ? process.versions.openssl : undefined, options, references,
-  policy: 'warm public APIs; crypto-4k retains its key; caller outputs where supported; awasm AEAD and OpenSSL allocate; libsodium reuses outputs; no workers', results }, null, 2) + '\n');
+  policy: 'warm public APIs; crypto-4k retains its key; awasm clone retains key/nonce/AAD but allocates stream scratch; caller outputs where supported; awasm one-shot AEAD and OpenSSL allocate; libsodium reuses outputs; no workers', results }, null, 2) + '\n');
 if (process.env.BENCH_GATE === '1' && results.some(row => Object.values(row.comparisons).some(c => !c.stable || c.lower95 <= 1))) process.exitCode = 1;
 if (process.env.BENCH_VARIANT_GATE === '1' && results.filter(row => row.size >= 4096)
   .some(row => !row.comparisons.wasmVsScalar.stable || row.comparisons.wasmVsScalar.lower95 < 1.2)) process.exitCode = 1;

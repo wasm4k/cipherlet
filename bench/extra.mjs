@@ -1,5 +1,6 @@
 // KW/KWP reference comparisons and CCM/XTS native context. Runtime remains synchronous.
 import assert from 'node:assert/strict';
+import { launchBrowser } from '../tools/browser.mjs';
 import { createCipheriv, createDecipheriv } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -49,13 +50,13 @@ if(names.includes('awasm')){assert(process.env.AWASM_NOBLE);entries.awasm={entry
 let results,engine;
 if(!browserMode){const libraries={lib,native};for(const [name,e] of Object.entries(entries))libraries[name]=await import(pathToFileURL(e.entry));results=runExtra(libraries,modules,vectors,options);engine=process.version;}
 else {
-  const esbuild=await import(pathToFileURL(process.env.ESBUILD)),{chromium}=await import(pathToFileURL(process.env.PLAYWRIGHT));
+  const esbuild=await import(pathToFileURL(process.env.ESBUILD));
   const resources={'/lib.js':readFileSync(join(dir,'crypto4k.js'))};
   for(const [name,e] of Object.entries({...entries,helpers:{entry:resolve('bench/extra-cases.mjs')}}))resources['/'+name+'.js']=(await esbuild.build({entryPoints:[e.entry],bundle:true,format:'iife',globalName:name,write:false,tsconfigRaw:{}})).outputFiles[0].text;
   const html='<!doctype html>'+Object.keys(resources).map(p=>'<script src="'+p+'"></script>').join('');
   const server=createServer((req,res)=>{res.setHeader('Content-Type',resources[req.url]?'text/javascript':'text/html');res.end(resources[req.url]||html);});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));const tmp=join(dir,'browser-extra');mkdirSync(tmp,{recursive:true});
-  const browser=await chromium.launch({executablePath:process.env.CHROMIUM,headless:true,env:{...process.env,TMPDIR:tmp,XDG_CONFIG_HOME:tmp,XDG_CACHE_HOME:tmp,XDG_RUNTIME_DIR:tmp}});
+  const browser=await launchBrowser(tmp);
   try{const page=await browser.newPage();page.on('console',m=>console.log(m.text()));await page.goto('http://127.0.0.1:'+server.address().port);
     const report=await page.evaluate(({bytes,vs,options})=>{const modules=Object.fromEntries(Object.entries(bytes).map(([k,v])=>[k,new Uint8Array(v)])),vectors=Object.fromEntries(Object.entries(vs).map(([k,v])=>[k,new Uint8Array(v)]));
       return {engine:navigator.userAgent,results:helpers.runExtra({lib:crypto4k,noble:globalThis.noble,awasm:globalThis.awasm},modules,vectors,options)};

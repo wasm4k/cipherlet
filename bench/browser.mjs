@@ -1,5 +1,6 @@
 // Real-browser counterpart to the Node benchmark; generated files stay in scratch.
 import assert from 'node:assert/strict';
+import { launchBrowser } from '../tools/browser.mjs';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,12 +18,11 @@ assert(!names.includes('native'), 'Native OpenSSL timing is Node-only');
 const sizes = (process.env.BENCH_SIZES || '16,1024,16384,65536,1048576').split(',').map(Number);
 const modes = (process.env.BENCH_MODES || 'ctr,cbc,gcm').split(',');
 assert([128, 192, 256].includes(keyBits), 'BENCH_KEY_BITS must be 128, 192, or 256');
-assert(dir && process.env.ESBUILD && process.env.PLAYWRIGHT && process.env.CHROMIUM,
+assert(dir && process.env.ESBUILD && process.env.PLAYWRIGHT,
   'Set build, bundler and browser environment variables as documented');
 const entries = referenceEntries(names), references = referenceMetadata(entries);
 const pattern = process.env.BENCH_PATTERN || 'random';
 const esbuild = await import(pathToFileURL(resolve(process.env.ESBUILD)));
-const { chromium } = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT)));
 const tmp = join(dir, 'browser'); mkdirSync(tmp, { recursive: true }); process.env.TMPDIR = tmp;
 const resources = { '/crypto4k.js': readFileSync(join(dir, 'crypto4k.js')) };
 const measurementBundle = await esbuild.build({ entryPoints: ['bench/measure.mjs'], bundle: true, format: 'iife', globalName: 'crypto4kBench', target: 'es2022', write: false });
@@ -63,8 +63,7 @@ const server = createServer((req, res) => {
   res.end(resources[req.url] || html);
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, headless: true,
-  env: { ...process.env, TMPDIR: tmp, XDG_CONFIG_HOME: tmp, XDG_CACHE_HOME: tmp, XDG_RUNTIME_DIR: tmp } });
+const browser = await launchBrowser(tmp);
 try {
   const page = await browser.newPage();
   page.on('console', message => console.log(message.text()));

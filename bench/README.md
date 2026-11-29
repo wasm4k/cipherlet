@@ -4,6 +4,11 @@ Run `bench/aes.mjs` in Node or `bench/browser.mjs` in Chromium. Keep optional
 references untracked and build output and reports on a RAM disk.
 No benchmark dependency is part of the library runtime.
 
+Browser benchmarks and `test/browser.mjs` also accept
+`BROWSER_ENGINE=firefox` or `webkit`, with `BROWSER_EXECUTABLE` pointing to the
+matching Playwright-compatible executable. Chromium remains the default.
+Use separate output directories for each engine and record its reported version.
+
 | Reference | Selection in `BENCH_COMPARE` | API and setup |
 | --- | --- | --- |
 | [noble-ciphers](https://github.com/paulmillr/noble-ciphers) | `jsVsNoble` | Public CTR/CBC outputs reused; GCM allocates; key expansion per call. |
@@ -32,6 +37,24 @@ when changing their version or build; reports retain their hashes.
 Load asmCrypto's published module unchanged in the browser: bundling it with
 esbuild strips `"use asm"` and disables its intended optimization path.
 
+To compare scalar with scalar, install the reference package's pinned
+`@awasm/compiler` in scratch, then run:
+
+```sh
+AWASM_COMPILER="$REFERENCE_COMPILER/codegen.js" \
+  node bench/build-awasm-scalar.mjs "$REFERENCE_SOURCE" "$SCALAR_REFERENCE"
+AWASM_NOBLE="$SCALAR_REFERENCE/wasm.js" BENCH_COMPARE=scalarVsAwasm \
+  node bench/chacha.mjs --browser
+```
+
+The builder copies the unmodified pinned source to a fresh scratch directory,
+reproduces each shipped binary before changing compiler options, and checks the
+scalar binaries for vector instructions. Reports include compiler flags and
+binary hashes. AES-GCM is excluded: its explicit SIMD remains when automatic
+SIMD is disabled, and the pinned 0.1.3 compiler fails to lower it. The harness
+rejects GCM comparisons using this scalar manifest. Preserve separate results
+against the shipped library.
+
 `BENCH_COMPARE=wasmVsNative,jsVsNative` compares AES CTR/CBC/GCM with Node's
 OpenSSL backend, including native per-message setup and output allocation.
 Native comparisons are Node-only; reports record the OpenSSL version.
@@ -51,6 +74,19 @@ StableLib 2.0.1 GCM needs its reused destination tag cleared; that cost is timed
 Measure isolated pairs in fresh processes before accepting performance claims;
 allocating references can disturb later measurements through garbage collection.
 Use the sampling, fixed-capacity, and noise rules in the main README.
+
+On Linux, an optional idle gate schedules one pinned command:
+
+```sh
+python3 bench/idle.py --cpu 6 --log "$RUN_DIR/host.jsonl" -- \
+  node bench/chacha.mjs --browser
+```
+
+It waits for three consecutive two-second polls with total CPU activity at most
+25% and the selected physical core's logical CPUs at most 20%. Omitting `--cpu`
+selects a quiet permitted core. It records load before and during the command
+without changing other workloads. These polls do not replace timing stability
+gates or guarantee an idle VM host.
 
 For implementation research, inspect [RustCrypto's fixsliced AES and compact
 variant](https://docs.rs/aes/latest/src/aes/lib.rs.html),
@@ -79,6 +115,11 @@ adapter is checked against native expected bytes before and after timing.
 Use `BENCH_COMPARE=wasmVsScalar BENCH_VARIANT_GATE=1` to enforce the 20% ChaCha
 SIMD retention gate for selected inputs of at least 4 KiB. Keep scalar and SIMD
 reference results distinct; optional module availability changes the outcome.
+
+Stream benchmarks also support `wasmVsAwasmClone` and `scalarVsAwasmClone`.
+The reference retains prepared key/nonce/AAD state and reuses the destination,
+but its public `clone()` still allocates stream scratch. Include `finish()` and
+tag verification in every timed call; secretbox has a tag prefix.
 
 Set `BENCH_CIPHER=xchacha` for the corresponding XChaCha20/Poly1305 comparisons.
 It uses 24-byte nonces, the same modules and the same sampling rules. Expected
@@ -149,6 +190,13 @@ boundary calls, GC and other engine samples. Transfer grouping uses the original
 `buffer.js` URL; bundled browser profiles need their function names/source
 locations inspected instead. Unattributed engine samples remain separate.
 Sample percentages locate costs; they do not establish a throughput gain.
+
+`bench/kernels.mjs` separately compares scalar stream or Poly1305 cores with an
+audited scalar reference. Select `BENCH_CIPHER=chacha` or `salsa`,
+`BENCH_MODES=xor` or `poly1305`, and optionally `--browser`. These use identical
+complete-block lengths fitting both private windows, with an independent oracle
+before and after timing. They exclude public framing and copies, so their ratios
+must never be presented as application throughput.
 
 `BENCH_CIPHER=salsa` or `xsalsa` uses the same stream harness with the Salsa
 references (`NOBLE_SALSA` optionally overrides noble's entry). Raw Salsa uses

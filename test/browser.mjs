@@ -1,10 +1,10 @@
 // Browser-only harness uses async WebCrypto as an independent oracle. The
 // library, its initialization and all calls under test remain synchronous.
 import assert from 'node:assert/strict';
+import { launchBrowser } from '../tools/browser.mjs';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { resolve, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { createCipheriv } from 'node:crypto';
 import { loadModules, loadChaChaModules, loadSalsaModules } from '../tools/modules.mjs';
 import { chachaVectors, checkChaCha } from './chacha-vectors.mjs';
@@ -12,8 +12,7 @@ import { salsaVectors, checkSalsa } from './salsa-vectors.mjs';
 import { aesModeVectors, checkAESModes } from './aes-modes-vectors.mjs';
 
 const dir = process.env.CRYPTO4K_BUILD_DIR;
-assert(dir && process.env.PLAYWRIGHT && process.env.CHROMIUM, 'Set CRYPTO4K_BUILD_DIR, PLAYWRIGHT and CHROMIUM');
-const { chromium } = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT)));
+assert(dir && process.env.PLAYWRIGHT, 'Set CRYPTO4K_BUILD_DIR, PLAYWRIGHT and a browser executable');
 const modules = Object.fromEntries(Object.entries({ ...loadModules(dir), ...loadChaChaModules(dir), ...loadSalsaModules(dir) }).map(([key, bytes]) => [key, [...bytes]]));
 const aes192 = Object.fromEntries(['ctr', 'cbc', 'gcm'].map(mode => {
   const iv = new Uint8Array(mode === 'gcm' ? 12 : 16);
@@ -28,8 +27,7 @@ const server = createServer((req, res) => {
   res.end(req.url === '/crypto4k.js' ? readFileSync(resolve(dir, 'crypto4k.js')) : '<!doctype html><script src="/crypto4k.js"></script>');
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, headless: true,
-  env: { ...process.env, TMPDIR: tmp, XDG_CONFIG_HOME: tmp, XDG_CACHE_HOME: tmp, XDG_RUNTIME_DIR: tmp } });
+const browser = await launchBrowser(tmp);
 try {
   const page = await browser.newPage();
   await page.goto('http://127.0.0.1:' + server.address().port);
@@ -131,7 +129,7 @@ try {
     return { checks, chachaChecks, xchachaChecks, salsaChecks, aesModeChecks, kwChecks, chachaSubtle, userAgent: navigator.userAgent, syncInitialization: true };
   }, JSON.stringify({ binaries: modules, aes192, chacha: chachaVectors(), xchacha: chachaVectors(true), salsa: salsaVectors(), aesModes: aesModeVectors() }));
   writeFileSync(resolve(dir, 'browser-result.json'), JSON.stringify(report, null, 2) + '\n');
-  console.log(`Chromium: ${report.checks} AES, ${report.chachaChecks} ChaCha and ${report.xchachaChecks} XChaCha checks passed; ${report.salsaChecks} Salsa, ${report.aesModeChecks} AES modes, ${report.kwChecks} SubtleCrypto KW; synchronous initialization; ChaCha SubtleCrypto: ${report.chachaSubtle}`);
+  console.log(`${process.env.BROWSER_ENGINE || 'chromium'}: ${report.checks} AES, ${report.chachaChecks} ChaCha and ${report.xchachaChecks} XChaCha checks passed; ${report.salsaChecks} Salsa, ${report.aesModeChecks} AES modes, ${report.kwChecks} SubtleCrypto KW; synchronous initialization; ChaCha SubtleCrypto: ${report.chachaSubtle}`);
 } finally {
   await browser.close(); server.close();
 }

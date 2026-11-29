@@ -10,7 +10,9 @@ export function referenceEntries(names) {
   if (names.includes('noble')) entries.noble = { entry: process.env.NOBLE_CIPHERS || 'references/noble-ciphers/src/aes.ts', exports: ['ctr', 'cbc', 'gcm'] };
   if (names.some(name => ['awasm', 'awasmStream', 'awasmClone'].includes(name))) {
     if (!process.env.AWASM_NOBLE) throw new Error('Set AWASM_NOBLE to the compiled wasm.js entry');
-    entries.awasm = { entry: process.env.AWASM_NOBLE, exports: ['ctr', 'cbc', 'gcm'] };
+    const modes = (process.env.BENCH_MODES || 'ctr,cbc,gcm').split(',');
+    entries.awasm = { entry: process.env.AWASM_NOBLE, exports: ['ctr', 'cbc', 'gcm'],
+      backends: Object.fromEntries(modes.map(mode => [mode, 'aes_' + mode])) };
   }
   if (names.includes('awasmJs')) {
     if (!process.env.AWASM_JS && !process.env.AWASM_NOBLE) throw new Error('Set AWASM_JS or AWASM_NOBLE');
@@ -35,6 +37,14 @@ export function referenceMetadata(entries) {
     while (!existsSync(join(dir, 'package.json')) && dirname(dir) !== dir) dir = dirname(dir);
     const pkg = existsSync(join(dir, 'package.json')) ? JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) : {};
     const metadata = { package: pkg.name, version: pkg.version, entry: relative(dir, entry), sha256: hash(entry) };
+    if (name === 'awasm' && existsSync(join(dir, 'scalar-build.json'))) {
+      metadata.scalarBuild = JSON.parse(readFileSync(join(dir, 'scalar-build.json'), 'utf8'));
+      for (const stem of Object.values(backends || { ctr: 'aes_ctr', cbc: 'aes_cbc', gcm: 'aes_gcm' })) {
+        const audited = metadata.scalarBuild.modules[stem];
+        if (!audited || audited.simd !== false || audited.wrapperSha256 !== hash(join(dir, 'targets/wasm', stem + '.js')))
+          throw new Error('Reference is not an audited scalar build: ' + stem);
+      }
+    }
     if (existsSync(join(dir, '.git')))
       metadata.revision = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     if (name === 'awasm' || name === 'awasmJs') {
