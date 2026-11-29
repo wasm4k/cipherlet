@@ -21,7 +21,7 @@ for (const extended of [false, true]) for (const backend of ['js', 'wasm']) {
   out.fill(99); assert.equal(ctx.decrypt(nonce, input.subarray(0, 15), out), -1);
   assert(out.every(x => x === 99));
   // AAD may be larger than capacity and may overlap the caller's output.
-  const aad = new Uint8Array(10003).fill(19), expected = new Uint8Array(81);
+  const aad = new Uint8Array(130579).fill(19), expected = new Uint8Array(81);
   ctx.encrypt(nonce, input, expected, aad); ctx.encrypt(nonce, input, aad, aad);
   assert.deepEqual(aad.subarray(0, 81), expected);
   // Context reuse must derive each subkey from the original key, including

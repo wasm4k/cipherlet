@@ -4,7 +4,7 @@ var jsCore = require('./chacha-js.js');
 
 /**
  * Prepare an IETF ChaCha20 key and its ChaCha20-Poly1305 AEAD operations.
- * Setup is synchronous; cipher calls use fixed storage and caller-owned outputs.
+ * Setup allocates one fixed 64 KiB page; calls use a bounded window and caller-owned outputs.
  * @param {Uint8Array} key A 32-byte key, copied during setup.
  * @param {import('./index').ChaCha20Options} [options] Backend, modules and capacity.
  * @returns {import('./index').ChaCha20} Reusable context; destroy after use.
@@ -22,10 +22,10 @@ module.exports = function createChaCha20(key, options, extended) {
     if (!(simdBytes instanceof Uint8Array) || simdBytes.byteLength > 4096) throw new Error('Wasm module size');
     useSimd = typeof WebAssembly.validate === 'function' && WebAssembly.validate(simdBytes);
   }
-  var pages = Math.ceil((256 + capacity + 16) / 65536), buffer, core, memory, dead = false;
+  var buffer, core, memory, dead = false;
   if (useWasm) {
     if (!(modules.chacha instanceof Uint8Array) || modules.chacha.byteLength > 4096) throw new Error('Wasm module size');
-    memory = new WebAssembly.Memory({ initial: pages, maximum: pages });
+    memory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
     core = new WebAssembly.Instance(new WebAssembly.Module(modules.chacha), { e: { m: memory } }).exports;
     if (useSimd) {
       var scalar = core, accelerated = new WebAssembly.Instance(new WebAssembly.Module(simdBytes), { e: { m: memory } }).exports;
@@ -37,11 +37,10 @@ module.exports = function createChaCha20(key, options, extended) {
     buffer = memory.buffer; backend = 'wasm';
   } else {
     if (backend === 'wasm') throw new Error('Wasm modules required');
-    buffer = new ArrayBuffer(pages * 65536); core = jsCore(buffer); backend = 'js';
+    buffer = new ArrayBuffer(65536); core = jsCore(buffer); backend = 'js';
   }
   var b = new Uint8Array(buffer), w = new Uint32Array(buffer);
-  var payload = new Uint8Array(buffer, 256, capacity), chunks = [], at;
-  for (at = 0; at + 4096 <= capacity; at += 4096) chunks.push(new Uint8Array(buffer, 256 + at, 4096));
+  var io = require('./buffer.js')(buffer, capacity, 256, 65280), copyOut = io.copy;
   w[48] = 1;
   if (b[192] !== 1) throw new Error('little-endian host required');
   w[48] = 0; b.set(key);
@@ -74,26 +73,28 @@ module.exports = function createChaCha20(key, options, extended) {
     clear(64, 64);
   }
   function clear(p, n) { for (var i = p; i < p + n; i++) b[i] = 0; }
-  function copyOut(output, n) {
-    var i = 0;
-    if (n === capacity) { output.set(payload); return n; }
-    for (; i + 4096 <= n; i += 4096) output.set(chunks[i / 4096], i);
-    for (; i < n; i++) output[i] = b[256 + i];
-    return n;
-  }
   function padded(n) {
     var end = Math.ceil(n / 16) * 16;
     clear(256 + n, end - n); core.u(256, end);
   }
   function begin(nonce, aad) {
     prepareNonce(nonce); clear(64, 64); core.r(64, 64, 0); core.k();
-    if (!aad) return;
-    var chunk = capacity - capacity % 16, pos, n, i;
-    for (pos = 0; pos < aad.length; pos += chunk) {
-      n = Math.min(chunk, aad.length - pos);
-      for (i = 0; i < n; i++) b[256 + i] = aad[pos + i];
-      padded(n);
+    if (aad) hashInput(aad, aad.length);
+  }
+  function hashInput(input, n) {
+    for (var pos = 0, take; pos < n; pos += take) {
+      take = Math.min(io.size, n - pos); io.load(input, pos, take); padded(take);
     }
+  }
+  function crypt(input, output, n, counter, authenticate) {
+    if (n > io.size) input = io.source(input, output, n);
+    for (var pos = 0, take; pos < n; pos += take) {
+      take = Math.min(io.size, n - pos); io.load(input, pos, take);
+      core.r(256, take, counter + pos / 64);
+      if (authenticate) padded(take);
+      copyOut(output, take, pos);
+    }
+    return n;
   }
   function finish(n, aad) {
     var a = aad ? aad.length : 0;
@@ -120,8 +121,7 @@ module.exports = function createChaCha20(key, options, extended) {
       var n = input.length, c = counter === undefined ? 0 : counter;
       ready(n, output, n);
       if (c !== Math.floor(c) || c < 0 || c > 4294967295 || c + Math.ceil(n / 64) > 4294967296) throw new Error('counter');
-      prepareNonce(nonce); b.set(input, 256); core.r(256, n, c);
-      return copyOut(output, n);
+      prepareNonce(nonce); return crypt(input, output, n, c, false);
     },
     /**
      * Encrypt ChaCha20-Poly1305 or XChaCha20-Poly1305 and append its 16-byte tag.
@@ -134,8 +134,7 @@ module.exports = function createChaCha20(key, options, extended) {
     encrypt: function (nonce, input, output, aad) {
       var n = input.length, i;
       ready(n, output, n + 16); begin(nonce, aad);
-      b.set(input, 256); core.r(256, n, 1); padded(n); finish(n, aad);
-      copyOut(output, n);
+      crypt(input, output, n, 1, true); finish(n, aad);
       for (i = 0; i < 16; i++) output[n + i] = b[176 + i];
       return n + 16;
     },
@@ -151,11 +150,11 @@ module.exports = function createChaCha20(key, options, extended) {
       var n = input.length - 16, i, bad = 0;
       ready(Math.max(n, 0), output, Math.max(n, 0));
       if (n < 0) return -1;
-      begin(nonce, aad); b.set(input, 256); padded(n); finish(n, aad);
+      begin(nonce, aad); hashInput(input, n); finish(n, aad);
       for (i = 0; i < 16; i++) bad |= input[n + i] ^ b[176 + i];
-      if (bad) { clear(256, n + 16); return -1; }
-      core.r(256, n, 1);
-      return copyOut(output, n);
+      if (bad) { clear(256, Math.min(n + 16, io.size)); return -1; }
+      if (n <= io.size) { core.r(256, n, 1); return copyOut(output, n); }
+      return crypt(input, output, n, 1, false);
     },
     /** Zero all context memory and disable subsequent calls. Safe to repeat. @returns {void} */
     destroy: function () { clear(0, b.length); dead = true; }

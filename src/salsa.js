@@ -2,7 +2,7 @@
 
 var jsCore = require('./salsa-js.js');
 
-/** @internal Shared explicit setup for Salsa20 and XSalsa20/secretbox. */
+/** @internal Shared one-page setup for Salsa20 and XSalsa20/secretbox. */
 module.exports = function (key, options, extended) {
   options = options || {};
   if (!(key instanceof Uint8Array) || key.length !== 32) throw new Error('Salsa20 key length');
@@ -11,10 +11,9 @@ module.exports = function (key, options, extended) {
   var backend = options.backend || 'auto', modules = options.modules, core, memory, buffer, dead = false;
   if (backend !== 'auto' && backend !== 'wasm' && backend !== 'js') throw new Error('backend');
   var useSimd = false;
-  var pages = Math.ceil((288 + capacity + 64) / 65536);
   if (backend !== 'js' && modules && typeof WebAssembly === 'object') {
     if (!(modules.salsa instanceof Uint8Array) || modules.salsa.length > 4096) throw new Error('Wasm module size');
-    memory = new WebAssembly.Memory({ initial: pages, maximum: pages });
+    memory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
     core = new WebAssembly.Instance(new WebAssembly.Module(modules.salsa), { e: { m: memory } }).exports;
     if (modules.salsaSimd) {
       if (!(modules.salsaSimd instanceof Uint8Array) || modules.salsaSimd.length > 4096) throw new Error('Wasm module size');
@@ -32,11 +31,10 @@ module.exports = function (key, options, extended) {
     buffer = memory.buffer; backend = 'wasm';
   } else {
     if (backend === 'wasm') throw new Error('Wasm modules required');
-    buffer = new ArrayBuffer(pages * 65536); core = jsCore(buffer); backend = 'js';
+    buffer = new ArrayBuffer(65536); core = jsCore(buffer); backend = 'js';
   }
-  var b = new Uint8Array(buffer), w = new Uint32Array(buffer), payload = new Uint8Array(buffer, 288, capacity);
-  var chunks = [], i;
-  for (i = 0; i + 4096 <= capacity; i += 4096) chunks.push(new Uint8Array(buffer, 288 + i, 4096));
+  var b = new Uint8Array(buffer), w = new Uint32Array(buffer);
+  var io = require('./buffer.js')(buffer, capacity, 288, 65216);
   w[48] = 1;
   if (b[192] !== 1) throw new Error('little-endian host required');
   w[48] = 0; b.set(key); if (extended) b.set(key, 224);
@@ -59,17 +57,39 @@ module.exports = function (key, options, extended) {
     for (i = 0; i < 8; i++) b[32 + i] = n[16 + i];
     clear(64, 64);
   }
-  function copy(output, n, offset) {
-    var i = 0;
-    if (n === capacity) { output.set(payload, offset); return; }
-    for (; i + 4096 <= n; i += 4096) output.set(chunks[i / 4096], offset + i);
-    for (; i < n; i++) output[offset + i] = b[288 + i];
+  function load(input, pos, n) {
+    if (pos === 16 && input.length <= io.size + 16) b.set(input, 272);
+    else io.load(input, pos, n);
   }
   function auth(n) {
     var full = n - n % 16, rem = n % 16;
     core.u(288, full);
     if (rem) { clear(288 + n, 16 - rem); b[288 + n] = 1; core.u(288 + full, rem, true); }
-    core.f();
+  }
+  function crypt(input, output, n, low, high, from, to, secret, authenticate) {
+    if (n > io.size && io.shift(input, output, n, from, to)) { input = output; from = to; }
+    var pos = 0, take, nextLow, i;
+    if (secret) {
+      // Secretbox reserves the first 32 stream bytes for the Poly1305 key.
+      // Finish the first window at a block boundary before advancing the counter.
+      take = Math.min(n, n > io.size ? io.size - 32 : io.size);
+      load(input, from, take); clear(256, 32); core.r(256, take + 32, 0, 0);
+      if (authenticate) {
+        for (i = 0; i < 32; i++) b[64 + i] = b[256 + i];
+        core.k();
+      }
+      clear(256, 32);
+      if (authenticate) auth(take);
+      io.copy(output, take, to); pos = take;
+    }
+    for (; pos < n; pos += take) {
+      take = Math.min(io.size, n - pos); load(input, from + pos, take);
+      nextLow = low + (pos + (secret ? 32 : 0)) / 64;
+      core.r(288, take, nextLow >>> 0, (high + Math.floor(nextLow / 4294967296)) >>> 0);
+      if (authenticate) auth(take);
+      io.copy(output, take, to + pos);
+    }
+    return n;
   }
   var context = {
     /** Selected execution backend. @type {string} */
@@ -92,7 +112,7 @@ module.exports = function (key, options, extended) {
       ready(n, output, n);
       if (low !== (low >>> 0) || high !== (high >>> 0) ||
           (high === 4294967295 && low + Math.ceil(n / 64) > 4294967296)) throw new Error('counter');
-      nonce(iv); b.set(input, 288); core.r(288, n, low, high); copy(output, n, 0); return n;
+      nonce(iv); return crypt(input, output, n, low, high, 0, 0, false, false);
     },
     /** Erase all fixed storage and permanently disable operations. Safe to repeat. @returns {void} */
     destroy: function () { clear(0, b.length); dead = true; }
@@ -107,10 +127,8 @@ module.exports = function (key, options, extended) {
      */
     context.encrypt = function (iv, input, output) {
       var n = input.length, i;
-      ready(n, output, n + 16); nonce(iv); clear(256, 32); b.set(input, 288);
-      core.r(256, n + 32, 0, 0);
-      for (i = 0; i < 32; i++) b[64 + i] = b[256 + i];
-      clear(256, 32); core.k(); auth(n); copy(output, n, 16);
+      ready(n, output, n + 16); nonce(iv);
+      crypt(input, output, n, 0, 0, 0, 16, true, true); core.f();
       for (i = 0; i < 16; i++) output[i] = b[176 + i];
       clear(64, 128); return n + 16;
     };
@@ -122,15 +140,21 @@ module.exports = function (key, options, extended) {
      * @returns {number} Plaintext length, or -1 on invalid authentication with output untouched.
      */
     context.decrypt = function (iv, input, output) {
-      var n = input.length - 16, i, bad = 0;
+      var n = input.length - 16, i, bad = 0, pos, take;
       ready(Math.max(n, 0), output, Math.max(n, 0)); if (n < 0) return -1;
       nonce(iv); clear(64, 64); core.r(64, 64, 0, 0); core.k();
-      b.set(input, 272); auth(n);
+      for (pos = 0; pos < n; pos += take) {
+        take = Math.min(io.size, n - pos); load(input, 16 + pos, take); auth(take);
+      }
+      core.f();
       for (i = 0; i < 16; i++) bad |= input[i] ^ b[176 + i];
       clear(64, 128);
-      if (bad) { clear(256, n + 32); return -1; }
-      clear(256, 32); core.r(256, n + 32, 0, 0); clear(256, 32);
-      copy(output, n, 0); return n;
+      if (bad) { clear(256, Math.min(n + 32, 65536 - 256)); return -1; }
+      if (n <= io.size) {
+        clear(256, 32); core.r(256, n + 32, 0, 0); clear(256, 32);
+        return io.copy(output, n, 0);
+      }
+      return crypt(input, output, n, 0, 0, 16, 0, true, false);
     };
   }
   return context;

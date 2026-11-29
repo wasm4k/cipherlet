@@ -1,14 +1,14 @@
 'use strict';
 
-// One in-place window, shared by all AES operations. GHASH occupies page two.
-// Keep the heap a power of two for asm.js; the window need not be a power of two.
+// Fixed in-place windows with preallocated output views and unaligned input copies.
 /** @internal Prepare fixed views and allocation-free transfers. */
-module.exports = function (buffer, capacity) {
-  var DATA = 11712, size = 53248, b = new Uint8Array(buffer), w = new Uint32Array(buffer), chunks = [], i;
+module.exports = function (buffer, capacity, DATA, size) {
+  var b = new Uint8Array(buffer), w = new Uint32Array(buffer), chunks = [], i;
+  var limit = Math.min(size + 16, buffer.byteLength - DATA);
   var span = Math.min(size, capacity), payload = new Uint8Array(buffer, DATA, span);
-  for (i = 0; i < size; i += 4096) chunks.push(new Uint8Array(buffer, DATA + i, 4096));
+  for (i = 0; i + 4096 <= size; i += 4096) chunks.push(new Uint8Array(buffer, DATA + i, 4096));
   function load(input, pos, n) {
-    if (pos === 0 && input.length <= size + 16) { b.set(input, DATA); return; }
+    if (pos === 0 && input.length <= limit) { b.set(input, DATA); return; }
     var j = 0, p = 0, q = 0, end = 0;
     // AAD/IVs can exceed the message capacity; preserve wide external offsets.
     if (pos > 2147483647 - n) {
@@ -43,14 +43,16 @@ module.exports = function (buffer, capacity) {
     for (; j < n; j++) out[offset + j] = b[DATA + j];
     return n;
   }
-  function source(input, out, n) {
+  function shift(input, out, n, from, to) {
     // A forward output overlapping unread input needs one external memmove.
-    if (input.buffer === out.buffer && out.byteOffset > input.byteOffset && out.byteOffset < input.byteOffset + n) {
-      if (n === input.length) out.set(input);
-      else for (var j = n - 1; j >= 0; j--) out[j] = input[j];
-      return out;
+    var start = input.byteOffset + from, dest = out.byteOffset + to;
+    if (input.buffer === out.buffer && dest > start && dest < start + n) {
+      if (from === 0 && n === input.length) out.set(input, to);
+      else for (var j = n - 1; j >= 0; j--) out[to + j] = input[from + j];
+      return true;
     }
-    return input;
+    return false;
   }
-  return { data: DATA, size: size, load: load, copy: copy, source: source };
+  function source(input, out, n) { return shift(input, out, n, 0, 0) ? out : input; }
+  return { data: DATA, size: size, load: load, copy: copy, source: source, shift: shift };
 };

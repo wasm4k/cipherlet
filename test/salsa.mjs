@@ -12,8 +12,8 @@ for(const row of [
   for(const backend of ['js','wasm']){const c=lib.createXSalsa20(key,{backend,modules});const out=new Uint8Array(expected.length);c.encrypt(nonce,input,out);assert.deepEqual(out,expected);c.destroy();}
 }
 for(const backend of ['js','wasm']) for(const extended of [false,true]) {
-  const key=new Uint8Array(32).fill(7),nonce=new Uint8Array(extended?24:8).fill(3),input=new Uint8Array(4097).fill(0x81);
-  const ctx=lib[extended?'createXSalsa20':'createSalsa20'](key,{backend,modules,capacity:4097}),out=new Uint8Array(4097);
+  const key=new Uint8Array(32).fill(7),nonce=new Uint8Array(extended?24:8).fill(3),input=new Uint8Array(130433).fill(0x81);
+  const ctx=lib[extended?'createXSalsa20':'createSalsa20'](key,{backend,modules,capacity:130433}),out=new Uint8Array(130433);
   for(const [lo,hi] of [[0xffffffff,0],[0xfffffffe,3],[0,0xffffffff]]) {
     ctx.xor(nonce,input,out,lo,hi);assert.deepEqual(out,salsaOracle(key,nonce,input,lo,hi));
   }
@@ -23,7 +23,7 @@ for(const backend of ['js','wasm']) for(const extended of [false,true]) {
     assert.throws(()=>ctx.xor(nonce,input,out,v),/counter/);assert.throws(()=>ctx.xor(nonce,input,out,0,v),/counter/);
   }
   assert.throws(()=>ctx.xor(new Uint8Array(12),input,out),/nonce/);
-  assert.throws(()=>ctx.xor(nonce,new Uint8Array(4098),out),/capacity/);
+  assert.throws(()=>ctx.xor(nonce,new Uint8Array(130434),out),/capacity/);
   ctx.destroy();
 }
 for(const backend of ['js','wasm']) {

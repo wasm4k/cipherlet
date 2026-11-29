@@ -28,6 +28,13 @@ def run(*args):
     return result.stdout
 
 
+def memory_pages(name):
+    # New modules default to one page. AES modules also share GCM's GHASH page.
+    if name == "ghash":
+        return 2, 2
+    return 1, 2 if name in {"aes", "inverse", "ctr", "ctr-simd", "inverse-simd"} else 1
+
+
 def audit(path, simd=False):
     data = path.read_bytes()
     if len(data) > 4096:
@@ -43,8 +50,7 @@ def audit(path, simd=False):
     if len(imports) != 1 or '(import "e" "m" (memory ' not in imports[0]:
         raise RuntimeError(f"{path.name}: expected only shared memory import, got {imports}")
     limits = re.search(r'\(memory\s+(?:\(;\d+;\)\s+)?(\d+)\s+(\d+)\)', imports[0])
-    expected = (2 if path.stem == "ghash" else 1,
-                32768 if path.stem.startswith(("chacha", "salsa")) else 2)
+    expected = memory_pages(path.stem)
     if not limits or tuple(map(int, limits.groups())) != expected:
         raise RuntimeError(f"{path.name}: unexpected imported memory limits: {imports[0]}")
     if re.search(r"\(data .*\(i32.const (?!0\))", wat):
@@ -82,6 +88,7 @@ def main():
         names.extend(["ctr-simd", "inverse-simd", "chacha-simd", "salsa-simd"])
     for name in names:
         simd = name.endswith("-simd")
+        min_pages, max_pages = memory_pages(name)
         module_features = [feature for feature in features if feature != "simd128" or simd]
         raw, final = out / (name + ".raw.wasm"), out / (name + ".wasm")
         run(os.environ.get("CLANG", "clang"), "--target=wasm32-unknown-unknown", args.opt,
@@ -92,8 +99,8 @@ def main():
             "-fno-vectorize", "-fno-slp-vectorize", "-Wall", "-Wextra", "-Werror",
             "-Wl,--no-entry", "-Xlinker", "--import-memory=e,m", "-Wl,-z,stack-size=0",
             "-Wl,--stack-first", "-Wl,--global-base=0",
-            "-Wl,--initial-memory=" + ("131072" if name == "ghash" else "65536"),
-            "-Wl,--max-memory=" + ("2147483648" if name.startswith(("chacha", "salsa")) else "131072"),
+            "-Wl,--initial-memory=" + str(min_pages * 65536),
+            "-Wl,--max-memory=" + str(max_pages * 65536),
             "-Wl,--strip-all", str(ROOT / "wasm" / (name + ".c")), "-o", str(raw))
         # Check before optimization too: constant folding must not hide a stack spill.
         raw_wat = run(os.environ.get("WASM2WAT", "wasm2wat"), str(raw))

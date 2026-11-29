@@ -38,7 +38,7 @@ module.exports = function (key, options) {
     if (backend === 'wasm') throw new Error('Wasm modules required');
     buffer = new ArrayBuffer(65536); core = jsCore(buffer); backend = 'js';
   }
-  var b = new Uint8Array(buffer), w = new Uint32Array(buffer), io = require('./aes-buffer.js')(buffer, capacity);
+  var b = new Uint8Array(buffer), w = new Uint32Array(buffer), io = require('./buffer.js')(buffer, capacity, DATA, 53248);
   var tweakKey = new Uint8Array(buffer, 9280, 240), dataKey = new Uint8Array(buffer, 9520, 240);
   var expanded = new Uint8Array(buffer, 8704, 240);
   w[S / 4] = 1; if (b[S] !== 1) throw new Error('little-endian host required'); w[S / 4] = 0;

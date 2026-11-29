@@ -51,7 +51,7 @@ function createAES(key, options) {
     buffer = new ArrayBuffer(pages * 65536); core = jsCore(buffer);
   }
   var b = new Uint8Array(buffer), words = new Uint32Array(buffer);
-  var io = require('./aes-buffer.js')(buffer, capacity), windowSize = io.size, copyOut = io.copy;
+  var io = require('./buffer.js')(buffer, capacity, DATA, 53248), windowSize = io.size, copyOut = io.copy;
   function run(p, n, rounds, mode, bits) {
     if (mode === 1) counterRun(p, n, rounds, bits);
     else if (mode === 3) enc.m(p, n, rounds);
@@ -296,7 +296,7 @@ exports.createChaCha20 = createChaCha20;
 
 /**
  * Prepare XChaCha20 and XChaCha20-Poly1305 with 24-byte nonces.
- * Reuses the ChaCha modules and fixed storage; setup and all calls are synchronous.
+ * Reuses the ChaCha modules and one fixed 64 KiB page at any capacity; all calls are synchronous.
  * @param {Uint8Array} key A 32-byte key, copied during setup.
  * @param {import('./index').ChaCha20Options} [options] Backend, modules and capacity.
  * @returns {import('./index').XChaCha20} Reusable context; destroy after use.
@@ -306,7 +306,7 @@ exports.createXChaCha20 = function (key, options) {
 };
 
 /**
- * Prepare Salsa20/20 with a 32-byte key and 8-byte nonces.
+ * Prepare Salsa20/20 with a 32-byte key and 8-byte nonces in one fixed 64 KiB page.
  * @param {Uint8Array} key Key copied during synchronous setup.
  * @param {import('./index').Salsa20Options} [options] Fixed capacity and backend modules.
  * @returns {import('./index').Salsa20} Reusable raw stream context.
@@ -314,7 +314,7 @@ exports.createXChaCha20 = function (key, options) {
 exports.createSalsa20 = function (key, options) { return require('./salsa.js')(key, options, false); };
 
 /**
- * Prepare XSalsa20 and NaCl/libsodium-compatible secretbox with 24-byte nonces.
+ * Prepare XSalsa20 and NaCl/libsodium-compatible secretbox in one fixed 64 KiB page.
  * @param {Uint8Array} key A 32-byte key, copied during synchronous setup.
  * @param {import('./index').Salsa20Options} [options] Fixed capacity and backend modules.
  * @returns {import('./index').XSalsa20} Reusable stream and authenticated-encryption context.

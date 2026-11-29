@@ -22,11 +22,11 @@ Supply the optional `ctrSimd` binary alongside the scalar binaries to accelerate
 
 All inputs and outputs are `Uint8Array`. Encode strings in the caller. Setup copies and expands the key, allocates fixed memory and prepares lookup tables. Successful cipher calls allocate no buffers or views, never grow memory and return the number of bytes written. Arbitrary external input/output overlap is supported. `capacity` bounds plaintext/CTR length; CBC padding and GCM tags have separate reserved space. AAD and nonstandard GCM IVs are processed in chunks.
 
-AES uses one fixed 64 KiB page with `gcm: false`, or two pages with GCM enabled (the default), independently of `capacity` and SIMD selection. With GCM disabled, omit `modules.ghash`; GCM calls throw. XTS always uses one page. Both backends process large messages through a 53,248-byte in-place window; the JavaScript heap remains a power of two for its handwritten asm.js integer core, which also runs as ordinary ES5. These page limits apply to AES/XTS; ChaCha and Salsa still size their fixed storage by capacity.
+AES uses one fixed 64 KiB page with `gcm: false`, or two pages with GCM enabled (the default), independently of `capacity` and SIMD selection. With GCM disabled, omit `modules.ghash`; GCM calls throw. XTS always uses one page. Both backends process large messages through a 53,248-byte in-place window; the JavaScript heap remains a power of two for its handwritten asm.js integer core, which also runs as ordinary ES5. ChaCha/XChaCha and Salsa/XSalsa each use one fixed page, including their Poly1305 modes, in both backends at any capacity.
 
 The AES layout reserves bytes 0..8703 for lookup tables, 8704..9791 for keys and mode state, and 9792..11711 for shared SIMD key bitplanes. The payload begins at 11712. GCM's 65,536-byte GHASH table occupies page two. Chunked decryption checks GCM authentication or CBC padding before writing output. CCM decrypts and computes its MAC together, writes each chunk to output, and verifies the tag before returning.
 
-Rebuild all AES binaries with the matching JavaScript layout. The bulk-performance acceptance gate is still open; see the [experiment notes](bench/experiments.md) for the chunk-transfer costs.
+Rebuild the binaries with the matching JavaScript layout and memory limits. The bulk-performance acceptance gate is still open; see the [experiment notes](bench/experiments.md) for the AES and stream-cipher transfer costs.
 
 CTR uses a 16-byte counter and an optional counter width of 1–128 bits. CBC uses a 16-byte IV and PKCS#7 padding. GCM accepts additional authenticated data and WebCrypto tag lengths, with 128-bit tags by default. See [the typed API](src/index.d.ts) for output sizes and error behavior. Keys, counters, nonces and IVs remain unchanged unless aliased by output.
 
@@ -34,9 +34,9 @@ Use a unique GCM/CTR nonce for each message under a key; use an unpredictable CB
 
 `createChaCha20(keyBytes, options)` accepts a 32-byte key and the same backend/capacity options, with `modules: { chacha: moduleBytes, chachaSimd: optionalBytes }`. Its `xor(nonce, input, output, counter)` implements raw IETF ChaCha20 with a 12-byte nonce and a 32-bit counter, defaulting to zero; counter overflow is rejected. `encrypt(nonce, input, output, aad)` appends a 16-byte Poly1305 tag, and `decrypt(...)` authenticates before writing plaintext, returning `-1` on failure. Use a unique nonce per key; do not reuse a key/nonce between raw stream and AEAD calls. Call `destroy()` to erase the context.
 
-The combined scalar ChaCha20/Poly1305 module is 2039 bytes. It reserves 256 bytes for state plus capacity and tag space, rounded to 64 KiB pages in either backend. The ES5 implementation uses exact 13-bit limb arithmetic without BigInt or generated C-to-JS code. Its tests use [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), Node native crypto, and an independent integer-polynomial oracle. SubtleCrypto comparisons run when the engine supports ChaCha20-Poly1305; unsupported engines still check Node-generated vectors in the browser.
+The combined scalar ChaCha20/Poly1305 module is 2037 bytes. Its single 64 KiB page holds 256 bytes of state and a reusable 65,280-byte payload window. Large messages and AAD carry their counter and authenticator state between windows; `capacity` is a logical input limit and does not increase memory. The ES5 implementation uses exact 13-bit limb arithmetic without BigInt or generated C-to-JS code. Its tests use [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), Node native crypto, and an independent integer-polynomial oracle. SubtleCrypto comparisons run when the engine supports ChaCha20-Poly1305; unsupported engines still check Node-generated vectors in the browser.
 
-The optional 3224-byte `chacha-simd.wasm` processes four blocks at once and shares scalar Poly1305. Setup validates it once; unsupported or invalid bytes select scalar Wasm. `context.simd` reports selection. Inputs below 4 KiB use scalar, including per-message authentication-key generation. Repeated bulk browser comparisons exceeded the 20% retention gate for both raw stream and AEAD calls; results remain dependent on engine, size and host load.
+The optional 3222-byte `chacha-simd.wasm` processes four blocks at once and shares scalar Poly1305. Setup validates it once; unsupported or invalid bytes select scalar Wasm. `context.simd` reports selection. Inputs below 4 KiB use scalar, including per-message authentication-key generation. Repeated bulk browser comparisons exceeded the 20% retention gate for both raw stream and AEAD calls; results remain dependent on engine, size and host load.
 
 `createXChaCha20(keyBytes, options)` provides the same operations with **24-byte nonces**, using the same binaries, options and fixed memory. It implements the [XChaCha construction](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03); raw `xor` accepts a 32-bit counter and rejects wrap. Each call derives its subkey from the original key; `destroy()` erases both. Tests include published vectors, an independent HChaCha permutation followed by Node crypto, and browser cross-checks. Node and SubtleCrypto do not supply a direct XChaCha oracle in the tested engines.
 
@@ -48,9 +48,13 @@ Both expose `xor(nonce, input, output, counterLow?, counterHigh?)` with an unsig
 64-bit block counter expressed as two 32-bit words. XSalsa also exposes
 `encrypt(nonce, input, output)` and `decrypt(nonce, input, output)` compatible
 with NaCl/libsodium secretbox: the 16-byte tag is **prepended**, and there is no AAD.
-Provide `modules: { salsa }` for Wasm. The scalar Salsa/Poly1305 core is 1985 bytes.
-Optional `salsaSimd` bytes (2423 bytes) select a four-block stream accelerator during setup;
+Provide `modules: { salsa }` for Wasm. The scalar Salsa/Poly1305 core is 1983 bytes.
+Optional `salsaSimd` bytes (2421 bytes) select a four-block stream accelerator during setup;
 unsupported SIMD falls back to scalar. Small calls and batch tails remain scalar.
+Both backends use one fixed 64 KiB page: 256 bytes of state, 32 bytes of
+secretbox key scratch, a 65,216-byte payload window and 32 bytes of tail space.
+Secretbox authenticates ciphertext in chunks before writing any plaintext.
+The scalar and SIMD ChaCha/Salsa binaries enforce a one-page memory maximum.
 
 AES contexts additionally expose `kwWrap`/`kwUnwrap` (RFC 3394),
 `kwpWrap`/`kwpUnwrap` (RFC 5649), and `ccmEncrypt`/`ccmDecrypt` (RFC 3610).
@@ -86,6 +90,8 @@ do not expose Salsa. Browser tests repeat the same vectors on both backends.
 
 ## Development
 
+New algorithms must fit all per-context linear memory in one fixed 64 KiB page, independent of message capacity, including the JavaScript fallback. Reuse bounded windows for larger inputs. Additional pages require a separate explicit decision and documented justification; GCM's second page for GHASH tables is the existing exception.
+
 Provide Clang/LLD, Binaryen `wasm-opt`, WABT (`wasm2wat`, `wasm-validate`), Python and Node. Set `CRYPTO4K_BUILD_DIR` to a directory on a RAM disk. Tool locations can be supplied with `CLANG`, `WASM_OPT`, `WASM2WAT` and `WASM_VALIDATE`; nothing is installed into external tool directories.
 
 ```sh
@@ -98,7 +104,7 @@ node test/runtime.mjs
 node bench/aes.mjs
 ```
 
-The build rejects oversized modules, function imports, start functions, stack-pointer accesses and memory growth. `--stack-first`, a zero stack size and a zero global base remove Clang's reserved prefix. The only import is fixed memory shared by the modules. Initialization is explicit; scalar state resides in Wasm locals. The 4096-byte limit is a project compatibility constraint; [Chromium raised its original synchronous compilation limit in 2023](https://chromium.googlesource.com/chromium/src/+/d1a1a8fdd9b28feaf5d3accc0578092444a1083e).
+The build rejects oversized modules, function imports, start functions, stack-pointer accesses, memory growth and incorrect memory limits. New modules default to a one-page maximum; the AES/GHASH exception is explicit in the build policy. `--stack-first`, a zero stack size and a zero global base remove Clang's reserved prefix. The only import is fixed memory shared by the modules. Initialization is explicit; scalar state resides in Wasm locals. The 4096-byte limit is a project compatibility constraint; [Chromium raised its original synchronous compilation limit in 2023](https://chromium.googlesource.com/chromium/src/+/d1a1a8fdd9b28feaf5d3accc0578092444a1083e).
 
 Feature tuning remains open. `tools/build.py --features=simd128,bulk-memory,sign-ext` explicitly enables those extensions in Clang and Binaryen; `--help` lists the supported switches. Selecting `simd128` also builds `ctr-simd.wasm`, `inverse-simd.wasm`, `chacha-simd.wasm` and `salsa-simd.wasm`; all scalar binaries are built with SIMD disabled and audited for scalar instructions. Omit that feature for a scalar-only build. Other compiler defaults still apply. Use a separate `--out` directory on the RAM disk for each variant. Auto-vectorization stays disabled: SIMD uses explicit `wasm_simd128.h` intrinsics. Feature flags alone are not evidence of a speedup.
 

@@ -45,7 +45,7 @@ const sandbox = vm.createContext({
   require(name) { assert(name in runtimeModules); return runtimeModules[name]; },
   module: { exports: {} }
 });
-for (const name of ['aes-buffer.js', 'js.js', 'poly1305-js.js', 'chacha-js.js', 'chacha.js', 'salsa-js.js', 'salsa.js', 'aes-modes.js', 'xts.js', 'index.js']) {
+for (const name of ['buffer.js', 'js.js', 'poly1305-js.js', 'chacha-js.js', 'chacha.js', 'salsa-js.js', 'salsa.js', 'aes-modes.js', 'xts.js', 'index.js']) {
   sandbox.module = { exports: {} };
   vm.runInContext('(function (module, exports, require) {\n' + readFileSync('src/' + name, 'utf8') +
     '\n}(module, module.exports, require));', sandbox);
@@ -101,14 +101,15 @@ for (const backend of ['js', 'wasm']) for (const capacity of [16, 1048576]) {
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
   assert.equal(allocations, before);
 }
-for (const extended of [false, true]) for (const variant of ['js', 'scalar', ...(chachaModules.chachaSimd ? ['simd', 'unsupported'] : [])]) {
+for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true]) for (const variant of ['js', 'scalar', ...(chachaModules.chachaSimd ? ['simd', 'unsupported'] : [])]) {
+  const input = new Uint8Array(capacity).fill(9), output = new Uint8Array(capacity + 16), plain = new Uint8Array(capacity + 16);
   simdAllowed = variant !== 'unsupported';
   const backend = variant === 'js' ? 'js' : 'wasm';
   const nonce = new Uint8Array(extended ? 24 : 12);
   const context = sandbox.exports[extended ? 'createXChaCha20' : 'createChaCha20'](new Uint8Array(32).fill(7), { backend,
     modules: variant === 'scalar' ? { chacha: chachaModules.chacha } : chachaModules, capacity: input.length });
   assert.equal(context.simd, variant === 'simd');
-  assert.equal((backend === 'wasm' ? memories[memories.length - 1].buffer : buffers[buffers.length - 1]).byteLength, 131072);
+  assert.equal((backend === 'wasm' ? memories[memories.length - 1].buffer : buffers[buffers.length - 1]).byteLength, 65536);
   const before = allocations, cipher = output.subarray(0, input.length);
   const savedSubarray = Uint8Array.prototype.subarray;
   Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };
@@ -123,6 +124,29 @@ for (const extended of [false, true]) for (const variant of ['js', 'scalar', ...
     context.destroy();
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
   assert.equal(allocations, before, 'ChaCha/XChaCha calls allocate no buffers/views');
+}
+for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true]) for (const variant of ['js', 'scalar', ...(salsaModules.salsaSimd ? ['simd', 'unsupported'] : [])]) {
+  simdAllowed = variant !== 'unsupported';
+  const backend = variant === 'js' ? 'js' : 'wasm';
+  const context = sandbox.exports[extended ? 'createXSalsa20' : 'createSalsa20'](new Uint8Array(32).fill(7), {
+    backend, modules: variant === 'scalar' ? { salsa: salsaModules.salsa } : salsaModules, capacity });
+  assert.equal(context.simd, variant === 'simd');
+  assert.equal((backend === 'wasm' ? memories[memories.length - 1].buffer : buffers[buffers.length - 1]).byteLength, 65536);
+  const input = new Uint8Array(capacity).fill(9), output = new Uint8Array(capacity + (extended ? 16 : 0)), plain = new Uint8Array(capacity);
+  const nonce = new Uint8Array(extended ? 24 : 8), cipher = output.subarray(0, capacity);
+  const before = allocations, savedSubarray = Uint8Array.prototype.subarray;
+  Uint8Array.prototype.subarray = function () { throw new Error('operation allocated a view'); };
+  blocked = true;
+  try {
+    context.xor(nonce, input, output); context.xor(nonce, cipher, plain); assert.deepEqual(plain, input);
+    if (extended) {
+      context.encrypt(nonce, input, output); assert.equal(context.decrypt(nonce, output, plain), capacity);
+      assert.deepEqual(plain, input); output[0] ^= 1; plain.fill(0xa5);
+      assert.equal(context.decrypt(nonce, output, plain), -1); assert(plain.every(x => x === 0xa5));
+    }
+    context.destroy();
+  } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
+  assert.equal(allocations, before, 'Salsa/XSalsa calls allocate no buffers/views');
 }
 simdAllowed = true;
 for (const backend of ['js', 'wasm']) {

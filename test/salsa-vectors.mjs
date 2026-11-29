@@ -49,7 +49,7 @@ export function secretboxOracle(key,nonce,input) {
 }
 export function salsaVectors() {
   const vectors=[];
-  for(const extended of [false,true]) for(const n of [0,1,2,7,15,16,17,31,32,33,47,63,64,65,127,128,129,255,256,257,4095,4096,4097,65200,65247,65248,65249,65536]) {
+  for(const extended of [false,true]) for(const n of [0,1,2,7,15,16,17,31,32,33,47,63,64,65,127,128,129,255,256,257,4095,4096,4097,65183,65184,65185,65200,65215,65216,65217,65247,65248,65249,65536,130399,130400,130401,130431,130432,130433]) {
     const key=randomBytes(32),nonce=randomBytes(extended?24:8),input=randomBytes(n);
     vectors.push({extended,key:[...key],nonce:[...nonce],input:[...input],raw:[...salsaOracle(key,nonce,input)],
       sealed:extended?[...secretboxOracle(key,nonce,input)]:null});
@@ -70,8 +70,8 @@ export function checkSalsa(lib, modules, vectors) {
     const raw=new Uint8Array(n+13).fill(91),expected=new Uint8Array(v.raw);
     if(ctx.xor(nonce,input,raw)!==n)throw new Error('raw length');
     equal(raw.subarray(0,n),expected,'raw');equal(raw.subarray(n),new Uint8Array(13).fill(91),'raw suffix');
-    for(const shift of [-9,0,7]) {
-      const buffer=new Uint8Array(n+64),a=16,b=a+shift;
+    for(const shift of [-9,0,7,...(n>65216?[-65217,65217]:[])]) {
+      const buffer=new Uint8Array(n+64+Math.abs(shift)),a=16+Math.max(0,-shift),b=a+shift;
       const source=buffer.subarray(a,a+n),out=buffer.subarray(b,b+n);source.set(input);
       ctx.xor(nonce,source,out);equal(out,expected,'raw overlap');
     }
@@ -80,13 +80,17 @@ export function checkSalsa(lib, modules, vectors) {
       ctx.encrypt(nonce,input,sealed);equal(sealed,new Uint8Array(v.sealed),'secretbox');
       if(ctx.decrypt(nonce,sealed,plain)!==n)throw new Error('plaintext length');
       equal(plain.subarray(0,n),input,'open');equal(plain.subarray(n),new Uint8Array(16).fill(91),'suffix');
-      for(const bit of [0,15,sealed.length-1]) {
+      for(const bit of [0,15,sealed.length-1,...(n>65216?[65216]:[])]) {
         sealed[bit]^=128;plain.fill(91);
         if(ctx.decrypt(nonce,sealed,plain)!==-1)throw new Error('tag accepted');
-        equal(plain,new Uint8Array(plain.length).fill(91),'failed tag output');sealed[bit]^=128;
+        equal(plain,new Uint8Array(plain.length).fill(91),'failed tag output');
+        const alias=new Uint8Array(sealed.length+1);alias.set(sealed);
+        const saved=alias.slice();
+        if(ctx.decrypt(nonce,alias.subarray(0,sealed.length),alias.subarray(17))!==-1)throw new Error('overlapping tag accepted');
+        equal(alias,saved,'failed overlap untouched');sealed[bit]^=128;
       }
-      for(const shift of [-11,0,5]) {
-        const buffer=new Uint8Array(n+96),a=24,b=a+shift;
+      for(const shift of [-16,-15,-11,0,5,...(n>65216?[-65217,65217]:[])]) {
+        const buffer=new Uint8Array(n+96+Math.abs(shift)),a=24+Math.max(0,-shift),b=a+shift;
         const source=buffer.subarray(a,a+n),out=buffer.subarray(b,b+n+16);source.set(input);
         ctx.encrypt(nonce,source,out);equal(out,sealed,'seal overlap');
         const dest=buffer.subarray(a,a+n);ctx.decrypt(nonce,out,dest);equal(dest,input,'open overlap');

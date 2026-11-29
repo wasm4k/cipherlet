@@ -51,12 +51,12 @@ if (scope === 'public') {
   assert(['aes', 'chacha', 'salsa'].includes(algorithm));
   assert((isAES ? ['cbc', 'ctr', 'ghash', 'mac'] : ['xor', 'poly1305']).includes(mode));
   assert(size % 128 === 0, 'Kernel profiling uses complete scalar/SIMD batches');
-  const pages = isAES ? 2 : 32;
+  const pages = isAES ? 2 : 1;
   const memory = backend === 'wasm' ? new WebAssembly.Memory({ initial: pages, maximum: pages }) : null;
   const buffer = memory ? memory.buffer : new ArrayBuffer(pages * 65536), bytes = new Uint8Array(buffer);
   const instance = name => new WebAssembly.Instance(new WebAssembly.Module(modules[name]), { e: { m: memory } }).exports;
-  const p = isAES ? 11712 : 288;
-  let length = isAES ? Math.min(size, 53248) : size;
+  const p = isAES ? 11712 : 256, windowSize = isAES ? 53248 : 65280;
+  let length = Math.min(size, windowSize);
   bytes.set(f.input.subarray(0, length), p);
   if (isAES) {
     const core = memory ? instance('aes') : jsAES(buffer), inverse = memory ? instance('inverse') : core;
@@ -78,10 +78,6 @@ if (scope === 'public') {
       if (memory && modules.inverseSimd) inv.k(nr);
       run = memory ? () => inv.r(p, length, nr) : () => core.d(p, length, nr);
     }
-    if (size > length) {
-      const kernel = run;
-      run = () => { for (let pos = 0; pos < size; pos += length) { length = Math.min(53248, size - pos); kernel(); } };
-    }
   } else {
     const core = memory ? instance(algorithm) : (isSalsa ? jsSalsa : jsChaCha)(buffer);
     bytes.set(f.key); bytes.set(f.iv12, 32); bytes.set(f.key, 64); core.k();
@@ -89,7 +85,11 @@ if (scope === 'public') {
     if (algorithm === 'salsa' && memory && modules[accelerator] && mode === 'xor')
       assert(size % 256 === 0, 'Salsa SIMD requires complete four-block batches');
     const stream = memory && modules[accelerator] ? instance(accelerator) : core;
-    run = mode === 'poly1305' ? () => core.u(p, size) : () => stream.r(p, size, 1, 0);
+    run = mode === 'poly1305' ? () => core.u(p, length) : () => stream.r(p, length, 1, 0);
+  }
+  if (size > length) {
+    const kernel = run;
+    run = () => { for (let pos = 0; pos < size; pos += length) { length = Math.min(windowSize, size - pos); kernel(); } };
   }
   destroy = () => bytes.fill(0);
 }

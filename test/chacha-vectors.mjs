@@ -36,7 +36,7 @@ export function chachaVectors(extended = false) {
   }
   const vectors = [];
   for (const size of [...Array.from({ length: 81 }, (_, i) => i), 127, 128, 129,
-    255, 256, 257, 1023, 1024, 4095, 4096, 4097, 16384, 65263, 65264, 65265, 65535, 65536]) {
+    255, 256, 257, 1023, 1024, 4095, 4096, 4097, 16384, 65263, 65264, 65265, 65279, 65280, 65281, 65535, 65536, 130559, 130560, 130561]) {
     const key = bytes(32), nonce = bytes(extended ? 24 : 12), input = bytes(size);
     const aad = bytes([0, 1, 15, 16, 17, 257, size + 19][size % 7]);
     const counter = size % 2 ? 4294967296 - Math.max(1, Math.ceil(size / 64)) : size < 65 ? 0xffffffff : size % 3;
@@ -110,6 +110,8 @@ export function checkChaCha(library, modules, vectors, extended = false) {
       capacity: Math.max(16, input.length) });
     ok(ctx.simd === (variant === 'simd'), 'SIMD selection');
     key.fill(0); // Key ownership belongs to the context after setup.
+    const overlaps = [[0, 3], [3, 0], [0, 0]];
+    if (input.length > 65280) overlaps.push([0, 65281], [65281, 0]);
     const out = new Uint8Array(input.length + 33).fill(0xa5), plain = new Uint8Array(input.length + 1).fill(0xa5);
     if (v.xor) {
       ok(ctx.xor(nonce, input, out, v.counter) === input.length, 'stream length');
@@ -117,8 +119,8 @@ export function checkChaCha(library, modules, vectors, extended = false) {
       ok(out[input.length] === 0xa5, 'stream suffix');
       ctx.xor(nonce, out.subarray(0, input.length), plain, v.counter);
       equal(plain.subarray(0, input.length), input, 'stream inversion');
-      for (const [start, dest] of [[0, 3], [3, 0], [0, 0]]) {
-        const alias = new Uint8Array(input.length + 3); alias.set(input, start);
+      for (const [start, dest] of overlaps) {
+        const alias = new Uint8Array(input.length + Math.max(start, dest)); alias.set(input, start);
         const source = alias.subarray(start, start + input.length), output = alias.subarray(dest);
         ctx.xor(nonce, source, output, v.counter);
         equal(output.subarray(0, input.length), v.xor, 'overlapping stream');
@@ -131,9 +133,12 @@ export function checkChaCha(library, modules, vectors, extended = false) {
       ok(ctx.decrypt(nonce, new Uint8Array(v.sealed), plain, aad) === input.length, 'decryption length');
       equal(plain.subarray(0, input.length), input, 'plaintext');
       ok(plain[input.length] === 0xa5, 'decryption suffix');
-      for (const offset of [0, v.sealed.length - 1]) {
+      for (const offset of [0, v.sealed.length - 1, ...(input.length > 65280 ? [65280] : [])]) {
         const bad = new Uint8Array(v.sealed); bad[offset] ^= 1; plain.fill(0xa5);
         ok(ctx.decrypt(nonce, bad, plain, aad) === -1 && plain.every(x => x === 0xa5), 'tamper output untouched');
+        const saved = bad.slice();
+        ok(ctx.decrypt(nonce, bad, bad.subarray(1), aad) === -1, 'tamper with overlapping output');
+        equal(bad, saved, 'failed overlap untouched');
       }
       nonce[0] ^= 1; plain.fill(0xa5);
       ok(ctx.decrypt(nonce, new Uint8Array(v.sealed), plain, aad) === -1 && plain.every(x => x === 0xa5), 'wrong nonce');
@@ -143,12 +148,12 @@ export function checkChaCha(library, modules, vectors, extended = false) {
         ok(ctx.decrypt(nonce, new Uint8Array(v.sealed), plain, aad) === -1 && plain.every(x => x === 0xa5), 'wrong AAD');
         aad[0] ^= 1;
       }
-      for (const [start, dest] of [[0, 3], [3, 0], [0, 0]]) {
-        const alias = new Uint8Array(input.length + 20); alias.set(input, start);
+      for (const [start, dest] of overlaps) {
+        const alias = new Uint8Array(input.length + 16 + Math.max(start, dest)); alias.set(input, start);
         const source = alias.subarray(start, start + input.length), output = alias.subarray(dest);
         ctx.encrypt(nonce, source, output, aad);
         equal(output.subarray(0, v.sealed.length), v.sealed, 'overlapping encryption');
-        const cipher = new Uint8Array(v.sealed.length + 3); cipher.set(v.sealed, start);
+        const cipher = new Uint8Array(v.sealed.length + Math.max(start, dest)); cipher.set(v.sealed, start);
         const cipherSource = cipher.subarray(start, start + v.sealed.length), target = cipher.subarray(dest);
         ok(ctx.decrypt(nonce, cipherSource, target, aad) === input.length, 'overlapping decryption length');
         equal(target.subarray(0, input.length), input, 'overlapping decryption');

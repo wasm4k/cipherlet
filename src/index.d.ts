@@ -145,7 +145,7 @@ export interface ChaCha20Modules {
 export interface ChaCha20Options {
   /** Auto selects supplied Wasm when available, otherwise handwritten ES5. Default: auto. */
   backend?: 'auto' | 'wasm' | 'js';
-  /** Maximum plaintext/stream bytes; minimum 16, default 65536. Tags have separate reserved space. */
+  /** Logical maximum plaintext/stream bytes; minimum 16, default 65536. Memory stays at one 64 KiB page. */
   capacity?: number;
   /** Module bytes loaded by the caller before setup. */
   modules?: ChaCha20Modules;
@@ -190,7 +190,7 @@ export interface ChaCha20 {
 
 /**
  * Copy a 32-byte key and prepare synchronous ChaCha20/Poly1305 operations.
- * Allocates fixed memory only during setup. No I/O or implicit initialization.
+ * Allocates one fixed 64 KiB page during setup, independent of capacity. No I/O or implicit initialization.
  */
 export function createChaCha20(key: Uint8Array, options?: ChaCha20Options): ChaCha20;
 
@@ -230,7 +230,7 @@ export interface XChaCha20 {
 
 /**
  * Copy a 32-byte key and prepare XChaCha20/Poly1305 with 24-byte nonces.
- * Uses ChaCha20Options and the same binaries. Allocates only during explicit synchronous setup.
+ * Uses ChaCha20Options and the same binaries. Synchronous setup allocates one fixed 64 KiB page at any capacity.
  */
 export function createXChaCha20(key: Uint8Array, options?: ChaCha20Options): XChaCha20;
 
@@ -248,7 +248,7 @@ export interface Salsa20Modules {
 export interface Salsa20Options {
   /** Auto selects supplied Wasm when available, otherwise handwritten ES5. Default: auto. */
   backend?: 'auto' | 'wasm' | 'js';
-  /** Maximum plaintext/stream length; minimum 16, default 65536. Tags use separate reserved space. */
+  /** Logical maximum plaintext/stream length; minimum 16, default 65536. Memory stays at one 64 KiB page. */
   capacity?: number;
   /** Caller-loaded module bytes. */
   modules?: Salsa20Modules;
@@ -305,9 +305,9 @@ export interface XSalsa20 {
   /** Erase the master key, derived key and all fixed storage; permanently disable calls. Safe to repeat. */
   destroy(): void;
 }
-/** Copy a 32-byte key and synchronously prepare Salsa20/20; allocates only during setup. */
+/** Copy a 32-byte key and prepare Salsa20/20 in one fixed 64 KiB page, independent of capacity. */
 export function createSalsa20(key: Uint8Array, options?: Salsa20Options): Salsa20;
-/** Copy a 32-byte key and synchronously prepare XSalsa20 and NaCl/libsodium secretbox. */
+/** Prepare XSalsa20/secretbox synchronously in one fixed 64 KiB page, independent of capacity. */
 export function createXSalsa20(key: Uint8Array, options?: Salsa20Options): XSalsa20;
 
 /** XTS reuses existing AES modules; each binary must be at most 4096 bytes. */
