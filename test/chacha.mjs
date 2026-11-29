@@ -51,6 +51,7 @@ for (const capacity of [-1, 15, NaN, Infinity, 0x80000000]) assert.throws(() => 
 const jsCore = createRequire(import.meta.url)('../src/chacha-js.js');
 const prime = (1n << 130n) - 5n, clamp = 0x0ffffffc0ffffffc0ffffffc0fffffffn;
 function little(b) { let v = 0n; for (let i = b.length - 1; i >= 0; i--) v = (v << 8n) | BigInt(b[i]); return v; }
+let boundaryChecks = 0;
 for (const backend of ['js', 'js-es5', 'wasm']) {
   const memory = backend === 'wasm' ? new WebAssembly.Memory({ initial: 1, maximum: 1 }) : null;
   const buffer = memory ? memory.buffer : new ArrayBuffer(65536), b = new Uint8Array(buffer);
@@ -97,9 +98,32 @@ for (const backend of ['js', 'js-es5', 'wasm']) {
     assert.equal(little(b.subarray(176, 192)),
       (h + little(key.subarray(16))) & ((1n << 128n) - 1n), backend + ' mixed polynomial');
   }
-  // Probe canonical reduction exactly around p, including a carry past 2^130.
   const words = new Uint32Array(buffer), width = memory ? 32n : 13n;
   const count = memory ? 5 : 10, mask = (1n << width) - 1n;
+  // Exercise the JS accumulator invariant at its boundary, including a loose
+  // 14-bit second limb. Compare every update with the independent polynomial,
+  // using both full and partial blocks and the ES5 multiplication fallback.
+  if (!memory) for (const partial of [false, true]) for (const keyByte of [255, 127, 1])
+    for (const top of [0, 4095, 8191]) for (const second of [8191, 8274, 16383]) {
+      const key = new Uint8Array(32).fill(keyByte), r = little(key.subarray(0, 16)) & clamp;
+      b.set(key, 64); core.k(); words.fill(8191, 34, 44); words[35] = second; words[43] = top;
+      let h = 0n;
+      for (let i = 9; i >= 0; i--) h = (h << 13n) + BigInt(words[34 + i]);
+      for (let block = 0; block < 8; block++) {
+        b.fill(block % 2 ? 128 : 255, 256, 272);
+        h = ((h + little(b.subarray(256, 272)) + (partial ? 0n : 1n << 128n)) * r) % prime;
+        core.u(256, 16, partial);
+        let actual = 0n;
+        for (let i = 9; i >= 0; i--) actual = (actual << 13n) + BigInt(words[34 + i]);
+        assert.equal(actual % prime, h, backend + ' boundary polynomial');
+        for (let i = 0; i < 10; i++) assert(words[34 + i] <= (i === 1 ? 16383 : 8191), 'accumulator bound');
+        boundaryChecks++;
+      }
+      core.f();
+      assert.equal(little(b.subarray(176, 192)),
+        (h + little(key.subarray(16))) & ((1n << 128n) - 1n), backend + ' boundary tag');
+    }
+  // Probe canonical reduction exactly around p, including a carry past 2^130.
   for (const value of [0n, 1n, prime - 1n, prime, prime + 1n, prime + 5n, prime + 25n]) {
     b.fill(0); let remaining = value;
     for (let i = 0; i < count; i++) {
@@ -117,4 +141,4 @@ try {
   const result = await webcrypto.subtle.encrypt({ name: 'ChaCha20-Poly1305', iv: new Uint8Array(v.nonce), additionalData: new Uint8Array(v.aad) }, key, new Uint8Array(v.input));
   assert.deepEqual(new Uint8Array(result), new Uint8Array(v.sealed)); subtleChecks++;
 } catch (error) { if (error.name !== 'NotSupportedError') throw error; }
-console.log(`ChaCha20/Poly1305: ${checks} API checks; XChaCha20/Poly1305: ${extendedChecks}; 501 polynomial cases including ES5 multiplication; ${subtleChecks} supported SubtleCrypto comparisons`);
+console.log(`ChaCha20/Poly1305: ${checks} API checks; XChaCha20/Poly1305: ${extendedChecks}; 501 polynomial cases and ${boundaryChecks} boundary states including ES5 multiplication; ${subtleChecks} supported SubtleCrypto comparisons`);

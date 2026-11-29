@@ -16,7 +16,7 @@ export interface AESModules {
    * Optional SIMD CBC decryption accelerator (inverse-simd.wasm).
    * Independent of ctrSimd; scalar AES binaries remain required; GHASH is required when GCM is enabled. Setup validates it once.
    * Unsupported or invalid bytes select scalar Wasm; sizes above 4096 bytes are rejected.
-   * Ciphertexts below 4096 bytes and incomplete batches use scalar inverse AES.
+   * Ciphertexts below 256 bytes and incomplete batches use scalar inverse AES.
    */
   inverseSimd?: Uint8Array;
   /** GHASH module using page two; required unless options.gcm is false. */
@@ -137,7 +137,7 @@ export interface ChaCha20Modules {
   /**
    * Optional chacha-simd.wasm stream accelerator; scalar chacha remains required.
    * Validated once at setup; unsupported/invalid bytes select scalar Wasm.
-   * Modules above 4096 bytes are rejected. Inputs below 4096 bytes use scalar.
+   * Modules above 4096 bytes are rejected. Inputs below 256 bytes use scalar.
    */
   chachaSimd?: Uint8Array;
 }
@@ -242,7 +242,7 @@ export interface Salsa20Modules {
   salsa: Uint8Array;
   /**
    * Optional four-block salsa-simd.wasm accelerator, at most 4096 bytes. Scalar salsa remains required.
-   * Validated once at setup; unsupported or invalid bytes select scalar. Inputs below 4 KiB and tails use scalar.
+   * Validated once at setup; unsupported or invalid bytes select scalar. Stream chunks below 256 bytes and tails use scalar.
    */
   salsaSimd?: Uint8Array;
 }
@@ -322,14 +322,14 @@ export interface AESXTSModules {
   inverse: Uint8Array;
   /**
    * Optional forward-simd.wasm for independent forward AES blocks; validates once during setup.
-   * Encrypts complete eight-block batches in bodies of at least 4096 bytes.
+   * Encrypts complete eight-block batches in bodies of at least 256 bytes.
    * Invalid or unsupported bytes select scalar AES; sizes above 4096 bytes are rejected.
    */
   forwardSimd?: Uint8Array;
   /**
    * Optional inverse-simd.wasm shared with CBC; validates once during setup.
    * Invalid or unsupported bytes select scalar AES; sizes above 4096 bytes are rejected.
-   * Decrypts complete eight-block batches in bodies of at least 4096 bytes.
+   * Decrypts complete eight-block batches in bodies of at least 256 bytes.
    */
   inverseSimd?: Uint8Array;
 }

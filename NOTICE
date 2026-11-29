@@ -5,8 +5,11 @@ Its integer typing and small-table experiment was informed by asmCrypto's
 MIT-licensed AES implementation; the ES5 loop was written independently.
 asmCrypto: https://github.com/asmcrypto/asmcrypto.js
 
-Poly1305's split integer accumulation was informed by noble-ciphers; the
-shared ES5 arithmetic is handwritten over this library's fixed state layout.
+Poly1305's split integer accumulation was informed by noble-ciphers. Its
+ES5 two-pass multiplication schedule is adapted from BearSSL 0.6's
+poly1305_ctmul32.c, Copyright (c) 2017 Thomas Pornin <pornin@bolet.org>, under
+the MIT license below. The arithmetic uses this library's fixed state layout.
+BearSSL: https://www.bearssl.org/gitweb/?p=BearSSL;a=blob;f=src/symcipher/poly1305_ctmul32.c;hb=v0.6
 
 The radix-2^32 Wasm Poly1305 arithmetic in wasm/poly1305.h is adapted from
 Monocypher 4.0.2, Copyright (c) 2017-2020, Loup Vaillant, under BSD-2-Clause.
@@ -30,7 +33,7 @@ noble-ciphers: https://github.com/paulmillr/noble-ciphers
 awasm-noble: https://github.com/paulmillr/awasm-noble
 
 Copyright (c) 2022 Paul Miller (https://paulmillr.com)
-Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>
+Copyright (c) 2016-2017 Thomas Pornin <pornin@bolet.org>
 Copyright (c) 2026 Paul Miller (https://paulmillr.com)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
