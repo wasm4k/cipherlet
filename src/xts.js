@@ -53,13 +53,13 @@ module.exports = function (key, options) {
   if (inverseSimd) inverseSimd.k(nr);
   else if (forwardSimd) forwardSimd.k(nr);
   function runForward(p, n, rounds) {
-    if (!forwardSimd || n < 4096) { enc.r(p, n, rounds, 0); return; }
+    if (!forwardSimd || n < 256) { enc.r(p, n, rounds, 0); return; }
     var body = n & ~127;
     forwardSimd.r(p, body, rounds);
     if (body < n) enc.r(p + body, n - body, rounds, 0);
   }
   function runInverse(p, n, rounds) {
-    if (!inverseSimd || n < 4096) { dec.r(p, n, rounds, 1); return; }
+    if (!inverseSimd || n < 256) { dec.r(p, n, rounds, 1); return; }
     var body = n & ~127;
     inverseSimd.r(p, body, rounds, 1);
     // ECB blocks are independent; scalar AES handles the incomplete batch.

@@ -21,7 +21,7 @@ module.exports = function (key, options, extended) {
       if (useSimd) {
         var scalar = core, accelerated = new WebAssembly.Instance(new WebAssembly.Module(modules.salsaSimd), { e: { m: memory } }).exports;
         core = { r: function (p, n, low, high) {
-          if (n < 4096) { scalar.r(p, n, low, high); return; }
+          if (n < 256) { scalar.r(p, n, low, high); return; }
           var body = n - n % 256, nextLow = low + body / 64;
           accelerated.r(p, body, low, high);
           if (body < n) scalar.r(p + body, n - body, nextLow >>> 0, (high + Math.floor(nextLow / 4294967296)) >>> 0);

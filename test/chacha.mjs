@@ -71,8 +71,34 @@ for (const backend of ['js', 'js-es5', 'wasm']) {
     const first = Math.min(msg.length, 16); core.u(256, first); core.u(256 + first, msg.length - first); core.f();
     assert.equal(little(b.subarray(176, 192)), tag, backend + ' polynomial reduction');
   }
+  // Mixed key/message words exercise carries that repeated-byte fixtures miss.
+  // Split updates at different block boundaries to check persistent state.
+  let seed = 0x4b1d93a7;
+  function randomBytes(n) {
+    const out = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      out[i] = seed >>> 24;
+    }
+    return out;
+  }
+  for (let trial = 0; trial < 48; trial++) {
+    const key = randomBytes(32), msg = randomBytes(16 * [1, 2, 3, 17, 257][trial % 5]);
+    const r = little(key.subarray(0, 16)) & clamp;
+    let h = 0n;
+    for (let p = 0; p < msg.length; p += 16)
+      h = ((h + little(msg.subarray(p, p + 16)) + (1n << 128n)) * r) % prime;
+    b.set(key, 64); core.k(); b.set(msg, 256);
+    for (let p = 0; p < msg.length;) {
+      const n = Math.min(msg.length - p, 16 * (1 + trial % 11));
+      core.u(256 + p, n); p += n;
+    }
+    core.f();
+    assert.equal(little(b.subarray(176, 192)),
+      (h + little(key.subarray(16))) & ((1n << 128n) - 1n), backend + ' mixed polynomial');
+  }
   // Probe canonical reduction exactly around p, including a carry past 2^130.
-  const words = new Uint32Array(buffer), width = memory ? 26n : 13n;
+  const words = new Uint32Array(buffer), width = memory ? 32n : 13n;
   const count = memory ? 5 : 10, mask = (1n << width) - 1n;
   for (const value of [0n, 1n, prime - 1n, prime, prime + 1n, prime + 5n, prime + 25n]) {
     b.fill(0); let remaining = value;
@@ -91,4 +117,4 @@ try {
   const result = await webcrypto.subtle.encrypt({ name: 'ChaCha20-Poly1305', iv: new Uint8Array(v.nonce), additionalData: new Uint8Array(v.aad) }, key, new Uint8Array(v.input));
   assert.deepEqual(new Uint8Array(result), new Uint8Array(v.sealed)); subtleChecks++;
 } catch (error) { if (error.name !== 'NotSupportedError') throw error; }
-console.log(`ChaCha20/Poly1305: ${checks} API checks; XChaCha20/Poly1305: ${extendedChecks}; 357 polynomial cases including ES5 multiplication; ${subtleChecks} supported SubtleCrypto comparisons`);
+console.log(`ChaCha20/Poly1305: ${checks} API checks; XChaCha20/Poly1305: ${extendedChecks}; 501 polynomial cases including ES5 multiplication; ${subtleChecks} supported SubtleCrypto comparisons`);

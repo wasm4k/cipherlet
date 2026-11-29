@@ -30,7 +30,7 @@ module.exports = function createChaCha20(key, options, extended) {
     if (useSimd) {
       var scalar = core, accelerated = new WebAssembly.Instance(new WebAssembly.Module(simdBytes), { e: { m: memory } }).exports;
       core = { r: function (p, n, counter) {
-        if (n < 4096) scalar.r(p, n, counter);
+        if (n < 256) scalar.r(p, n, counter);
         else accelerated.r(p, n, counter);
       }, k: scalar.k, u: scalar.u, f: scalar.f };
     }

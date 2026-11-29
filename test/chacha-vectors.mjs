@@ -101,13 +101,15 @@ export function checkChaCha(library, modules, vectors, extended = false) {
   let checks = 0;
   function ok(condition, message) { if (!condition) throw new Error(message); checks++; }
   function equal(a, b, message) { ok(a.length === b.length && a.every((v, i) => v === b[i]), message); }
-  for (const variant of ['js', 'scalar', ...(modules.chachaSimd ? ['simd'] : [])]) for (const v of vectors) {
+  // Cover both exact-capacity output views and shorter outputs in reused contexts.
+  for (const variant of ['js', 'scalar', ...(modules.chachaSimd ? ['simd'] : [])]) for (const v of vectors)
+    for (const capacity of [Math.max(16, v.input.length), ...(v.input.length >= 255 && v.input.length <= 257 ? [65536] : [])]) {
     const backend = variant === 'js' ? 'js' : 'wasm';
     const key = new Uint8Array(v.key), nonce = new Uint8Array(v.nonce), aad = new Uint8Array(v.aad);
     const backing = new Uint8Array(v.input.length + 3), input = backing.subarray(1, v.input.length + 1);
     input.set(v.input);
     const ctx = library[extended ? 'createXChaCha20' : 'createChaCha20'](key, { backend, modules: variant === 'scalar' ? { chacha: modules.chacha } : modules,
-      capacity: Math.max(16, input.length) });
+      capacity });
     ok(ctx.simd === (variant === 'simd'), 'SIMD selection');
     key.fill(0); // Key ownership belongs to the context after setup.
     const overlaps = [[0, 3], [3, 0], [0, 0]];

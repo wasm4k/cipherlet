@@ -8,6 +8,12 @@ asmCrypto: https://github.com/asmcrypto/asmcrypto.js
 Poly1305's split integer accumulation was informed by noble-ciphers; the
 shared ES5 arithmetic is handwritten over this library's fixed state layout.
 
+The radix-2^32 Wasm Poly1305 arithmetic in wasm/poly1305.h is adapted from
+Monocypher 4.0.2, Copyright (c) 2017-2020, Loup Vaillant, under BSD-2-Clause.
+It uses this project's fixed state, explicit partial-block handling and a
+two-block loop unroll. See licenses/BSD-2-Clause.txt.
+Monocypher: https://github.com/LoupVaillant/Monocypher/blob/4.0.2/src/monocypher.c
+
 The Boolean S-box, MixColumns and their inverses in wasm/ctr-simd.c,
 its forward-simd.c build, and wasm/inverse-simd.c are adapted from
 BoringSSL's crypto/fipsmodule/aes/aes_nohw.cc.inc, Copyright 2019 The BoringSSL

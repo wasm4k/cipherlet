@@ -11,7 +11,8 @@
 #define XOR(a,b) wasm_v128_xor(a,b)
 #define ROW1(v) wasm_i8x16_shuffle(v,v,1,2,3,0,5,6,7,4,9,10,11,8,13,14,15,12)
 #define ROW2(v) wasm_i8x16_shuffle(v,v,2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13)
-#define SHIFT(v) wasm_i8x16_shuffle(v,v,0,5,10,15,4,9,14,3,8,13,2,7,12,1,6,11)
+// Reuse the ShiftRows permutation across all eight bitplanes.
+#define SHIFT(v) wasm_i8x16_swizzle(v,shiftMask)
 #define SWAP(a,b,s,m) do { \
   v128_t t = wasm_v128_and(XOR(wasm_u32x4_shr(a,s),b),wasm_i8x16_splat(m)); \
   a = XOR(a,wasm_i32x4_shl(t,s)); b = XOR(b,t); \
@@ -30,6 +31,7 @@ EXPORT("k") __attribute__((minsize)) void key(u32 nr) {
 #ifdef CRYPTO4K_AES_ECB
 // Independent ECB blocks for XTS, transposed into the shared bitplane layout.
 EXPORT("r") void run(u32 p,u32 n,u32 nr) {
+  v128_t shiftMask=wasm_i8x16_const(0,5,10,15,4,9,14,3,8,13,2,7,12,1,6,11);
   for(u32 pos=0;pos<n;pos+=128) {
     v128_t q0=wasm_v128_load((u8 *)(p+pos+0));
     v128_t q1=wasm_v128_load((u8 *)(p+pos+16));
@@ -55,6 +57,7 @@ EXPORT("r") void run(u32 p,u32 n,u32 nr) {
 #else
 // Requires a counter aligned to eight, whole batches, no low-word wrap.
 EXPORT("r") void run(u32 p,u32 n,u32 nr) {
+  v128_t shiftMask=wasm_i8x16_const(0,5,10,15,4,9,14,3,8,13,2,7,12,1,6,11);
   u32 low=__builtin_bswap32(IV[3]);
   v128_t counter=wasm_v128_load(IV);
   for(u32 pos=0;pos<n;pos+=128,low+=8) {

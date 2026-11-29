@@ -13,6 +13,6 @@
     "test": "node test/aes.mjs && node test/chacha.mjs && node test/salsa.mjs && node test/aes-modes.mjs && node test/runtime.mjs",
     "bench": "node bench/aes.mjs"
   },
-  "license": "(MIT AND Apache-2.0)",
+  "license": "(MIT AND Apache-2.0 AND BSD-2-Clause)",
   "private": true
 }

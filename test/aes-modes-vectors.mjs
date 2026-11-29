@@ -29,7 +29,8 @@ export function aesModeVectors() {
   }
   // Exercise SIMD dispatch, its scalar tail, and every ciphertext-stealing tail
   // after a complete SIMD batch, for both XTS key widths.
-  for(const keyLength of [32,64]) for(const n of [16,...Array.from({length:31},(_,i)=>i+17),64,127,128,129,511,512,513,
+  for(const keyLength of [32,64]) for(const n of [16,...Array.from({length:31},(_,i)=>i+17),64,127,128,129,255,256,257,
+    272,...Array.from({length:15},(_,i)=>273+i),511,512,513,
     4095,4096,4097,4112,...Array.from({length:15},(_,i)=>4113+i),4225,53247,53248,53249,65536,65537,106513]) {
     const key=randomBytes(keyLength),nonce=randomBytes(16),input=randomBytes(n),c=createCipheriv('aes-'+keyLength*4+'-xts',key,nonce);
     vectors.push({mode:'xts',key:[...key],nonce:[...nonce],input:[...input],cipher:[...Buffer.concat([c.update(input),c.final()])]});

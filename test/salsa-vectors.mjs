@@ -60,11 +60,13 @@ export function salsaVectors() {
 export function checkSalsa(lib, modules, vectors) {
   let checks=0;
   function equal(a,b,label) { if(a.length!==b.length||!a.every((v,i)=>v===b[i])) throw new Error(label); checks++; }
-  for(const variant of ['js','scalar',...(modules.salsaSimd?['simd']:[])]) for(const v of vectors) {
+  // Repeat boundary vectors in a larger context to exercise bounded output views.
+  for(const variant of ['js','scalar',...(modules.salsaSimd?['simd']:[])]) for(const v of vectors)
+    for(const capacity of [Math.max(16,v.input.length),...(v.input.length>=255&&v.input.length<=257?[65536]:[])]) {
     const backend=variant==='js'?'js':'wasm';
     const selected=variant==='scalar'?{salsa:modules.salsa}:modules;
     const key=new Uint8Array(v.key),nonce=new Uint8Array(v.nonce),input=new Uint8Array(v.input),n=input.length;
-    const ctx=lib[v.extended?'createXSalsa20':'createSalsa20'](key,{backend,modules:selected,capacity:Math.max(16,n)});
+    const ctx=lib[v.extended?'createXSalsa20':'createSalsa20'](key,{backend,modules:selected,capacity});
     if(ctx.backend!==backend||ctx.simd!==(variant==='simd'))throw new Error('backend selection');
     key.fill(0); // Setup owns its key.
     const raw=new Uint8Array(n+13).fill(91),expected=new Uint8Array(v.raw);

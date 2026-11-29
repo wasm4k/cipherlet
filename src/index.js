@@ -7,7 +7,7 @@ var IV = 9184, HS = 9200, H = 9216, MASK = 9232, SCRATCH = 9248, COUNTER = 9280,
 /**
  * Create a reusable AES key context. All setup is synchronous and explicit.
  * Allocates one 64 KiB page with gcm:false, otherwise two. Operations use an in-place chunk window.
- * Allocation occurs only here; successful operations write to caller-owned outputs.
+ * Data buffers are allocated only here; successful operations write to caller-owned outputs.
  * @param {Uint8Array} key A 16-, 24-, or 32-byte AES key; copied during setup.
  * @param {import('./index').AESOptions} [options] Backend, binary modules and fixed capacity.
  * @returns {import('./index').AES} Prepared AES context; call destroy() after use.
@@ -58,7 +58,7 @@ function createAES(key, options) {
     else enc.r(p, n, rounds, mode);
   }
   function runInverse(p, n, rounds) {
-    if (n < 4096) { dec.r(p, n, rounds); return; }
+    if (n < 256) { dec.r(p, n, rounds); return; }
     var body = n & ~127;
     inverseSimd.r(p, body, rounds);
     // The accelerator preserves the last ciphertext block in IV for chaining.
@@ -70,7 +70,7 @@ function createAES(key, options) {
   function runCounter(p, n, rounds, bits) {
     // Small inputs and batches crossing a counter-field boundary use scalar AES.
     // The SIMD loop handles only complete batches of eight aligned counters.
-    if (n < 4096) { ctr.r(p, n, rounds, bits); return; }
+    if (n < 256) { ctr.r(p, n, rounds, bits); return; }
     var low = b[IV + 12] * 16777216 + (b[IV + 13] << 16) + (b[IV + 14] << 8) + b[IV + 15];
     var limit = bits < 32 ? Math.pow(2, bits) : 4294967296;
     if (low % limit + Math.ceil(n / 16) > limit) { ctr.r(p, n, rounds, bits); return; }

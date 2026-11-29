@@ -67,7 +67,7 @@ try {
         window.Promise = savedPromise; WebAssembly.compile = savedCompile; WebAssembly.instantiate = savedInstantiate;
         if (ctx.backend !== backend) throw new Error('unexpected backend');
         if (ctx.simd !== (variant === 'simd' || variant === 'inverse-only')) throw new Error('unexpected SIMD selection');
-        for (const size of [0, 1, 15, 16, 17, 1024, 4095, 4096, 4097, 53247, 53248, 53249, 65536]) {
+        for (const size of [0, 1, 15, 16, 17, 255, 256, 257, 384, 512, 1024, 1500, 4095, 4096, 4097, 53247, 53248, 53249, 65536]) {
           const input = crypto.getRandomValues(new Uint8Array(size)), iv = crypto.getRandomValues(new Uint8Array(16));
           const aad = crypto.getRandomValues(new Uint8Array(31));
           for (const mode of ['ctr', 'cbc', 'gcm']) {

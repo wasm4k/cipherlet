@@ -62,6 +62,12 @@ validated browser adapter before its published numbers are comparable.
 Native assembly results do not establish Wasm speed. Any adopted optimization
 still needs the 4096-byte, stack, correctness, and measured-gain gates.
 
+[Monocypher 4.0.2's Poly1305](https://github.com/LoupVaillant/Monocypher/blob/4.0.2/src/monocypher.c)
+also supplies a useful scalar reference: clamping allows full 32-bit message
+words and 64-bit product sums. This project's adaptation retains its existing
+fixed state and short-block contract. Native 64-by-64-to-128 multiplication
+implementations are not directly equivalent to the available Wasm operations.
+
 `node bench/chacha.mjs` compares ChaCha20 and ChaCha20-Poly1305 with noble-ciphers
 and awasm-noble; add `--browser` for Chromium. Use `BENCH_MODES=xor,aead` and the
 same size, direction, capacity and sampling settings as AES. `NOBLE_CHACHA`
