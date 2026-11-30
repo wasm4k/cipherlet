@@ -48,7 +48,7 @@ Both expose `xor(nonce, input, output, counterLow?, counterHigh?)` with an unsig
 64-bit block counter expressed as two 32-bit words. XSalsa also exposes
 `encrypt(nonce, input, output)` and `decrypt(nonce, input, output)` compatible
 with NaCl/libsodium secretbox: the 16-byte tag is **prepended**, and there is no AAD.
-Provide `modules: { salsa }` for Wasm. The scalar Salsa/Poly1305 core is 3742 bytes.
+Provide `modules: { salsa }` for Wasm. The scalar Salsa/Poly1305 core is 3362 bytes.
 Optional `salsaSimd` bytes (3285 bytes) select a four-block stream accelerator during setup;
 unsupported SIMD falls back to scalar. Small calls and batch tails remain scalar.
 Both backends use one fixed 64 KiB page: 256 bytes of state, 32 bytes of
