@@ -104,7 +104,8 @@ and the other was stable at parity.
 In complete Chromium calls the same scalar XSalsa core measured about 1.16× the
 rebuilt scalar reference on 1 MiB raw data, versus 0.55× shipped awasm with
 SIMD. Distinguish kernel and public results, and one-shot setup from a prepared
-clone, especially for GCM.
+clone, especially for GCM. SIMD is also engine-dependent: in a stable WebKit
+run, 1 MiB AES-CTR with SIMD reached 0.91–0.93× the project's scalar throughput.
 
 Salsa/XSalsa and secretbox correctness includes independent permutation and
 integer-polynomial oracles. The optional Salsa accelerator satisfies the
