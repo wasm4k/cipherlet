@@ -7,6 +7,7 @@ export function selectComparisons(include) {
     { name: 'wasmVsAwasm', baseline: 'awasm', candidate: 'wasm' },
     { name: 'wasmVsAwasmStream', baseline: 'awasmStream', candidate: 'wasm' },
     { name: 'wasmVsAwasmClone', baseline: 'awasmClone', candidate: 'wasm' },
+    { name: 'scalarVsAwasmClone', baseline: 'awasmClone', candidate: 'scalar' },
     { name: 'jsVsAwasmJs', baseline: 'awasmJs', candidate: 'js' },
     { name: 'jsVsAsm', baseline: 'asmcrypto', candidate: 'js' },
     { name: 'wasmVsAsm', baseline: 'asmcrypto', candidate: 'wasm' },

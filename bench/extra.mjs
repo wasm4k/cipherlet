@@ -47,6 +47,7 @@ const vectors={},entries={},modules=loadModules(dir);
 for(const mode of modes)for(const size of options.sizes){const f=fixture(mode==='xts'?options.keyBits*2:options.keyBits,size);vectors[mode+'-'+size]=native({mode,direction:'encrypt',key:f.key,iv:mode==='ccm'?f.iv12:f.iv16,aad:f.aad,source:f.input});}
 if(names.includes('noble'))entries.noble={entry:resolve(process.env.NOBLE_CIPHERS||'references/noble-ciphers/src/aes.ts')};
 if(names.includes('awasm')){assert(process.env.AWASM_NOBLE);entries.awasm={entry:resolve(process.env.AWASM_NOBLE),backends:{kw:'aes_kw',kwp:'aes_kwp'}};}
+const references=referenceMetadata(entries);
 let results,engine;
 if(!browserMode){const libraries={lib,native};for(const [name,e] of Object.entries(entries))libraries[name]=await import(pathToFileURL(e.entry));results=runExtra(libraries,modules,vectors,options);engine=process.version;}
 else {
@@ -63,7 +64,7 @@ else {
     },{bytes:Object.fromEntries(Object.entries(modules).map(([k,v])=>[k,[...v]])),vs:Object.fromEntries(Object.entries(vectors).map(([k,v])=>[k,[...v]])),options});results=report.results;engine=report.engine;
   }finally{await browser.close();server.close();}
 }
-writeFileSync(join(dir,'extra-'+(browserMode?'browser-':'')+'benchmark.json'),JSON.stringify({engine,openssl:names.includes('native')?process.versions.openssl:undefined,options,references:referenceMetadata(entries),
+writeFileSync(join(dir,'extra-'+(browserMode?'browser-':'')+'benchmark.json'),JSON.stringify({engine,openssl:names.includes('native')?process.versions.openssl:undefined,options,references,
   policy:'warm complete public operations; crypto-4k retains keys and reuses outputs; references/native include per-message setup and output allocation',results},null,2)+'\n');
 if(process.env.BENCH_GATE==='1'&&results.some(r=>Object.values(r.comparisons).some(c=>!c.stable||c.lower95<=1)))process.exitCode=1;
 if(process.env.BENCH_VARIANT_GATE==='1') {

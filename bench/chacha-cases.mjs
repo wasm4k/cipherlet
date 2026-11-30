@@ -43,12 +43,22 @@ export function makeChaChaRun(name, contexts, libraries, args) {
   return { name, fn, output, dispose };
 }
 
-export function runChaCha(libraries, specifications, vectors, options) {
+export function runChaCha(libraries, modules, candidateModules, vectors, options) {
   const { samples, duration, comparisons, sizes, modes, directions, capacity, extended, salsa } = options;
   const key = fixture(256, 0).key, contexts = {}, results = [];
   const names = [...new Set(comparisons.flatMap(c => [c.baseline, c.candidate]))];
+  const core = salsa ? 'salsa' : 'chacha';
+  const scalar = bytes => ({ backend: 'wasm', modules: { [core]: bytes[core] } });
+  const specifications = { js: { backend: 'js' }, wasm: { backend: 'wasm', modules }, scalar: scalar(modules) };
+  if (candidateModules) {
+    specifications.candidateWasm = { backend: 'wasm', modules: candidateModules };
+    specifications.candidateScalar = scalar(candidateModules);
+  }
   for (const [name, spec] of Object.entries(specifications))
-    if (names.includes(name)) contexts[name] = libraries[name][salsa ? (extended ? 'createXSalsa20' : 'createSalsa20') : (extended ? 'createXChaCha20' : 'createChaCha20')](key, { backend: spec.backend, modules: spec.modules, capacity });
+    if (names.includes(name)) contexts[name] = libraries.lib[salsa ? (extended ? 'createXSalsa20' : 'createSalsa20') : (extended ? 'createXChaCha20' : 'createChaCha20')](key, { backend: spec.backend, modules: spec.modules, capacity });
+  const selectedSimd = Object.fromEntries(Object.entries(contexts).map(([name, ctx]) => [name, ctx.simd]));
+  if (contexts.candidateWasm && selectedSimd.candidateWasm !== selectedSimd.wasm)
+    throw new Error('Candidate and current build selected different SIMD backends');
   for (const size of sizes) for (const mode of modes) for (const direction of directions) {
     const f = fixture(256, size), ciphertext = vectors[size + '-' + mode];
     const source = direction === 'encrypt' ? f.input : ciphertext;
@@ -65,5 +75,5 @@ export function runChaCha(libraries, specifications, vectors, options) {
       `${name} ${c.median.toFixed(2)}x (lower ${c.lower95.toFixed(2)}, ${c.stable ? 'stable' : 'NOISY'})`).join('; '));
   }
   for (const ctx of Object.values(contexts)) ctx.destroy();
-  return results;
+  return { selectedSimd, results };
 }

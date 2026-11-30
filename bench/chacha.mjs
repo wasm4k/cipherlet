@@ -27,6 +27,8 @@ const allComparisons = [
   { name: 'wasmVsAwasmClone', baseline: 'awasmClone', candidate: 'wasm' },
   { name: 'scalarVsAwasmClone', baseline: 'awasmClone', candidate: 'scalar' },
   { name: 'wasmVsScalar', baseline: 'scalar', candidate: 'wasm' },
+  { name: 'candidateWasmVsWasm', baseline: 'wasm', candidate: 'candidateWasm' },
+  { name: 'candidateScalarVsScalar', baseline: 'scalar', candidate: 'candidateScalar' },
   { name: 'wasmVsNative', baseline: 'native', candidate: 'wasm' },
   { name: 'jsVsNative', baseline: 'native', candidate: 'js' },
   { name: 'wasmVsSodium', baseline: 'sodium', candidate: 'wasm' },
@@ -56,7 +58,15 @@ if (names.includes('awasm') || names.includes('awasmClone')) {
   assert(process.env.AWASM_NOBLE, 'Set AWASM_NOBLE');
   entries.awasm = { entry: resolve(process.env.AWASM_NOBLE), backends: { xor: salsa ? 'salsa20' : 'chacha20', aead: salsa ? 'salsa_poly1305' : 'chacha_poly1305' } };
 }
-const references = referenceMetadata(entries), modules = (salsa ? loadSalsaModules : loadChaChaModules)(dir), vectors = {};
+const references = referenceMetadata(entries), load = salsa ? loadSalsaModules : loadChaChaModules;
+const modules = load(dir), vectors = {};
+let candidateModules, moduleHashes;
+if (names.includes('candidateWasm') || names.includes('candidateScalar')) {
+  assert(process.env.BENCH_CANDIDATE_DIR, 'Set BENCH_CANDIDATE_DIR to a second audited Wasm build');
+  candidateModules = load(process.env.BENCH_CANDIDATE_DIR);
+  const hashes = bytes => Object.fromEntries(Object.entries(bytes).map(([k, b]) => [k, createHash('sha256').update(b).digest('hex')]));
+  moduleHashes = { current: hashes(modules), candidate: hashes(candidateModules) };
+}
 let sodium;
 if (names.includes('sodium')) {
   assert(process.env.SODIUM_LIBRARY, 'Set SODIUM_LIBRARY to the installed native library');
@@ -79,16 +89,14 @@ for (const size of options.sizes) for (const mode of options.modes) {
   const chunks = [cipher.update(input), cipher.final()]; if (mode === 'aead') chunks.push(cipher.getAuthTag());
   vectors[size + '-' + mode] = new Uint8Array(Buffer.concat(chunks));
 }
-const specifications = { js: { backend: 'js' }, wasm: { backend: 'wasm', modules },
-  scalar: { backend: 'wasm', modules: salsa ? { salsa: modules.salsa } : { chacha: modules.chacha } } };
 if (process.env.BENCH_VARIANT_GATE === '1') {
   assert((salsa ? modules.salsaSimd : modules.chachaSimd) && selected.length === 1 && selected[0] === 'wasmVsScalar',
     'Build with SIMD and select only wasmVsScalar; allocating reference calls can disturb the variant gate');
   assert(options.sizes.some(n => n >= 4096), 'The variant gate needs bulk inputs');
 }
-let results, engine;
+let results, engine, selectedSimd;
 if (!browserMode) {
-  const libraries = { js: lib, wasm: lib, scalar: lib };
+  const libraries = { lib };
   for (const [name, config] of Object.entries(entries)) libraries[name] = await import(pathToFileURL(config.entry));
   libraries.native = ({ mode, direction, key, iv, aad, source }) => {
     const raw = Buffer.alloc(16); raw.set(iv, 4);
@@ -105,7 +113,7 @@ if (!browserMode) {
     libraries.sodium = ({ mode, direction, key, iv, aad, source }, output) =>
       sodium.run(id, mode === 'xor' ? 0 : direction === 'encrypt' ? 1 : 2, key, iv, source, output, aad);
   }
-  results = runChaCha(libraries, specifications, vectors, options); engine = process.version;
+  ({ results, selectedSimd } = runChaCha(libraries, modules, candidateModules, vectors, options)); engine = process.version;
 } else {
   assert(process.env.ESBUILD && process.env.PLAYWRIGHT, 'Set browser/bundler tool paths');
   const esbuild = await import(pathToFileURL(resolve(process.env.ESBUILD)));
@@ -124,22 +132,22 @@ if (!browserMode) {
   try {
     const page = await browser.newPage(); page.on('console', message => console.log(message.text()));
     await page.goto('http://127.0.0.1:' + server.address().port);
-    const report = await page.evaluate(({ options, bytes, vectors }) => {
-      const modules = Object.fromEntries(Object.entries(bytes).map(([k, b]) => [k, new Uint8Array(b)]));
+    const serialize = modules => modules && Object.fromEntries(Object.entries(modules).map(([k, b]) => [k, [...b]]));
+    const report = await page.evaluate(({ options, bytes, candidate, vectors }) => {
+      const decode = list => list && Object.fromEntries(Object.entries(list).map(([k, b]) => [k, new Uint8Array(b)]));
       for (const key of Object.keys(vectors)) {
         const text = atob(vectors[key]), bytes = new Uint8Array(text.length);
         for (let i = 0; i < bytes.length; i++) bytes[i] = text.charCodeAt(i); vectors[key] = bytes;
       }
-      return { engine: navigator.userAgent, results: helpers.runChaCha({ js: crypto4k, wasm: crypto4k, scalar: crypto4k,
-        noble: globalThis.noble, awasm: globalThis.awasm },
-        { js: { backend: 'js' }, wasm: { backend: 'wasm', modules }, scalar: { backend: 'wasm', modules: options.salsa ? { salsa: modules.salsa } : { chacha: modules.chacha } } }, vectors, options) };
-    }, { options, bytes: Object.fromEntries(Object.entries(modules).map(([k, b]) => [k, [...b]])),
+      return { engine: navigator.userAgent, ...helpers.runChaCha({ lib: crypto4k,
+        noble: globalThis.noble, awasm: globalThis.awasm }, decode(bytes), decode(candidate), vectors, options) };
+    }, { options, bytes: serialize(modules), candidate: serialize(candidateModules),
       vectors: Object.fromEntries(Object.entries(vectors).map(([k, b]) => [k, Buffer.from(b).toString('base64')])) });
-    results = report.results; engine = report.engine;
+    ({ results, engine, selectedSimd } = report);
   } finally { await browser.close(); server.close(); }
 }
-writeFileSync(join(dir, algorithm + (browserMode ? '-browser-benchmark.json' : '-benchmark.json')), JSON.stringify({ engine, openssl: names.includes('native') ? process.versions.openssl : undefined, options, references,
+writeFileSync(join(dir, algorithm + (browserMode ? '-browser-benchmark.json' : '-benchmark.json')), JSON.stringify({ engine, openssl: names.includes('native') ? process.versions.openssl : undefined, options, references, selectedSimd, moduleHashes,
   policy: 'warm public APIs; crypto-4k retains its key; awasm clone retains key/nonce/AAD but allocates stream scratch; caller outputs where supported; awasm one-shot AEAD and OpenSSL allocate; libsodium reuses outputs; no workers', results }, null, 2) + '\n');
 if (process.env.BENCH_GATE === '1' && results.some(row => Object.values(row.comparisons).some(c => !c.stable || c.lower95 <= 1))) process.exitCode = 1;
-if (process.env.BENCH_VARIANT_GATE === '1' && results.filter(row => row.size >= 4096)
-  .some(row => !row.comparisons.wasmVsScalar.stable || row.comparisons.wasmVsScalar.lower95 < 1.2)) process.exitCode = 1;
+if (process.env.BENCH_VARIANT_GATE === '1' && (!selectedSimd.wasm || results.filter(row => row.size >= 4096)
+  .some(row => !row.comparisons.wasmVsScalar.stable || row.comparisons.wasmVsScalar.lower95 < 1.2))) process.exitCode = 1;

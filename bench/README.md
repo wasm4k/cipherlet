@@ -14,7 +14,7 @@ Use separate output directories for each engine and record its reported version.
 | [noble-ciphers](https://github.com/paulmillr/noble-ciphers) | `jsVsNoble` | Public CTR/CBC outputs reused; GCM allocates; key expansion per call. |
 | [awasm-noble](https://github.com/paulmillr/awasm-noble) | `wasmVsAwasm`, `scalarVsAwasm` | Compiled single-thread Wasm; public outputs where supported; key expansion per call. |
 | awasm streaming | `wasmVsAwasmStream` | Complete `create/update/finish` operation with reused destination; includes stream allocation and final padding/tag. |
-| awasm prepared stream | `wasmVsAwasmClone` | Public `clone/update/finish` from prepared state; excludes key/AAD setup but includes clone allocation. |
+| awasm prepared stream | `wasmVsAwasmClone`, `scalarVsAwasmClone` | Public `clone/update/finish` from prepared state; excludes key/AAD setup but includes clone allocation. |
 | awasm JS backend | `jsVsAwasmJs` | Generated JS reference using the same one-shot API; benchmark-only, never used by our handwritten fallback. |
 | [asmCrypto](https://github.com/asmcrypto/asmcrypto.js) | `jsVsAsm`, `wasmVsAsm` | Public one-shot CTR/CBC/GCM; includes setup and allocated output. Archived, retained as a speed reference. |
 | [StableLib](https://github.com/StableLib/stablelib) | `jsVsStablelib`, `wasmVsStablelib` | CTR/GCM with retained expanded keys and reused outputs. CBC is skipped because it has no supplied mode implementation. |
@@ -50,10 +50,12 @@ AWASM_NOBLE="$SCALAR_REFERENCE/wasm.js" BENCH_COMPARE=scalarVsAwasm \
 The builder copies the unmodified pinned source to a fresh scratch directory,
 reproduces each shipped binary before changing compiler options, and checks the
 scalar binaries for vector instructions. Reports include compiler flags and
-binary hashes. AES-GCM is excluded: its explicit SIMD remains when automatic
-SIMD is disabled, and the pinned 0.1.3 compiler fails to lower it. The harness
-rejects GCM comparisons using this scalar manifest. Preserve separate results
-against the shipped library.
+binary hashes. For AES-GCM, the pinned compiler must lower explicit vectors and
+expand byte shuffles into scalar integer operations. Folding byte order into
+memory operations passes binary inspection but produces incorrect tags. The
+builder checks the rebuilt GCM against Node/OpenSSL, including partial blocks,
+nonstandard IVs and tampering, before publishing the audit manifest. Preserve
+separate results against the shipped library.
 
 `BENCH_COMPARE=wasmVsNative,jsVsNative` compares AES CTR/CBC/GCM with Node's
 OpenSSL backend, including native per-message setup and output allocation.
@@ -120,6 +122,11 @@ Stream benchmarks also support `wasmVsAwasmClone` and `scalarVsAwasmClone`.
 The reference retains prepared key/nonce/AAD state and reuses the destination,
 but its public `clone()` still allocates stream scratch. Include `finish()` and
 tag verification in every timed call; secretbox has a tag prefix.
+
+For a Wasm kernel change, point `BENCH_CANDIDATE_DIR` at a second build and
+select `candidateScalarVsScalar` or `candidateWasmVsWasm` in `bench/chacha.mjs`.
+Both sides use the current JS wrapper and identical vectors. Reports include
+the module hashes and the SIMD backends actually selected at setup.
 
 Set `BENCH_CIPHER=xchacha` for the corresponding XChaCha20/Poly1305 comparisons.
 It uses 24-byte nonces, the same modules and the same sampling rules. Expected
