@@ -1,6 +1,6 @@
 // Rebuild an unmodified pinned reference in scratch; never edit references/.
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createCipheriv, createHash } from 'node:crypto';
@@ -13,7 +13,12 @@ assert(sourceArg && outputArg && process.env.AWASM_COMPILER,
 const source = resolve(sourceArg), output = resolve(outputArg), compiler = resolve(process.env.AWASM_COMPILER);
 assert(output !== source && !output.startsWith(source + '/'), 'Output must be outside the reference source');
 assert(!existsSync(output), 'Use a new scratch output directory');
-cpSync(source, output, { recursive: true, filter: path => !['node_modules', '.git'].includes(basename(path)) });
+mkdirSync(output, { recursive: true });
+// The copy itself may be interrupted while the shipped wrappers are present.
+const manifestPath = join(output, 'scalar-build.json');
+writeFileSync(manifestPath, '{"modules":{}}\n');
+cpSync(source, output, { recursive: true,
+  filter: path => !['node_modules', '.git', 'scalar-build.json'].includes(basename(path)) });
 mkdirSync(join(output, 'node_modules/@awasm'), { recursive: true });
 symlinkSync(dirname(compiler), join(output, 'node_modules/@awasm/compiler'), 'dir');
 const { toWasm } = await import(pathToFileURL(compiler));
@@ -29,9 +34,6 @@ const compilerPkg = JSON.parse(readFileSync(join(dirname(compiler), 'package.jso
 assert(compilerPkg.version === pkg.devDependencies['@awasm/compiler'], 'Use the reference package\'s pinned compiler');
 const manifest = { package: pkg.name, version: pkg.version, compiler: compilerPkg.version,
   flags: { reuseModule: true, wasmAsHex: false, useSIMD: false, nativeSIMD: false }, modules: {} };
-// An interrupted rebuild must not look like a shipped or audited reference.
-const manifestPath = join(output, 'scalar-build.json');
-writeFileSync(manifestPath, JSON.stringify(manifest) + '\n');
 const auditDir = join(output, 'scalar-audit'); mkdirSync(auditDir);
 for (const name of ['aes_ctr', 'aes_cbc', 'aes_gcm', 'aes_kw', 'aes_kwp',
   'chacha20', 'chacha_poly1305', 'salsa20', 'salsa_poly1305', 'poly1305']) {
@@ -82,4 +84,5 @@ for (const bits of [128, 192, 256]) for (const ivSize of [12, 16, 31]) {
 console.log(checks, 'scalar GCM encryption, decryption and tamper checks passed');
 manifest.sources = Object.fromEntries(['src/modules/ciphers.ts', 'src/modules/mac.ts', 'src/modules/index.ts']
   .map(file => [relative(output, join(output, file)), hash(readFileSync(join(source, file)))]));
-writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+writeFileSync(manifestPath + '.tmp', JSON.stringify(manifest, null, 2) + '\n');
+renameSync(manifestPath + '.tmp', manifestPath);
