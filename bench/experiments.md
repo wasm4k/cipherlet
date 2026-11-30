@@ -99,7 +99,8 @@ The [audited scalar awasm rebuild](README.md) isolates a different comparison.
 In the initial copy-free tests at 4 KiB and just under 64 KiB, scalar ChaCha
 rounds led the scalar reference in Node, Chromium and WebKit. The initial Salsa
 rounds led in V8 but trailed by about 1–2% in WebKit. With the smaller Salsa
-core, the WebKit bulk kernel measured at parity; its 4 KiB repeat was noisy.
+core, both WebKit bulk repeats measured at parity. At 4 KiB one was noisy
+and the other was stable at parity.
 In complete Chromium calls the same scalar XSalsa core measured about 1.16× the
 rebuilt scalar reference on 1 MiB raw data, versus 0.55× shipped awasm with
 SIMD. Distinguish kernel and public results, and one-shot setup from a prepared
