@@ -78,6 +78,8 @@ samples and experimental sources belong in scratch; these notes record decisions
 | Scalar AES final-round table reuse and round-key byte cursors | Not retained. Reusing S-box bytes in the existing forward tables adds masks and grows optimized CTR native code; stable public repeats include parity. Byte-address key stepping shrinks the Wasm files slightly but does not shrink optimized native code, and one stable bulk CTR repeat loses about 7%. Correctness and structural audits pass; neither establishes a repeatable speed gain. |
 | Two complete multiplication passes in JS Poly1305 | Retained. Adapt BearSSL's five-product pass schedule to the existing ten-limb state, carrying across all ten limbs in each pass before folding both final carries. Repeated stable Chromium 4 KiB ChaCha AEAD cases improve about 6–8% for encryption and 11–13% for decryption; bulk gains vary by operation. Node and other repeats include noisy results. CPU profiles identify Poly1305 as roughly half of JS AEAD time; no recurring hot-loop deoptimization appears. Independent polynomial checks cover extreme accumulator states, partial blocks and ES5 multiplication. |
 | Clamp-aware Poly1305 sums and late carry addition | Correct alternatives, not retained alongside the selected two-pass schedule. Clamping proves that nine full limb sums fit in 32 bits; only the first requires splitting. These variants improve some stable cases but do not establish a repeatable advantage over the selected schedule. Adding the carry last in the two-pass version instead loses about 5–7% in stable Node/browser pairs. Fewer source operations or smaller JIT code alone do not determine the choice. |
+| Reuse two scalar Salsa columns and unroll the nine remaining double rounds in threes | Retained. The two columns depend only on the key and nonce within a window. The module shrinks from 3742 to 3362 bytes. Two stable Chromium 4 KiB raw-decrypt runs gained about 3–5%; WebKit gained about 6% in that case. The 64-byte XSalsa raw-decrypt path lost about 1–2%. The bulk SIMD controls included parity; the SIMD module is unchanged. Keeping five double rounds per loop instead grew the candidate to 4079 bytes without a larger demonstrated gain. |
+| Narrow four Poly1305 products involving the top accumulator limb | Not retained. Clamping makes 32-bit products sufficient, but each scalar module grew by 29 bytes and V8 generated a larger update loop. All eight stable scalar ChaCha AEAD results in two independent Chromium runs included parity. A separate carry reorder generated identical Wasm. |
 
 Node gains do not imply browser gains. Ordinary ES5 execution remains supported
 when asm.js optimization is unavailable. Some benchmark cases were noisy and do
@@ -92,6 +94,16 @@ trail the same SIMD reference. Some independent repeats remain noisy. Benchmark
 SIMD separately from its mandatory scalar fallback. Longer sampling cannot fix
 a loaded or stalled browser host. Preserve unsuccessful runs rather than
 selecting only favorable reports.
+
+The [audited scalar awasm rebuild](README.md) isolates a different comparison.
+In the initial copy-free tests at 4 KiB and just under 64 KiB, scalar ChaCha
+rounds led the scalar reference in Node, Chromium and WebKit. The initial Salsa
+rounds led in V8 but trailed by about 1–2% in WebKit. With the smaller Salsa
+core, the WebKit bulk kernel measured at parity; its 4 KiB repeat was noisy.
+In complete Chromium calls the same scalar XSalsa core measured about 1.16× the
+rebuilt scalar reference on 1 MiB raw data, versus 0.55× shipped awasm with
+SIMD. Distinguish kernel and public results, and one-shot setup from a prepared
+clone, especially for GCM.
 
 Salsa/XSalsa and secretbox correctness includes independent permutation and
 integer-polynomial oracles. The optional Salsa accelerator satisfies the
