@@ -8,6 +8,10 @@ Browser benchmarks and `test/browser.mjs` also accept
 `BROWSER_ENGINE=firefox` or `webkit`, with `BROWSER_EXECUTABLE` pointing to the
 matching Playwright-compatible executable. Chromium remains the default.
 Use separate output directories for each engine and record its reported version.
+For an independent SpiderMonkey check without a browser, set `SPIDERMONKEY`
+to its JS shell executable and run `node test/spidermonkey.mjs` after bundling.
+Node supplies the oracle vectors; the shell runs the JS and Wasm backends.
+This does not exercise Firefox's browser integration or SubtleCrypto.
 
 | Reference | Selection in `BENCH_COMPARE` | API and setup |
 | --- | --- | --- |
@@ -88,7 +92,8 @@ It waits for three consecutive two-second polls with total CPU activity at most
 25% and the selected physical core's logical CPUs at most 20%. Omitting `--cpu`
 selects a quiet permitted core. It records load before and during the command
 without changing other workloads. These polls do not replace timing stability
-gates or guarantee an idle VM host.
+gates or guarantee an idle VM host. Keep busy-host diagnostics separate from
+qualifying runs even when their paired timing spreads pass.
 
 For implementation research, inspect [RustCrypto's fixsliced AES and compact
 variant](https://docs.rs/aes/latest/src/aes/lib.rs.html),
