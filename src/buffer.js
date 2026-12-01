@@ -36,9 +36,10 @@ module.exports = function (buffer, capacity, DATA, size) {
     offset = offset || 0;
     var j = 0, p, q;
     if (n >= span) { out.set(payload, offset); j = span; }
-    // Smaller messages benefit from a native copy of a bounded private view.
-    else if (n >= 256 && n < 4096) { out.set(new Uint8Array(buffer, DATA, n), offset); return n; }
-    else for (; j + 4096 <= n; j += 4096) out.set(chunks[j / 4096], offset + j);
+    // Avoid a large byte-copy tail at any length using a bounded private view.
+    else if (n >= 256 && n % 4096 >= 256) {
+      out.set(new Uint8Array(buffer, DATA, n), offset); return n;
+    } else for (; j + 4096 <= n; j += 4096) out.set(chunks[j / 4096], offset + j);
     for (; j + 8 <= n; j += 8) {
       p = DATA + j; q = offset + j;
       out[q] = b[p]; out[q + 1] = b[p + 1]; out[q + 2] = b[p + 2]; out[q + 3] = b[p + 3];

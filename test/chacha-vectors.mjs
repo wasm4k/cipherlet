@@ -36,7 +36,7 @@ export function chachaVectors(extended = false) {
   }
   const vectors = [];
   for (const size of [...Array.from({ length: 81 }, (_, i) => i), 127, 128, 129,
-    255, 256, 257, 1023, 1024, 4095, 4096, 4097, 16384, 65263, 65264, 65265, 65279, 65280, 65281, 65535, 65536, 130559, 130560, 130561]) {
+    255, 256, 257, 1023, 1024, 4095, 4096, 4097, 8191, 16383, 16384, 65263, 65264, 65265, 65279, 65280, 65281, 65535, 65536, 130559, 130560, 130561]) {
     const key = bytes(32), nonce = bytes(extended ? 24 : 12), input = bytes(size);
     const aad = bytes([0, 1, 15, 16, 17, 257, size + 19][size % 7]);
     const counter = size % 2 ? 4294967296 - Math.max(1, Math.ceil(size / 64)) : size < 65 ? 0xffffffff : size % 3;
@@ -103,7 +103,7 @@ export function checkChaCha(library, modules, vectors, extended = false) {
   function equal(a, b, message) { ok(a.length === b.length && a.every((v, i) => v === b[i]), message); }
   // Cover both exact-capacity output views and shorter outputs in reused contexts.
   for (const variant of ['js', 'scalar', ...(modules.chachaSimd ? ['simd'] : [])]) for (const v of vectors)
-    for (const capacity of [Math.max(16, v.input.length), ...(v.input.length >= 255 && v.input.length <= 257 ? [65536] : [])]) {
+    for (const capacity of [Math.max(16, v.input.length), ...([255, 256, 257, 8191, 16383].includes(v.input.length) ? [65536] : [])]) {
     const backend = variant === 'js' ? 'js' : 'wasm';
     const key = new Uint8Array(v.key), nonce = new Uint8Array(v.nonce), aad = new Uint8Array(v.aad);
     const backing = new Uint8Array(v.input.length + 3), input = backing.subarray(1, v.input.length + 1);

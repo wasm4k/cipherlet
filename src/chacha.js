@@ -32,7 +32,7 @@ module.exports = function createChaCha20(key, options, extended) {
       core = { r: function (p, n, counter) {
         if (n < 256) scalar.r(p, n, counter);
         else accelerated.r(p, n, counter);
-      }, k: scalar.k, u: scalar.u, f: scalar.f };
+      }, k: scalar.k, u: scalar.u, f: scalar.f, h: scalar.h, b: scalar.b };
     }
     buffer = memory.buffer; backend = 'wasm';
   } else {
@@ -47,7 +47,7 @@ module.exports = function createChaCha20(key, options, extended) {
   // The original XChaCha key survives per-message subkey derivation. These
   // eight words are outside the length block and inside the existing state.
   if (extended) b.set(key, 224);
-  var prepareNonce = extended ? nonce24 : nonce12;
+  var prepareNonce = extended ? (backend === 'wasm' ? nonce24Wasm : nonce24) : nonce12;
   function ready(n, output, needed) {
     if (dead) throw new Error('destroyed');
     if (n > capacity || output.length < needed) throw new Error('capacity');
@@ -55,6 +55,10 @@ module.exports = function createChaCha20(key, options, extended) {
   function nonce12(nonce) {
     if (nonce.length !== 12) throw new Error('nonce length');
     b.set(nonce, 32);
+  }
+  function nonce24Wasm(nonce) {
+    if (nonce.length !== 24) throw new Error('nonce length');
+    b.set(nonce, 32); core.h();
   }
   function nonce24(nonce) {
     if (nonce.length !== 24) throw new Error('nonce length');
@@ -78,7 +82,9 @@ module.exports = function createChaCha20(key, options, extended) {
     clear(256 + n, end - n); core.u(256, end);
   }
   function begin(nonce, aad) {
-    prepareNonce(nonce); clear(64, 64); core.r(64, 64, 0); core.k();
+    prepareNonce(nonce);
+    if (backend === 'wasm') core.b();
+    else { clear(64, 64); core.r(64, 64, 0); core.k(); }
     if (aad) hashInput(aad, aad.length);
   }
   function hashInput(input, n) {

@@ -7,7 +7,7 @@
   a += b; d ^= a; d = ROT(d,8); c += d; b ^= c; b = ROT(b,7); \
 } while (0)
 
-EXPORT("r") void stream(u32 p, u32 n, u32 counter) {
+EXPORT("r") __attribute__((noinline)) void stream(u32 p, u32 n, u32 counter) {
   u32 k0=KEY[0], k1=KEY[1], k2=KEY[2], k3=KEY[3];
   u32 k4=KEY[4], k5=KEY[5], k6=KEY[6], k7=KEY[7];
   u32 n0=NONCE[0], n1=NONCE[1], n2=NONCE[2];
@@ -54,4 +54,27 @@ EXPORT("r") void stream(u32 p, u32 n, u32 counter) {
   }
 }
 
+// HChaCha shares the scalar permutation. The complete nonce is at 32..55;
+// subtract feed-forward from a zero-input block and retain the original key.
+EXPORT("h") void derive(void) {
+  u32 *key = (u32 *)KEY, *nonce = (u32 *)NONCE, *x = (u32 *)64;
+  u32 counter = nonce[0];
+  for (u32 i = 0; i < 8; i++) key[i] = ((u32 *)224)[i];
+  nonce[0] = nonce[1]; nonce[1] = nonce[2]; nonce[2] = nonce[3];
+  for (u32 i = 0; i < 8; i++) ((u64 *)64)[i] = 0;
+  stream(64, 64, counter);
+  key[0] = x[0] - 0x61707865; key[1] = x[1] - 0x3320646e;
+  key[2] = x[2] - 0x79622d32; key[3] = x[3] - 0x6b206574;
+  key[4] = x[12] - counter; key[5] = x[13] - nonce[0];
+  key[6] = x[14] - nonce[1]; key[7] = x[15] - nonce[2];
+  nonce[0] = 0; nonce[1] = nonce[4]; nonce[2] = nonce[5];
+  for (u32 i = 0; i < 8; i++) ((u64 *)64)[i] = 0;
+}
+
 #include "poly1305.h"
+
+// Generate the per-message authenticator key inside the existing module.
+EXPORT("b") void begin(void) {
+  for (u32 i = 0; i < 8; i++) ((u64 *)64)[i] = 0;
+  stream(64, 64, 0); auth_key();
+}

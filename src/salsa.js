@@ -25,7 +25,7 @@ module.exports = function (key, options, extended) {
           var body = n - n % 256, nextLow = low + body / 64;
           accelerated.r(p, body, low, high);
           if (body < n) scalar.r(p + body, n - body, nextLow >>> 0, (high + Math.floor(nextLow / 4294967296)) >>> 0);
-        }, k: scalar.k, u: scalar.u, f: scalar.f };
+        }, k: scalar.k, u: scalar.u, f: scalar.f, h: scalar.h, b: scalar.b };
       }
     }
     buffer = memory.buffer; backend = 'wasm';
@@ -38,6 +38,7 @@ module.exports = function (key, options, extended) {
   w[48] = 1;
   if (b[192] !== 1) throw new Error('little-endian host required');
   w[48] = 0; b.set(key); if (extended) b.set(key, 224);
+  var prepareNonce = extended && backend === 'wasm' ? nonce24Wasm : nonce;
   function clear(p, n) { for (var i = p; i < p + n; i++) b[i] = 0; }
   function ready(n, output, needed) {
     if (dead) throw new Error('destroyed');
@@ -56,6 +57,10 @@ module.exports = function (key, options, extended) {
     w[6] = w[24] - low; w[7] = w[25] - high;
     for (i = 0; i < 8; i++) b[32 + i] = n[16 + i];
     clear(64, 64);
+  }
+  function nonce24Wasm(n) {
+    if (n.length !== 24) throw new Error('nonce length');
+    b.set(n, 32); core.h();
   }
   function load(input, pos, n) {
     if (pos === 16 && input.length <= io.size + 16) b.set(input, 272);
@@ -112,7 +117,7 @@ module.exports = function (key, options, extended) {
       ready(n, output, n);
       if (low !== (low >>> 0) || high !== (high >>> 0) ||
           (high === 4294967295 && low + Math.ceil(n / 64) > 4294967296)) throw new Error('counter');
-      nonce(iv); return crypt(input, output, n, low, high, 0, 0, false, false);
+      prepareNonce(iv); return crypt(input, output, n, low, high, 0, 0, false, false);
     },
     /** Erase all fixed storage and permanently disable operations. Safe to repeat. @returns {void} */
     destroy: function () { clear(0, b.length); dead = true; }
@@ -127,7 +132,7 @@ module.exports = function (key, options, extended) {
      */
     context.encrypt = function (iv, input, output) {
       var n = input.length, i;
-      ready(n, output, n + 16); nonce(iv);
+      ready(n, output, n + 16); prepareNonce(iv);
       crypt(input, output, n, 0, 0, 0, 16, true, true); core.f();
       for (i = 0; i < 16; i++) output[i] = b[176 + i];
       clear(64, 128); return n + 16;
@@ -142,7 +147,9 @@ module.exports = function (key, options, extended) {
     context.decrypt = function (iv, input, output) {
       var n = input.length - 16, i, bad = 0, pos, take;
       ready(Math.max(n, 0), output, Math.max(n, 0)); if (n < 0) return -1;
-      nonce(iv); clear(64, 64); core.r(64, 64, 0, 0); core.k();
+      prepareNonce(iv);
+      if (backend === 'wasm') core.b();
+      else { clear(64, 64); core.r(64, 64, 0, 0); core.k(); }
       for (pos = 0; pos < n; pos += take) {
         take = Math.min(io.size, n - pos); load(input, 16 + pos, take); auth(take);
       }

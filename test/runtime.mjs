@@ -123,16 +123,18 @@ for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true
   assert.equal(context.simd, variant === 'simd');
   assert.equal((backend === 'wasm' ? memories[memories.length - 1].buffer : buffers[buffers.length - 1]).byteLength, 65536);
   const before = allocations, cipher = output.subarray(0, input.length);
-  const shortInput = input.subarray(0, Math.min(1500, input.length));
-  const shortCipher = output.subarray(0, shortInput.length);
+  const shorter = [1500, 8191, 16383, 1500].map(n => input.subarray(0, Math.min(n, input.length)));
+  const shortCipher = shorter.map(bytes => output.subarray(0, bytes.length));
   const savedSubarray = Uint8Array.prototype.subarray;
   Uint8Array.prototype.subarray = windowSubarray;
   blocked = true;
   try {
     context.xor(nonce, input, output); context.xor(nonce, cipher, plain);
     assert.deepEqual(plain.slice(0, input.length), input);
-    context.xor(nonce, shortInput, output); context.xor(nonce, shortCipher, plain);
-    assert.deepEqual(plain.slice(0, shortInput.length), shortInput);
+    for (let i = 0; i < shorter.length; i++) {
+      context.xor(nonce, shorter[i], output); context.xor(nonce, shortCipher[i], plain);
+      assert.deepEqual(plain.slice(0, shorter[i].length), shorter[i]);
+    }
     context.encrypt(nonce, input, output, aad);
     assert.equal(context.decrypt(nonce, output, plain, aad), input.length);
     output[output.length - 1] ^= 1;

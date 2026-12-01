@@ -26,7 +26,7 @@ AES uses one fixed 64 KiB page with `gcm: false`, or two pages with GCM enabled 
 
 The AES layout reserves bytes 0..8703 for lookup tables, 8704..9791 for keys and mode state, and 9792..11711 for shared SIMD key bitplanes. The payload begins at 11712. GCM's 65,536-byte GHASH table occupies page two. Chunked decryption checks GCM authentication or CBC padding before writing output. CCM decrypts and computes its MAC together, writes each chunk to output, and verifies the tag before returning.
 
-Rebuild the binaries with the matching JavaScript layout and memory limits. The bulk-performance acceptance gate is still open; see the [experiment notes](bench/experiments.md) for the AES and stream-cipher transfer costs.
+Rebuild the binaries with the matching JavaScript wrapper, exports and memory limits. The bulk-performance acceptance gate is still open; see the [experiment notes](bench/experiments.md) for the AES and stream-cipher transfer costs.
 
 CTR uses a 16-byte counter and an optional counter width of 1–128 bits. CBC uses a 16-byte IV and PKCS#7 padding. GCM accepts additional authenticated data and WebCrypto tag lengths, with 128-bit tags by default. See [the typed API](src/index.d.ts) for output sizes and error behavior. Keys, counters, nonces and IVs remain unchanged unless aliased by output.
 
@@ -34,7 +34,7 @@ Use a unique GCM/CTR nonce for each message under a key; use an unpredictable CB
 
 `createChaCha20(keyBytes, options)` accepts a 32-byte key and the same backend/capacity options, with `modules: { chacha: moduleBytes, chachaSimd: optionalBytes }`. Its `xor(nonce, input, output, counter)` implements raw IETF ChaCha20 with a 12-byte nonce and a 32-bit counter, defaulting to zero; counter overflow is rejected. `encrypt(nonce, input, output, aad)` appends a 16-byte Poly1305 tag, and `decrypt(...)` authenticates before writing plaintext, returning `-1` on failure. Use a unique nonce per key; do not reuse a key/nonce between raw stream and AEAD calls. Call `destroy()` to erase the context.
 
-The combined scalar ChaCha20/Poly1305 module is 3149 bytes. Its single 64 KiB page holds 256 bytes of state and a reusable 65,280-byte payload window. Large messages and AAD carry their counter and authenticator state between windows; `capacity` is a logical input limit and does not increase memory. The ES5 implementation uses exact 13-bit limb arithmetic without BigInt or generated C-to-JS code. Its tests use [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), Node native crypto, and an independent integer-polynomial oracle. SubtleCrypto comparisons run when the engine supports ChaCha20-Poly1305; unsupported engines still check Node-generated vectors in the browser.
+The combined scalar ChaCha20/Poly1305 module is 3786 bytes. Its single 64 KiB page holds 256 bytes of state and a reusable 65,280-byte payload window. Large messages and AAD carry their counter and authenticator state between windows; `capacity` is a logical input limit and does not increase memory. The ES5 implementation uses exact 13-bit limb arithmetic without BigInt or generated C-to-JS code. Its tests use [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), Node native crypto, and an independent integer-polynomial oracle. SubtleCrypto comparisons run when the engine supports ChaCha20-Poly1305; unsupported engines still check Node-generated vectors in the browser.
 
 The optional 3202-byte `chacha-simd.wasm` processes four blocks at once and shares scalar Poly1305. Setup validates it once; unsupported or invalid bytes select scalar Wasm. `context.simd` reports selection. Inputs below 256 bytes use scalar, including per-message authentication-key generation. Repeated bulk browser comparisons exceeded the 20% retention gate for both raw stream and AEAD calls; results remain dependent on engine, size and host load.
 
@@ -48,7 +48,7 @@ Both expose `xor(nonce, input, output, counterLow?, counterHigh?)` with an unsig
 64-bit block counter expressed as two 32-bit words. XSalsa also exposes
 `encrypt(nonce, input, output)` and `decrypt(nonce, input, output)` compatible
 with NaCl/libsodium secretbox: the 16-byte tag is **prepended**, and there is no AAD.
-Provide `modules: { salsa }` for Wasm. The scalar Salsa/Poly1305 core is 3362 bytes.
+Provide `modules: { salsa }` for Wasm. The scalar Salsa/Poly1305 core is 3970 bytes.
 Optional `salsaSimd` bytes (3285 bytes) select a four-block stream accelerator during setup;
 unsupported SIMD falls back to scalar. Small calls and batch tails remain scalar.
 Both backends use one fixed 64 KiB page: 256 bytes of state, 32 bytes of

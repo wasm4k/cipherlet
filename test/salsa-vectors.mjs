@@ -49,7 +49,7 @@ export function secretboxOracle(key,nonce,input) {
 }
 export function salsaVectors() {
   const vectors=[];
-  for(const extended of [false,true]) for(const n of [0,1,2,7,15,16,17,31,32,33,47,63,64,65,127,128,129,255,256,257,4095,4096,4097,65183,65184,65185,65200,65215,65216,65217,65247,65248,65249,65536,130399,130400,130401,130431,130432,130433]) {
+  for(const extended of [false,true]) for(const n of [0,1,2,7,15,16,17,31,32,33,47,63,64,65,127,128,129,255,256,257,4095,4096,4097,8191,16383,65183,65184,65185,65200,65215,65216,65217,65247,65248,65249,65536,130399,130400,130401,130431,130432,130433]) {
     const key=randomBytes(32),nonce=randomBytes(extended?24:8),input=randomBytes(n);
     vectors.push({extended,key:[...key],nonce:[...nonce],input:[...input],raw:[...salsaOracle(key,nonce,input)],
       sealed:extended?[...secretboxOracle(key,nonce,input)]:null});
@@ -62,7 +62,7 @@ export function checkSalsa(lib, modules, vectors) {
   function equal(a,b,label) { if(a.length!==b.length||!a.every((v,i)=>v===b[i])) throw new Error(label); checks++; }
   // Repeat boundary vectors in a larger context to exercise bounded output views.
   for(const variant of ['js','scalar',...(modules.salsaSimd?['simd']:[])]) for(const v of vectors)
-    for(const capacity of [Math.max(16,v.input.length),...(v.input.length>=255&&v.input.length<=257?[65536]:[])]) {
+    for(const capacity of [Math.max(16,v.input.length),...([255,256,257,8191,16383].includes(v.input.length)?[65536]:[])]) {
     const backend=variant==='js'?'js':'wasm';
     const selected=variant==='scalar'?{salsa:modules.salsa}:modules;
     const key=new Uint8Array(v.key),nonce=new Uint8Array(v.nonce),input=new Uint8Array(v.input),n=input.length;

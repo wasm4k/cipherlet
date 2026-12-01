@@ -16,7 +16,7 @@ export function aesModeVectors() {
         vectors.push({mode:'ccm',key:[...key],nonce:[...nonce],tagLength,aad:[...aad],input:[...input],cipher:[...Buffer.concat([c.update(input),c.final(),c.getAuthTag()])]});
       }
     }
-    for(const n of [53247,53248,53249,106513]) {
+    for(const n of [8191,16383,53247,53248,53249,106513]) {
       const nonce=randomBytes(12),input=randomBytes(n),aad=randomBytes(53249),c=createCipheriv('aes-'+keyLength*8+'-ccm',key,nonce,{authTagLength:16});
       c.setAAD(aad,{plaintextLength:n});
       vectors.push({mode:'ccm',key:[...key],nonce:[...nonce],tagLength:128,aad:[...aad],input:[...input],cipher:[...Buffer.concat([c.update(input),c.final(),c.getAuthTag()])]});
@@ -31,7 +31,7 @@ export function aesModeVectors() {
   // after a complete SIMD batch, for both XTS key widths.
   for(const keyLength of [32,64]) for(const n of [16,...Array.from({length:31},(_,i)=>i+17),64,127,128,129,255,256,257,
     272,...Array.from({length:15},(_,i)=>273+i),511,512,513,
-    4095,4096,4097,4112,...Array.from({length:15},(_,i)=>4113+i),4225,53247,53248,53249,65536,65537,106513]) {
+    4095,4096,4097,4112,...Array.from({length:15},(_,i)=>4113+i),4225,8191,16383,53247,53248,53249,65536,65537,106513]) {
     const key=randomBytes(keyLength),nonce=randomBytes(16),input=randomBytes(n),c=createCipheriv('aes-'+keyLength*4+'-xts',key,nonce);
     vectors.push({mode:'xts',key:[...key],nonce:[...nonce],input:[...input],cipher:[...Buffer.concat([c.update(input),c.final()])]});
   }

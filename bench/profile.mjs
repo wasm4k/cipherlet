@@ -1,5 +1,7 @@
 // Run separately from benchmarks: V8 profiling/tracing changes execution cost.
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { Session } from 'node:inspector';
 import lib from '../src/index.js';
 import jsAES from '../src/js.js';
 import jsChaCha from '../src/chacha-js.js';
@@ -14,6 +16,8 @@ const scope = process.env.PROFILE_SCOPE || 'public';
 const direction = process.env.PROFILE_DIRECTION || 'encrypt';
 const keyBits = Number(process.env.PROFILE_KEY_BITS || 256);
 const size = Number(process.env.PROFILE_SIZE || 4096), seconds = Number(process.env.PROFILE_SECONDS || 10);
+const cpuFile = process.env.PROFILE_CPU, allocationFile = process.env.PROFILE_ALLOC;
+assert(!(cpuFile && allocationFile), 'Collect CPU and allocation profiles separately');
 assert(['aes', 'chacha', 'xchacha', 'salsa', 'xsalsa', 'xts'].includes(algorithm) && ['js', 'wasm'].includes(backend));
 assert(['public', 'kernel'].includes(scope) && ['encrypt', 'decrypt'].includes(direction));
 assert((algorithm === 'aes' ? [128, 192, 256] : algorithm === 'xts' ? [128, 256] : [256]).includes(keyBits));
@@ -29,6 +33,13 @@ if (scope === 'public') {
   assert((algorithm === 'aes' ? ['ctr', 'cbc', 'gcm', 'ccm', 'kw', 'kwp'] : algorithm === 'xts' ? ['xts'] : algorithm === 'salsa' ? ['xor'] : ['xor', 'aead']).includes(mode));
   const factory = { aes: 'createAES', chacha: 'createChaCha20', xchacha: 'createXChaCha20', salsa: 'createSalsa20', xsalsa: 'createXSalsa20', xts: 'createAESXTS' }[algorithm];
   const context = lib[factory](f.key, { backend, modules, capacity: 1048576, gcm: mode === 'gcm' });
+  if (process.env.PROFILE_SHAPES === '1') {
+    // Optional V8 diagnostics only; runtime code never uses engine intrinsics.
+    const twin = lib[factory](f.key, { backend, modules, capacity: 1048576, gcm: mode === 'gcm' });
+    const shape = new Function('a', 'b', 'return { fast: %HasFastProperties(a), sameMap: %HaveSameMap(a, b) };');
+    console.log('Context shape:', shape(context, twin));
+    twin.destroy();
+  }
   const nonce = algorithm[0] === 'x' && algorithm !== 'xts' ? new Uint8Array([...f.iv12, ...f.iv12]) : algorithm === 'salsa' ? f.iv16.subarray(0, 8) : f.iv12;
   const sealed = new Uint8Array(size + 16);
   const operation = (decrypt, input, out) => {
@@ -93,7 +104,38 @@ if (scope === 'public') {
   }
   destroy = () => bytes.fill(0);
 }
+// Inspector sampling starts after setup and warmup. Command-line V8 tracing
+// still covers both phases, separated by the markers below.
+const warmup = performance.now() + 500;
+while (performance.now() < warmup) for (let i = 0; i < 64; i++) run();
+let session;
+const post = (method, params = {}) => new Promise((resolve, reject) =>
+  session.post(method, params, (error, result) => error ? reject(error) : resolve(result)));
+if (cpuFile || allocationFile) { session = new Session(); session.connect(); }
+if (cpuFile) {
+  await post('Profiler.enable');
+  await post('Profiler.setSamplingInterval', { interval: 500 });
+  await post('Profiler.start');
+}
+if (allocationFile) await post('HeapProfiler.startSampling', {
+  samplingInterval: 4096,
+  // Include transient views even if a collection happens before sampling ends.
+  includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true
+});
+console.log('PROFILE WARM');
 const deadline = performance.now() + seconds * 1000;
-while (performance.now() < deadline) for (let i = 0; i < 64; i++) run();
+let operations = 0;
+while (performance.now() < deadline) {
+  for (let i = 0; i < 64; i++) run();
+  operations += 64;
+}
+console.log('PROFILE END');
+if (cpuFile) writeFileSync(cpuFile, JSON.stringify((await post('Profiler.stop')).profile));
+if (allocationFile) {
+  const { profile } = await post('HeapProfiler.stopSampling');
+  writeFileSync(allocationFile, JSON.stringify({ engine: process.version, algorithm, mode, backend, scope,
+    direction, keyBits, size, operations, samplingInterval: 4096, includesCollected: true, profile }));
+}
+if (session) session.disconnect();
 destroy();
 console.log('Profile workload completed:', scope, algorithm, mode, direction, backend, size);

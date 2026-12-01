@@ -73,7 +73,7 @@ for (const variant of ['js', 'scalar', ...(modules.ctrSimd ? ['simd'] : [])]) {
     const key = bytes(keySize), keyCopy = key.slice(), c = createAES(key, { backend, modules: selectedModules });
     assert.equal(c.backend, backend);
     assert.equal(c.simd, variant === 'simd');
-    for (const n of [0, 1, 2, 15, 16, 17, 31, 32, 63, 128, 255, 256, 257, 383, 384, 385, 511, 512, 513, 1025, 1500, 4095, 4096, 4097, 8193, 53247, 53248, 53249, 65536]) {
+    for (const n of [0, 1, 2, 15, 16, 17, 31, 32, 63, 128, 255, 256, 257, 383, 384, 385, 511, 512, 513, 1025, 1500, 4095, 4096, 4097, 8191, 8193, 16383, 53247, 53248, 53249, 65536]) {
       const input = bytes(n), original = input.slice(), iv = bytes(16), ivCopy = iv.slice(), aad = bytes(n % 33);
       for (const mode of ['ctr', 'cbc', 'gcm']) {
         const nonce = mode === 'gcm' ? iv.subarray(0, 12) : iv;

@@ -1,10 +1,10 @@
-// Salsa20/20 with a 64-bit block counter; XSalsa derives its subkey in the wrapper.
+// Salsa20/20 with a 64-bit block counter and XSalsa subkey derivation.
 #include "chacha-layout.h"
 #define ROT(x,n) (((x) << (n)) | ((x) >> (32-(n))))
 #define QR(a,b,c,d) do { \
   b ^= ROT(a+d,7); c ^= ROT(b+a,9); d ^= ROT(c+b,13); a ^= ROT(d+c,18); \
 } while (0)
-EXPORT("r") void stream(u32 p, u32 n, u32 low, u32 high) {
+EXPORT("r") __attribute__((noinline)) void stream(u32 p, u32 n, u32 low, u32 high) {
   u32 k0=KEY[0], k1=KEY[1], k2=KEY[2], k3=KEY[3];
   u32 k4=KEY[4], k5=KEY[5], k6=KEY[6], k7=KEY[7];
   u32 n0=NONCE[0], n1=NONCE[1];
@@ -30,5 +30,25 @@ EXPORT("r") void stream(u32 p, u32 n, u32 low, u32 high) {
     p+=64; n=n>64?n-64:0; low++; high+=low==0;
   }
 }
+// HSalsa uses the same permutation without feed-forward. The complete nonce
+// is at 32..55; master key and scratch stay in the existing fixed state.
+EXPORT("h") void derive(void) {
+  u32 *key = (u32 *)KEY, *nonce = (u32 *)NONCE, *x = (u32 *)64;
+  u32 low = nonce[2], high = nonce[3];
+  for (u32 i = 0; i < 8; i++) key[i] = ((u32 *)224)[i];
+  for (u32 i = 0; i < 8; i++) ((u64 *)64)[i] = 0;
+  stream(64, 64, low, high);
+  key[0] = x[0] - 0x61707865; key[1] = x[5] - 0x3320646e;
+  key[2] = x[10] - 0x79622d32; key[3] = x[15] - 0x6b206574;
+  key[4] = x[6] - nonce[0]; key[5] = x[7] - nonce[1];
+  key[6] = x[8] - low; key[7] = x[9] - high;
+  nonce[0] = nonce[4]; nonce[1] = nonce[5];
+  for (u32 i = 0; i < 8; i++) ((u64 *)64)[i] = 0;
+}
 #define POLY_PARTIAL
 #include "poly1305.h"
+
+EXPORT("b") void begin(void) {
+  for (u32 i = 0; i < 8; i++) ((u64 *)64)[i] = 0;
+  stream(64, 64, 0, 0); auth_key();
+}

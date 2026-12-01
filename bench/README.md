@@ -174,6 +174,24 @@ after preparing ciphertext and checking the result. `PROFILE_SIZE`,
 `PROFILE_SECONDS`, and `PROFILE_KEY_BITS` control the fixture (XTS uses two keys
 of the selected length). Set `PROFILE_SCALAR=1` to exclude optional accelerators.
 
+`PROFILE_CPU="$RUN_DIR/cpu.cpuprofile"` starts inspector CPU sampling after
+setup and a 500 ms warmup. Use `PROFILE_ALLOC="$RUN_DIR/alloc.json"` in a
+separate run to sample allocations, including objects collected during the run.
+`node bench/allocation-report.mjs "$RUN_DIR/alloc.json"` reports estimated
+allocation bytes per operation and their call stacks. This measures allocation
+volume, including temporary views; it does not measure retained memory or new
+data buffers. Harness and inspector allocations appear separately in the stacks.
+
+With V8's `--allow-natives-syntax`, `PROFILE_SHAPES=1` checks public contexts
+for fast properties and matching hidden classes across two instances. For
+property feedback, use `--log-ic --log-maps --no-logfile-per-isolate` with
+`--logfile="$RUN_DIR/v8.log"`. Keep these diagnostic flags out of timing runs.
+`PROFILE WARM` and `PROFILE END` delimit the warmed workload in JIT traces.
+Fast properties and optimized code are diagnostic evidence, not speed claims.
+See V8's [property layout explanation](https://v8.dev/blog/fast-properties) and
+the inspector's [allocation sampling protocol](https://chromedevtools.github.io/devtools-protocol/tot/HeapProfiler/)
+for the meaning of these diagnostics.
+
 `PROFILE_SCOPE=kernel` calls the private cores directly, excluding public copies
 and mode framing. Supported kernels are AES `cbc/ctr/ghash/mac` and
 ChaCha/Salsa `xor/poly1305`; sizes must be multiples of 128 bytes (256 for
