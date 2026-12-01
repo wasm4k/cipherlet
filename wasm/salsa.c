@@ -52,3 +52,9 @@ EXPORT("b") void begin(void) {
   for (u32 i = 0; i < 8; i++) ((u64 *)64)[i] = 0;
   stream(64, 64, 0, 0); auth_key();
 }
+
+// Clear consumed authenticator state after the caller has copied or checked the tag.
+EXPORT("z") void auth_clear(void) {
+  #pragma clang loop unroll(disable)
+  for(u32 p=64;p<192;p+=8)*(u64 *)p=0;
+}

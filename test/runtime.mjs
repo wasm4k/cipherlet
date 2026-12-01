@@ -123,6 +123,8 @@ for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true
   assert.equal(context.simd, variant === 'simd');
   assert.equal((backend === 'wasm' ? memories[memories.length - 1].buffer : buffers[buffers.length - 1]).byteLength, 65536);
   const before = allocations, cipher = output.subarray(0, input.length);
+  const overlap = new Uint8Array(capacity + 49);
+  const overlapCipher = overlap.subarray(0, capacity + 16), overlapPlain = overlap.subarray(33, 33 + capacity);
   const shorter = [1500, 8191, 16383, 1500].map(n => input.subarray(0, Math.min(n, input.length)));
   const shortCipher = shorter.map(bytes => output.subarray(0, bytes.length));
   const savedSubarray = Uint8Array.prototype.subarray;
@@ -139,6 +141,9 @@ for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true
     assert.equal(context.decrypt(nonce, output, plain, aad), input.length);
     output[output.length - 1] ^= 1;
     assert.equal(context.decrypt(nonce, output, plain, aad), -1);
+    context.encrypt(nonce, input, overlapCipher, aad);
+    assert.equal(context.decrypt(nonce, overlapCipher, overlapPlain, aad), capacity);
+    assert.deepEqual(overlapPlain, input, 'bounded forward-overlap decryption');
     context.destroy();
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
   assert.equal(allocations, before, 'ChaCha/XChaCha calls allocate no data buffers');
@@ -149,18 +154,29 @@ for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true
   const context = sandbox.exports[extended ? 'createXSalsa20' : 'createSalsa20'](new Uint8Array(32).fill(7), {
     backend, modules: variant === 'scalar' ? { salsa: salsaModules.salsa } : salsaModules, capacity });
   assert.equal(context.simd, variant === 'simd');
-  assert.equal((backend === 'wasm' ? memories[memories.length - 1].buffer : buffers[buffers.length - 1]).byteLength, 65536);
+  const state = backend === 'wasm' ? memories[memories.length - 1].buffer : buffers[buffers.length - 1];
+  assert.equal(state.byteLength, 65536);
+  const authState = new Uint8Array(state, 64, 128);
   const input = new Uint8Array(capacity).fill(9), output = new Uint8Array(capacity + (extended ? 16 : 0)), plain = new Uint8Array(capacity);
   const nonce = new Uint8Array(extended ? 24 : 8), cipher = output.subarray(0, capacity);
+  const overlap = new Uint8Array(capacity + 49);
+  const overlapCipher = overlap.subarray(0, capacity + 16), overlapPlain = overlap.subarray(33, 33 + capacity);
   const before = allocations, savedSubarray = Uint8Array.prototype.subarray;
   Uint8Array.prototype.subarray = windowSubarray;
   blocked = true;
   try {
     context.xor(nonce, input, output); context.xor(nonce, cipher, plain); assert.deepEqual(plain, input);
     if (extended) {
-      context.encrypt(nonce, input, output); assert.equal(context.decrypt(nonce, output, plain), capacity);
+      context.encrypt(nonce, input, output);
+      assert(authState.every(x => x === 0), 'secretbox encryption erases consumed authenticator state');
+      assert.equal(context.decrypt(nonce, output, plain), capacity);
+      assert(authState.every(x => x === 0), 'secretbox decryption erases consumed authenticator state');
       assert.deepEqual(plain, input); output[0] ^= 1; plain.fill(0xa5);
       assert.equal(context.decrypt(nonce, output, plain), -1); assert(plain.every(x => x === 0xa5));
+      assert(authState.every(x => x === 0), 'secretbox failure erases consumed authenticator state');
+      context.encrypt(nonce, input, overlapCipher);
+      assert.equal(context.decrypt(nonce, overlapCipher, overlapPlain), capacity);
+      assert.deepEqual(overlapPlain, input, 'bounded secretbox forward overlap');
     }
     context.destroy();
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }

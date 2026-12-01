@@ -53,7 +53,12 @@ module.exports = function (buffer, capacity, DATA, size) {
     var start = input.byteOffset + from, dest = out.byteOffset + to;
     if (input.buffer === out.buffer && dest > start && dest < start + n) {
       if (from === 0 && n === input.length) out.set(input, to);
-      else for (var j = n - 1; j >= 0; j--) out[to + j] = input[from + j];
+      else for (var left = n, take; left > 0; left -= take) {
+        // set handles overlap within a window. Visit windows backward to
+        // preserve unread input, keeping every temporary view within 64 KiB.
+        take = Math.min(left, 65536);
+        out.set(input.subarray(from + left - take, from + left), to + left - take);
+      }
       return true;
     }
     return false;

@@ -2,19 +2,19 @@
 
 // Handwritten exact 13-bit arithmetic shared by ChaCha and secretbox.
 module.exports = function (buffer) {
-  var b = new Uint8Array(buffer), w = new Uint32Array(buffer);
+  var w = new Uint32Array(buffer);
   // Every product is below 2^30. imul removes speculative overflow checks;
   // the ordinary multiplication fallback is exact on ES5-only engines.
   var mul = Math.imul || function (a, b) { return (a * b) | 0; };
   function key() {
-    var i, bit, at;
-    w[16]&=0x0fffffff; w[17]&=0x0ffffffc; w[18]&=0x0ffffffc; w[19]&=0x0ffffffc;
-    for (i=0; i<10; i++) {
-      bit=i*13; at=64+(bit>>>3);
-      w[24+i]=((b[at]|(b[at+1]<<8)|(b[at+2]<<16))>>>(bit&7))&8191;
-      w[34+i]=0;
-    }
-    w[33]&=127;
+    // Extract clamped limbs from four words instead of overlapping byte loads.
+    var i,t0=w[16]&0x0fffffff,t1=w[17]&0x0ffffffc,t2=w[18]&0x0ffffffc,t3=w[19]&0x0ffffffc;
+    w[16]=t0;w[17]=t1;w[18]=t2;w[19]=t3;
+    w[24]=t0&8191;w[25]=(t0>>>13)&8191;w[26]=((t0>>>26)|(t1<<6))&8191;
+    w[27]=(t1>>>7)&8191;w[28]=((t1>>>20)|(t2<<12))&8191;
+    w[29]=(t2>>>1)&8191;w[30]=(t2>>>14)&8191;w[31]=((t2>>>27)|(t3<<5))&8191;
+    w[32]=(t3>>>8)&8191;w[33]=t3>>>21;
+    for(i=34;i<44;i++)w[i]=0;
   }
   function update(p,n,partial) {
     var r0=w[24]|0,r1=w[25]|0,r2=w[26]|0,r3=w[27]|0,r4=w[28]|0;
@@ -65,7 +65,7 @@ module.exports = function (buffer) {
     w[39]=h5; w[40]=h6; w[41]=h7; w[42]=h8; w[43]=h9;
   }
   function finish() {
-    var i,c=0,g,mask,bit,limb,shift,value;
+    var i,c=0,g,mask;
     // Fully carry, then select h or h-p without a secret-dependent branch.
     for (i=0; i<10; i++) { c+=w[34+i]; w[34+i]=c&8191; c=Math.floor(c/8192); }
     c*=5;
@@ -76,13 +76,14 @@ module.exports = function (buffer) {
     for (i=0; i<10; i++) {
       g=w[34+i]+c; c=g>>>13; w[34+i]=(w[34+i]&~mask)|(g&8191&mask);
     }
-    // Repack one byte at a time and add s with carries; only 16 iterations.
-    c=0;
-    for (i=0; i<16; i++) {
-      bit=i*8; limb=Math.floor(bit/13); shift=bit%13;
-      value=(w[34+limb]>>>shift)|(w[35+limb]<<(13-shift));
-      c+=(value&255)+b[80+i]; b[176+i]=c&255; c=c>>>8;
-    }
+    // Four exact 33-bit sums; word stores retain the low 32 bits.
+    c=((w[34]|(w[35]<<13)|(w[36]<<26))>>>0)+w[20]; w[44]=c; g=Math.floor(c/4294967296);
+    c=((w[36]>>>6)|(w[37]<<7)|(w[38]<<20))>>>0;
+    c+=w[21]+g; w[45]=c;
+    g=Math.floor(c/4294967296);
+    c=(((w[38]>>>12)|(w[39]<<1)|(w[40]<<14)|(w[41]<<27))>>>0)+w[22]+g; w[46]=c;
+    g=Math.floor(c/4294967296);
+    w[47]=(((w[41]>>>5)|(w[42]<<8)|(w[43]<<21))>>>0)+w[23]+g;
   }
   return { k:key, u:update, f:finish };
 };

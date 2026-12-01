@@ -36,7 +36,7 @@ Use a unique GCM/CTR nonce for each message under a key; use an unpredictable CB
 
 The combined scalar ChaCha20/Poly1305 module is 3786 bytes. Its single 64 KiB page holds 256 bytes of state and a reusable 65,280-byte payload window. Large messages and AAD carry their counter and authenticator state between windows; `capacity` is a logical input limit and does not increase memory. The ES5 implementation uses exact 13-bit limb arithmetic without BigInt or generated C-to-JS code. Its tests use [RFC 8439](https://www.rfc-editor.org/rfc/rfc8439), Node native crypto, and an independent integer-polynomial oracle. SubtleCrypto comparisons run when the engine supports ChaCha20-Poly1305; unsupported engines still check Node-generated vectors in the browser.
 
-The optional 3202-byte `chacha-simd.wasm` processes four blocks at once and shares scalar Poly1305. Setup validates it once; unsupported or invalid bytes select scalar Wasm. `context.simd` reports selection. Inputs below 256 bytes use scalar, including per-message authentication-key generation. Repeated bulk browser comparisons exceeded the 20% retention gate for both raw stream and AEAD calls; results remain dependent on engine, size and host load.
+The optional 3952-byte `chacha-simd.wasm` processes four blocks at once and shares scalar Poly1305. Setup validates it once; unsupported or invalid bytes select scalar Wasm. `context.simd` reports selection. Inputs below 256 bytes use scalar, including per-message authentication-key generation. Repeated bulk browser comparisons exceeded the 20% retention gate for both raw stream and AEAD calls; results remain dependent on engine, size and host load.
 
 `createXChaCha20(keyBytes, options)` provides the same operations with **24-byte nonces**, using the same binaries, options and fixed memory. It implements the [XChaCha construction](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-xchacha-03); raw `xor` accepts a 32-bit counter and rejects wrap. Each call derives its subkey from the original key; `destroy()` erases both. Tests include published vectors, an independent HChaCha permutation followed by Node crypto, and browser cross-checks. Node and SubtleCrypto do not supply a direct XChaCha oracle in the tested engines.
 
@@ -48,7 +48,7 @@ Both expose `xor(nonce, input, output, counterLow?, counterHigh?)` with an unsig
 64-bit block counter expressed as two 32-bit words. XSalsa also exposes
 `encrypt(nonce, input, output)` and `decrypt(nonce, input, output)` compatible
 with NaCl/libsodium secretbox: the 16-byte tag is **prepended**, and there is no AAD.
-Provide `modules: { salsa }` for Wasm. The scalar Salsa/Poly1305 core is 3970 bytes.
+Provide `modules: { salsa }` for Wasm. The scalar Salsa/Poly1305 core is 4007 bytes.
 Optional `salsaSimd` bytes (3285 bytes) select a four-block stream accelerator during setup;
 unsupported SIMD falls back to scalar. Small calls and batch tails remain scalar.
 Both backends use one fixed 64 KiB page: 256 bytes of state, 32 bytes of

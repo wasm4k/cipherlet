@@ -51,7 +51,7 @@ for (const capacity of [-1, 15, NaN, Infinity, 0x80000000]) assert.throws(() => 
 const jsCore = createRequire(import.meta.url)('../src/chacha-js.js');
 const prime = (1n << 130n) - 5n, clamp = 0x0ffffffc0ffffffc0ffffffc0fffffffn;
 function little(b) { let v = 0n; for (let i = b.length - 1; i >= 0; i--) v = (v << 8n) | BigInt(b[i]); return v; }
-let boundaryChecks = 0;
+let boundaryChecks = 0, finishChecks = 0;
 for (const backend of ['js', 'js-es5', 'wasm']) {
   const memory = backend === 'wasm' ? new WebAssembly.Memory({ initial: 1, maximum: 1 }) : null;
   const buffer = memory ? memory.buffer : new ArrayBuffer(65536), b = new Uint8Array(buffer);
@@ -123,14 +123,20 @@ for (const backend of ['js', 'js-es5', 'wasm']) {
       assert.equal(little(b.subarray(176, 192)),
         (h + little(key.subarray(16))) & ((1n << 128n) - 1n), backend + ' boundary tag');
     }
-  // Probe canonical reduction exactly around p, including a carry past 2^130.
-  for (const value of [0n, 1n, prime - 1n, prime, prime + 1n, prime + 5n, prime + 25n]) {
+  // Probe canonical reduction and carries across each 32-bit tag word.
+  const finishValues = [0n, 1n, prime - 1n, prime, prime + 1n, prime + 5n, prime + 25n];
+  for (const bits of [32n, 64n, 96n, 128n])
+    for (const delta of [-1n, 0n, 1n]) finishValues.push((1n << bits) + delta);
+  const tagMask = (1n << 128n) - 1n;
+  for (const value of finishValues) for (const pad of [0n, 1n, 0x100000001n, tagMask]) {
     b.fill(0); let remaining = value;
     for (let i = 0; i < count; i++) {
       words[34 + i] = Number(i === count - 1 ? remaining : remaining & mask); remaining >>= width;
     }
-    b.fill(255, 80, 96); core.f();
-    assert.equal(little(b.subarray(176, 192)), (value % prime + ((1n << 128n) - 1n)) & ((1n << 128n) - 1n));
+    for (let i = 0; i < 16; i++) b[80 + i] = Number((pad >> BigInt(8 * i)) & 255n);
+    core.f();
+    assert.equal(little(b.subarray(176, 192)), (value % prime + pad) & tagMask, backend + ' final carry');
+    finishChecks++;
   }
 }
 // Some engines expose this newer WebCrypto algorithm; do not invent an oracle
@@ -141,4 +147,4 @@ try {
   const result = await webcrypto.subtle.encrypt({ name: 'ChaCha20-Poly1305', iv: new Uint8Array(v.nonce), additionalData: new Uint8Array(v.aad) }, key, new Uint8Array(v.input));
   assert.deepEqual(new Uint8Array(result), new Uint8Array(v.sealed)); subtleChecks++;
 } catch (error) { if (error.name !== 'NotSupportedError') throw error; }
-console.log(`ChaCha20/Poly1305: ${checks} API checks; XChaCha20/Poly1305: ${extendedChecks}; 501 polynomial cases and ${boundaryChecks} boundary states including ES5 multiplication; ${subtleChecks} supported SubtleCrypto comparisons`);
+console.log(`ChaCha20/Poly1305: ${checks} API checks; XChaCha20/Poly1305: ${extendedChecks}; polynomial checks, ${boundaryChecks} boundary states and ${finishChecks} final carries including ES5 multiplication; ${subtleChecks} supported SubtleCrypto comparisons`);

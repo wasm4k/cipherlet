@@ -4,12 +4,15 @@
 #include <wasm_simd128.h>
 #define ADD wasm_i32x4_add
 #define XOR wasm_v128_xor
-#define R16(x) wasm_i8x16_shuffle(x,x,2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13)
+#define R16(x) wasm_i8x16_swizzle(x,mask16)
 // A constant swizzle lets V8 reuse the byte-rotate mask across quarter rounds.
 #define R8(x) wasm_i8x16_swizzle(x,mask8)
 #define ROL(x,n) wasm_v128_or(wasm_i32x4_shl(x,n),wasm_u32x4_shr(x,32-n))
 #define VQR(a,b,c,d) do { a=ADD(a,b); d=R16(XOR(d,a)); c=ADD(c,d); b=ROL(XOR(b,c),12); a=ADD(a,b); d=R8(XOR(d,a)); c=ADD(c,d); b=ROL(XOR(b,c),7); } while(0)
-static void small(u32 p,u32 n,u32 counter) {
+#define ROT(x,n) (((x)<<(n))|((x)>>(32-(n))))
+#define SCALAR_QR(a,b,c,d) do {a+=b;d=ROT(d^a,16);c+=d;b=ROT(b^c,12);a+=b;d=ROT(d^a,8);c+=d;b=ROT(b^c,7);}while(0)
+static __attribute__((noinline)) void small(u32 p,u32 n,u32 counter) {
+  v128_t mask16=wasm_i8x16_const(2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13);
   v128_t mask8=wasm_i8x16_const(3,0,1,2,7,4,5,6,11,8,9,10,15,12,13,14);
   v128_t k0=wasm_v128_load(KEY),k1=wasm_v128_load((const void *)16);
   v128_t sigma=wasm_i32x4_const(0x61707865,0x3320646e,0x79622d32,0x6b206574);
@@ -38,6 +41,7 @@ static inline __attribute__((always_inline)) void transpose(u32 p,v128_t a,v128_
   wasm_v128_store((void*)(p+192),XOR(wasm_v128_load((void*)(p+192)),wasm_i32x4_shuffle(w,x,2,3,6,7)));
 }
 EXPORT("r") void stream(u32 p,u32 n,u32 counter) {
+  v128_t mask16=wasm_i8x16_const(2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13);
   v128_t mask8=wasm_i8x16_const(3,0,1,2,7,4,5,6,11,8,9,10,15,12,13,14);
   v128_t k0=wasm_i32x4_splat(0x61707865);
   v128_t k1=wasm_i32x4_splat(0x3320646e);
@@ -54,25 +58,38 @@ EXPORT("r") void stream(u32 p,u32 n,u32 counter) {
   v128_t k13=wasm_i32x4_splat(NONCE[0]);
   v128_t k14=wasm_i32x4_splat(NONCE[1]);
   v128_t k15=wasm_i32x4_splat(NONCE[2]);
+  // These three columns do not depend on the block counter. Compute them
+  // once with scalar arithmetic, then broadcast across the four block lanes.
+  u32 ca1=0x3320646e,cb1=KEY[1],cc1=KEY[5],cd1=NONCE[0];
+  SCALAR_QR(ca1,cb1,cc1,cd1);
+  v128_t a1=wasm_i32x4_splat(ca1),b1=wasm_i32x4_splat(cb1),c1=wasm_i32x4_splat(cc1),d1=wasm_i32x4_splat(cd1);
+  u32 ca2=0x79622d32,cb2=KEY[2],cc2=KEY[6],cd2=NONCE[1];
+  SCALAR_QR(ca2,cb2,cc2,cd2);
+  v128_t a2=wasm_i32x4_splat(ca2),b2=wasm_i32x4_splat(cb2),c2=wasm_i32x4_splat(cc2),d2=wasm_i32x4_splat(cd2);
+  u32 ca3=0x6b206574,cb3=KEY[3],cc3=KEY[7],cd3=NONCE[2];
+  SCALAR_QR(ca3,cb3,cc3,cd3);
+  v128_t a3=wasm_i32x4_splat(ca3),b3=wasm_i32x4_splat(cb3),c3=wasm_i32x4_splat(cc3),d3=wasm_i32x4_splat(cd3);
   for (;n>=256;n-=256,p+=256,counter+=4) {
     v128_t k12=wasm_i32x4_add(wasm_i32x4_splat(counter),wasm_i32x4_const(0,1,2,3));
     v128_t x0=k0;
-    v128_t x1=k1;
-    v128_t x2=k2;
-    v128_t x3=k3;
+    v128_t x1=a1;
+    v128_t x2=a2;
+    v128_t x3=a3;
     v128_t x4=k4;
-    v128_t x5=k5;
-    v128_t x6=k6;
-    v128_t x7=k7;
+    v128_t x5=b1;
+    v128_t x6=b2;
+    v128_t x7=b3;
     v128_t x8=k8;
-    v128_t x9=k9;
-    v128_t x10=k10;
-    v128_t x11=k11;
+    v128_t x9=c1;
+    v128_t x10=c2;
+    v128_t x11=c3;
     v128_t x12=k12;
-    v128_t x13=k13;
-    v128_t x14=k14;
-    v128_t x15=k15;
-    for(u32 i=0;i<10;i++) {
+    v128_t x13=d1;
+    v128_t x14=d2;
+    v128_t x15=d3;
+    VQR(x0,x4,x8,x12);
+    VQR(x0,x5,x10,x15);VQR(x1,x6,x11,x12);VQR(x2,x7,x8,x13);VQR(x3,x4,x9,x14);
+    for(u32 i=0;i<9;i++) {
       VQR(x0,x4,x8,x12);
       VQR(x1,x5,x9,x13);
       VQR(x2,x6,x10,x14);

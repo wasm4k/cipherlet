@@ -25,7 +25,7 @@ module.exports = function (key, options, extended) {
           var body = n - n % 256, nextLow = low + body / 64;
           accelerated.r(p, body, low, high);
           if (body < n) scalar.r(p + body, n - body, nextLow >>> 0, (high + Math.floor(nextLow / 4294967296)) >>> 0);
-        }, k: scalar.k, u: scalar.u, f: scalar.f, h: scalar.h, b: scalar.b };
+        }, k: scalar.k, u: scalar.u, f: scalar.f, h: scalar.h, b: scalar.b, z: scalar.z };
       }
     }
     buffer = memory.buffer; backend = 'wasm';
@@ -39,6 +39,11 @@ module.exports = function (key, options, extended) {
   if (b[192] !== 1) throw new Error('little-endian host required');
   w[48] = 0; b.set(key); if (extended) b.set(key, 224);
   var prepareNonce = extended && backend === 'wasm' ? nonce24Wasm : nonce;
+  // The consumed one-time key, accumulator and tag occupy aligned words.
+  function eraseAuth() {
+    if (backend === 'wasm') core.z();
+    else for (var i = 16; i < 48; i++) w[i] = 0;
+  }
   function clear(p, n) { for (var i = p; i < p + n; i++) b[i] = 0; }
   function ready(n, output, needed) {
     if (dead) throw new Error('destroyed');
@@ -135,7 +140,7 @@ module.exports = function (key, options, extended) {
       ready(n, output, n + 16); prepareNonce(iv);
       crypt(input, output, n, 0, 0, 0, 16, true, true); core.f();
       for (i = 0; i < 16; i++) output[i] = b[176 + i];
-      clear(64, 128); return n + 16;
+      eraseAuth(); return n + 16;
     };
     /**
      * Authenticate NaCl/libsodium secretbox before exposing plaintext. No AAD.
@@ -155,7 +160,7 @@ module.exports = function (key, options, extended) {
       }
       core.f();
       for (i = 0; i < 16; i++) bad |= input[i] ^ b[176 + i];
-      clear(64, 128);
+      eraseAuth();
       if (bad) { clear(256, Math.min(n + 32, 65536 - 256)); return -1; }
       if (n <= io.size) {
         clear(256, 32); core.r(256, n + 32, 0, 0); clear(256, 32);
