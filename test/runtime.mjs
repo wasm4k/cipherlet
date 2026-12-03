@@ -157,6 +157,7 @@ for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true
   const state = backend === 'wasm' ? memories[memories.length - 1].buffer : buffers[buffers.length - 1];
   assert.equal(state.byteLength, 65536);
   const authState = new Uint8Array(state, 64, 128);
+  const secretKeyScratch = new Uint8Array(state, 256, 32);
   const input = new Uint8Array(capacity).fill(9), output = new Uint8Array(capacity + (extended ? 16 : 0)), plain = new Uint8Array(capacity);
   const nonce = new Uint8Array(extended ? 24 : 8), cipher = output.subarray(0, capacity);
   const overlap = new Uint8Array(capacity + 49);
@@ -169,8 +170,10 @@ for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true
     if (extended) {
       context.encrypt(nonce, input, output);
       assert(authState.every(x => x === 0), 'secretbox encryption erases consumed authenticator state');
+      assert(secretKeyScratch.every(x => x === 0), 'secretbox encryption erases the initial stream key');
       assert.equal(context.decrypt(nonce, output, plain), capacity);
       assert(authState.every(x => x === 0), 'secretbox decryption erases consumed authenticator state');
+      assert(secretKeyScratch.every(x => x === 0), 'secretbox decryption erases the initial stream key');
       assert.deepEqual(plain, input); output[0] ^= 1; plain.fill(0xa5);
       assert.equal(context.decrypt(nonce, output, plain), -1); assert(plain.every(x => x === 0xa5));
       assert(authState.every(x => x === 0), 'secretbox failure erases consumed authenticator state');
@@ -237,6 +240,38 @@ if (salsaModules.salsaSimd) {
   blocked = true;
   try { context.encrypt(nonce, input, output); context.destroy(); }
   finally { blocked = false; simdAllowed = true; }
+}
+// Native fill is optional: every context must erase its entire page(s) on
+// older typed-array implementations, including unused scratch and payload.
+for (const backend of ['js', 'wasm']) for (const [name, gcm] of [
+  ['createAES', false], ['createAES', true], ['createAESXTS', false],
+  ['createChaCha20', false], ['createXChaCha20', false],
+  ['createSalsa20', false], ['createXSalsa20', false]
+]) {
+  const key = new Uint8Array(name === 'createAESXTS' ? 64 : 32).fill(7);
+  if (key.length === 64) key[32] = 8;
+  const context = sandbox.exports[name](key, {
+    backend,
+    gcm,
+    modules: { ...modules, ...chachaModules, ...salsaModules }
+  });
+  const buffer = backend === 'wasm' ? memories[memories.length - 1].buffer : buffers[buffers.length - 1];
+  const state = new Uint8Array(buffer);
+  state.fill(0xa5);
+  const descriptor = Object.getOwnPropertyDescriptor(Uint8Array.prototype, 'fill');
+  const before = allocations;
+  Uint8Array.prototype.fill = undefined;
+  blocked = true;
+  try {
+    context.destroy();
+    context.destroy();
+  } finally {
+    blocked = false;
+    if (descriptor) Object.defineProperty(Uint8Array.prototype, 'fill', descriptor);
+    else delete Uint8Array.prototype.fill;
+  }
+  assert.equal(allocations, before, 'ES5 destruction allocates no data buffers');
+  assert(state.every(x => x === 0), name + ' erases all memory without native fill');
 }
 // The fallback must also run where neither WebAssembly nor Promise exists.
 sandbox.WebAssembly = undefined; sandbox.Promise = undefined;

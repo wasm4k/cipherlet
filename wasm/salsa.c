@@ -45,6 +45,8 @@ EXPORT("h") void derive(void) {
   nonce[0] = nonce[4]; nonce[1] = nonce[5];
   for (u32 i = 0; i < 8; i++) ((u64 *)64)[i] = 0;
 }
+// Keep key setup shared by begin and consume_key without duplicated code.
+__attribute__((noinline)) void auth_key(void);
 #define POLY_PARTIAL
 #include "poly1305.h"
 
@@ -57,4 +59,13 @@ EXPORT("b") void begin(void) {
 EXPORT("z") void auth_clear(void) {
   #pragma clang loop unroll(disable)
   for(u32 p=64;p<192;p+=8)*(u64 *)p=0;
+}
+
+// Consume the first 32 stream bytes as the one-time authenticator key.
+EXPORT("c") void consume_key(void) {
+  for (u32 i = 0; i < 4; i++) {
+    ((u64 *)64)[i] = ((u64 *)256)[i];
+    ((u64 *)256)[i] = 0;
+  }
+  auth_key();
 }

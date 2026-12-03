@@ -163,6 +163,13 @@ module.exports = function createChaCha20(key, options, extended) {
       return crypt(input, output, n, 1, false);
     },
     /** Zero all context memory and disable subsequent calls. Safe to repeat. @returns {void} */
-    destroy: function () { clear(0, b.length); dead = true; }
+    destroy: function () {
+      if (typeof b.fill === 'function') {
+        b.fill(0);
+      } else {
+        for (var i = 0; i < w.length; i++) w[i] = 0;
+      }
+      dead = true;
+    }
   };
 };

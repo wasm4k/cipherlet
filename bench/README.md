@@ -158,6 +158,16 @@ with reused outputs, including N-API validation overhead. Library initialization
 is untimed; version and library hash are recorded. Outputs are checked against
 the same independent vectors before and after every measurement.
 
+`node bench/setup.mjs` measures context creation, the first operation and
+destruction separately; add `--browser` for a browser run. It covers AES with
+and without GCM, XTS and all stream factories against independent ciphertext
+oracles. `BENCH_SETUP_SIZE` defaults to 64 bytes, `BENCH_SETUP_BATCH` to eight
+live contexts, and `BENCH_BACKENDS` to `js,scalar,wasm`. Samples include normal
+garbage collection and use warm process/compilation caches; these are not cold
+startup or retained-key throughput measurements. Reports include raw samples
+and spread in the build directory. Apply the same host-idle policy, and use
+adjacent paired lifecycle measurements to decide between implementations.
+
 Profile separately from throughput measurement. For example:
 
 ```sh

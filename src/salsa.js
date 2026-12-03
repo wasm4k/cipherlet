@@ -25,7 +25,7 @@ module.exports = function (key, options, extended) {
           var body = n - n % 256, nextLow = low + body / 64;
           accelerated.r(p, body, low, high);
           if (body < n) scalar.r(p + body, n - body, nextLow >>> 0, (high + Math.floor(nextLow / 4294967296)) >>> 0);
-        }, k: scalar.k, u: scalar.u, f: scalar.f, h: scalar.h, b: scalar.b, z: scalar.z };
+        }, k: scalar.k, u: scalar.u, f: scalar.f, h: scalar.h, b: scalar.b, z: scalar.z, c: scalar.c };
       }
     }
     buffer = memory.buffer; backend = 'wasm';
@@ -85,10 +85,14 @@ module.exports = function (key, options, extended) {
       take = Math.min(n, n > io.size ? io.size - 32 : io.size);
       load(input, from, take); clear(256, 32); core.r(256, take + 32, 0, 0);
       if (authenticate) {
-        for (i = 0; i < 32; i++) b[64 + i] = b[256 + i];
-        core.k();
+        if (backend === 'wasm') {
+          core.c();
+        } else {
+          for (i = 0; i < 32; i++) b[64 + i] = b[256 + i];
+          core.k();
+        }
       }
-      clear(256, 32);
+      if (!authenticate || backend !== 'wasm') clear(256, 32);
       if (authenticate) auth(take);
       io.copy(output, take, to); pos = take;
     }
@@ -125,7 +129,14 @@ module.exports = function (key, options, extended) {
       prepareNonce(iv); return crypt(input, output, n, low, high, 0, 0, false, false);
     },
     /** Erase all fixed storage and permanently disable operations. Safe to repeat. @returns {void} */
-    destroy: function () { clear(0, b.length); dead = true; }
+    destroy: function () {
+      if (typeof b.fill === 'function') {
+        b.fill(0);
+      } else {
+        for (var i = 0; i < w.length; i++) w[i] = 0;
+      }
+      dead = true;
+    }
   };
   if (extended) {
     /**

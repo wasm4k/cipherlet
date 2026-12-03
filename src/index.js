@@ -285,7 +285,14 @@ function createAES(key, options) {
       return crypt(input, output, n, 32, false);
     },
     /** Erase the context's complete fixed buffer and permanently disable its operations. @returns {void} */
-    destroy: function () { clear(0, b.length); dead = true; }
+    destroy: function () {
+      if (typeof b.fill === 'function') {
+        b.fill(0);
+      } else {
+        for (var i = 0; i < words.length; i++) words[i] = 0;
+      }
+      dead = true;
+    }
   };
   require('./aes-modes.js')(context, b, words, core, DATA, nr, ready, copyOut, clear, io, crypt, counterAt);
   return context;
