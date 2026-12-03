@@ -1,4 +1,5 @@
 import { createAES, AES, AESModules, createChaCha20, ChaCha20, ChaCha20Modules, createXChaCha20, XChaCha20 } from '../src/index';
+import { prepareModules, PreparedWasmModule } from '../src/index';
 const bytes = new Uint8Array(16);
 const modules: AESModules = { aes: bytes, inverse: bytes, ghash: bytes, ctr: bytes };
 modules.ctrSimd = bytes;
@@ -73,3 +74,17 @@ compactAES.ctr(bytes, bytes, bytes); compactAES.destroy();
 void gcmEnabled; void wrappingLimit;
 // @ts-expect-error memory selection is a boolean setup option
 createAES(bytes, { gcm: 'false' });
+
+const preparedAES = prepareModules(modules);
+const preparedCode: PreparedWasmModule = preparedAES.aes;
+createAES(bytes, { modules: preparedAES });
+createAES(bytes, { modules: { ...modules, aes: preparedCode } });
+createChaCha20(new Uint8Array(32), { modules: prepareModules(chachaModules) });
+createXSalsa20(new Uint8Array(32), { modules: prepareModules(salsaModules) });
+createAESXTS(new Uint8Array(64), { modules: prepareModules({ aes: bytes, inverse: bytes }) });
+prepareModules(preparedAES);
+// @ts-expect-error module preparation accepts binary entries only
+prepareModules({ aes: 'bytes' });
+// @ts-expect-error prepared code must originate from prepareModules
+const forged: PreparedWasmModule = { byteLength: 10 };
+void forged;

@@ -1,26 +1,51 @@
+declare const preparedModuleBrand: unique symbol;
+
+/** Opaque compiled code, created by prepareModules; contains no context memory or keys. */
+export interface PreparedWasmModule {
+  /** Checked size of the original binary, at most 4096 bytes. */
+  readonly byteLength: number;
+  readonly [preparedModuleBrand]: true;
+}
+
+/** Raw Wasm bytes or code synchronously compiled by prepareModules. */
+export type WasmBinary = Uint8Array | PreparedWasmModule;
+
+/** Preserve module names and optional entries while replacing bytes with compiled code. */
+export type PreparedModules<T> = {
+  readonly [K in keyof T]: T[K] extends WasmBinary ? PreparedWasmModule : PreparedWasmModule | undefined;
+};
+
+/**
+ * Compile each supplied binary once for reuse by any number of independent contexts.
+ * Checks the 4096-byte cap and optional SIMD support synchronously. Source bytes may
+ * subsequently be released or changed. Does not retain keys, instances or memory.
+ * Requires WebAssembly; unsupported optional SIMD entries retain scalar fallback.
+ */
+export function prepareModules<T extends { [K in keyof T]: WasmBinary | undefined }>(modules: T): PreparedModules<T>;
+
 /** Independently capped, freestanding Wasm binaries. Each must be at most 4096 bytes. */
 export interface AESModules {
   /** AES key setup, block encryption and CBC encryption module. */
-  aes: Uint8Array;
+  aes: WasmBinary;
   /** Inverse AES and CBC decryption module. */
-  inverse: Uint8Array;
+  inverse: WasmBinary;
   /** CTR module, also used by GCM. */
-  ctr: Uint8Array;
+  ctr: WasmBinary;
   /**
    * Optional SIMD CTR/GCM and GHASH accelerator (ctr-simd.wasm); scalar AES binaries remain required; GHASH is required when GCM is enabled.
    * Validated once during setup. Unsupported or invalid accelerator bytes select scalar Wasm;
    * binaries larger than 4096 bytes are rejected. Small inputs and unusual counters use scalar.
    */
-  ctrSimd?: Uint8Array;
+  ctrSimd?: WasmBinary;
   /**
    * Optional SIMD CBC decryption accelerator (inverse-simd.wasm).
    * Independent of ctrSimd; scalar AES binaries remain required; GHASH is required when GCM is enabled. Setup validates it once.
    * Unsupported or invalid bytes select scalar Wasm; sizes above 4096 bytes are rejected.
    * Ciphertexts below 256 bytes and incomplete batches use scalar inverse AES.
    */
-  inverseSimd?: Uint8Array;
+  inverseSimd?: WasmBinary;
   /** GHASH module using page two; required unless options.gcm is false. */
-  ghash?: Uint8Array;
+  ghash?: WasmBinary;
 }
 
 /** Options used only during explicit, synchronous context creation. */
@@ -133,13 +158,13 @@ export function createAES(key: Uint8Array, options?: AESOptions): AES;
 /** Independently capped, freestanding ChaCha20/Poly1305 binary. */
 export interface ChaCha20Modules {
   /** Combined scalar ChaCha20 and Poly1305 module; at most 4096 bytes. */
-  chacha: Uint8Array;
+  chacha: WasmBinary;
   /**
    * Optional chacha-simd.wasm stream accelerator; scalar chacha remains required.
    * Validated once at setup; unsupported/invalid bytes select scalar Wasm.
    * Modules above 4096 bytes are rejected. Inputs below 256 bytes use scalar.
    */
-  chachaSimd?: Uint8Array;
+  chachaSimd?: WasmBinary;
 }
 
 /** Options evaluated only during explicit synchronous setup. */
@@ -239,12 +264,12 @@ export function createXChaCha20(key: Uint8Array, options?: ChaCha20Options): XCh
 /** Freestanding Salsa20/XSalsa20 and Poly1305 module, at most 4096 bytes. */
 export interface Salsa20Modules {
   /** Caller-loaded salsa.wasm; no imports except fixed memory. */
-  salsa: Uint8Array;
+  salsa: WasmBinary;
   /**
    * Optional four-block salsa-simd.wasm accelerator, at most 4096 bytes. Scalar salsa remains required.
    * Validated once at setup; unsupported or invalid bytes select scalar. Stream chunks below 256 bytes and tails use scalar.
    */
-  salsaSimd?: Uint8Array;
+  salsaSimd?: WasmBinary;
 }
 /** Options read only during explicit synchronous Salsa setup. */
 export interface Salsa20Options {
@@ -317,21 +342,21 @@ export function createXSalsa20(key: Uint8Array, options?: Salsa20Options): XSals
 /** XTS reuses existing AES modules; each binary must be at most 4096 bytes. */
 export interface AESXTSModules {
   /** AES forward rounds, table generation and key setup. */
-  aes: Uint8Array;
+  aes: WasmBinary;
   /** AES inverse rounds and inverse key setup. */
-  inverse: Uint8Array;
+  inverse: WasmBinary;
   /**
-   * Optional forward-simd.wasm for independent forward AES blocks; validates once during setup.
+   * Optional forward-simd.wasm for XTS encryption with integrated whitening; validates once during setup.
    * Encrypts complete eight-block batches in bodies of at least 256 bytes.
    * Invalid or unsupported bytes select scalar AES; sizes above 4096 bytes are rejected.
    */
-  forwardSimd?: Uint8Array;
+  forwardSimd?: WasmBinary;
   /**
-   * Optional inverse-simd.wasm shared with CBC; validates once during setup.
+   * Optional inverse-simd.wasm shared with CBC, with final XTS whitening; validates once during setup.
    * Invalid or unsupported bytes select scalar AES; sizes above 4096 bytes are rejected.
    * Decrypts complete eight-block batches in bodies of at least 256 bytes.
    */
-  inverseSimd?: Uint8Array;
+  inverseSimd?: WasmBinary;
 }
 /** Options used during explicit, synchronous XTS setup. */
 export interface AESXTSOptions {

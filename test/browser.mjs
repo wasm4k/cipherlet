@@ -45,9 +45,10 @@ try {
     const savedPromise = window.Promise, savedCompile = WebAssembly.compile, savedInstantiate = WebAssembly.instantiate;
     const forbidden = () => { throw new Error('asynchronous library initialization'); };
     for (const variant of ['scalar', 'js', ...(modules.ctrSimd ? ['simd'] : []),
-      ...(modules.inverseSimd ? ['inverse-only'] : [])]) {
+      ...(modules.inverseSimd ? ['inverse-only'] : []), 'prepared']) {
       const backend = variant === 'js' ? 'js' : 'wasm', selectedModules = variant === 'simd' ? modules :
-        variant === 'inverse-only' ? { ...scalarModules, inverseSimd: modules.inverseSimd } : scalarModules;
+        variant === 'prepared' ? crypto4k.prepareModules(modules) :
+          variant === 'inverse-only' ? { ...scalarModules, inverseSimd: modules.inverseSimd } : scalarModules;
       // Chromium SubtleCrypto omits AES-192; check it against Node-generated vectors.
       const ctx192 = crypto4k.createAES(new Uint8Array(24), { backend, modules: selectedModules });
       for (const mode of ['ctr', 'cbc', 'gcm']) {
@@ -64,7 +65,7 @@ try {
         const ctx = crypto4k.createAES(key, { backend, modules: selectedModules, capacity: 65536 });
         window.Promise = savedPromise; WebAssembly.compile = savedCompile; WebAssembly.instantiate = savedInstantiate;
         if (ctx.backend !== backend) throw new Error('unexpected backend');
-        if (ctx.simd !== (variant === 'simd' || variant === 'inverse-only')) throw new Error('unexpected SIMD selection');
+        if (ctx.simd !== (variant === 'simd' || variant === 'inverse-only' || (variant === 'prepared' && !!(modules.ctrSimd || modules.inverseSimd)))) throw new Error('unexpected SIMD selection');
         for (const size of [0, 1, 15, 16, 17, 255, 256, 257, 384, 512, 1024, 1500, 4095, 4096, 4097, 53247, 53248, 53249, 65536]) {
           const input = crypto.getRandomValues(new Uint8Array(size)), iv = crypto.getRandomValues(new Uint8Array(16));
           const aad = crypto.getRandomValues(new Uint8Array(31));
@@ -104,6 +105,10 @@ try {
     window.Promise = forbidden; WebAssembly.compile = forbidden; WebAssembly.instantiate = forbidden;
     const salsaChecks = window.checkSalsa(crypto4k, modules, salsa);
     const aesModeChecks = window.checkAESModes(crypto4k, modules, aesModes);
+    const prepared = crypto4k.prepareModules(modules);
+    const preparedChecks = window.checkChaCha(crypto4k, prepared, chacha) +
+      window.checkChaCha(crypto4k, prepared, xchacha, true) +
+      window.checkSalsa(crypto4k, prepared, salsa) + window.checkAESModes(crypto4k, prepared, aesModes);
     window.Promise = savedPromise; WebAssembly.compile = savedCompile; WebAssembly.instantiate = savedInstantiate;
     let kwChecks = 0;
     for (const keyLength of [16, 32]) for (const backend of ['js', 'wasm']) {
@@ -126,10 +131,10 @@ try {
         additionalData: new Uint8Array(v.aad) }, key, new Uint8Array(v.input))), new Uint8Array(v.sealed));
       chachaSubtle = true;
     } catch (error) { if (error.name !== 'NotSupportedError') throw error; }
-    return { checks, chachaChecks, xchachaChecks, salsaChecks, aesModeChecks, kwChecks, chachaSubtle, userAgent: navigator.userAgent, syncInitialization: true };
+    return { checks, chachaChecks, xchachaChecks, salsaChecks, aesModeChecks, preparedChecks, kwChecks, chachaSubtle, userAgent: navigator.userAgent, syncInitialization: true };
   }, JSON.stringify({ binaries: modules, aes192, chacha: chachaVectors(), xchacha: chachaVectors(true), salsa: salsaVectors(), aesModes: aesModeVectors() }));
   writeFileSync(resolve(dir, 'browser-result.json'), JSON.stringify(report, null, 2) + '\n');
-  console.log(`${process.env.BROWSER_ENGINE || 'chromium'}: ${report.checks} AES, ${report.chachaChecks} ChaCha and ${report.xchachaChecks} XChaCha checks passed; ${report.salsaChecks} Salsa, ${report.aesModeChecks} AES modes, ${report.kwChecks} SubtleCrypto KW; synchronous initialization; ChaCha SubtleCrypto: ${report.chachaSubtle}`);
+  console.log(`${process.env.BROWSER_ENGINE || 'chromium'}: ${report.checks} AES, ${report.chachaChecks} ChaCha and ${report.xchachaChecks} XChaCha checks passed; ${report.salsaChecks} Salsa, ${report.aesModeChecks} AES modes, ${report.preparedChecks} prepared-module checks, ${report.kwChecks} SubtleCrypto KW; synchronous initialization; ChaCha SubtleCrypto: ${report.chachaSubtle}`);
 } finally {
   await browser.close(); server.close();
 }

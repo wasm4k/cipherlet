@@ -167,6 +167,9 @@ garbage collection and use warm process/compilation caches; these are not cold
 startup or retained-key throughput measurements. Reports include raw samples
 and spread in the build directory. Apply the same host-idle policy, and use
 adjacent paired lifecycle measurements to decide between implementations.
+Set `BENCH_PREPARED=1` to reuse `prepareModules()` results; compilation then occurs
+outside the measured lifecycle. The default includes module construction for
+each context. Both modes retain independent memory and key expansion.
 
 Profile separately from throughput measurement. For example:
 

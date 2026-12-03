@@ -101,3 +101,11 @@ EXPORT("x") void whiten(u32 p,u32 n) {
   }
   t[0]=a;t[1]=b;t[2]=c;t[3]=d;
 }
+
+// RFC 3394 and RFC 5649 initial values belong to the wrapping operation.
+EXPORT("a") void wrap_start(u32 p, u32 length, u32 padded) {
+  u32 *state = (u32 *)SCRATCH;
+  state[0] = padded ? 0xa65959a6 : 0xa6a6a6a6;
+  state[1] = padded ? __builtin_bswap32(length) : 0xa6a6a6a6;
+  for (u32 i = length; i < ((length + 7) & ~7u); i++) ((u8 *)p)[8 + i] = 0;
+}

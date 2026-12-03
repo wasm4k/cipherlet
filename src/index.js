@@ -1,5 +1,7 @@
 'use strict';
 
+var wasmCode = require('./wasm.js');
+
 var jsCore = require('./js.js');
 var createChaCha20 = require('./chacha.js');
 var IV = 9184, HS = 9200, H = 9216, MASK = 9232, SCRATCH = 9248, COUNTER = 9280, CHAIN = 9296, LAST = 9312;
@@ -22,8 +24,8 @@ function createAES(key, options) {
   var useWasm = backend !== 'js' && modules && typeof WebAssembly === 'object';
   function supported(bytes) {
     if (!useWasm || !bytes) return false;
-    if (!(bytes instanceof Uint8Array) || bytes.byteLength > 4096) throw new Error('Wasm module size');
-    return typeof WebAssembly.validate === 'function' && WebAssembly.validate(bytes);
+    if (!wasmCode.valid(bytes) || bytes.byteLength > 4096) throw new Error('Wasm module size');
+    return wasmCode.supported(bytes);
   }
   var useCounterSimd = supported(modules && modules.ctrSimd);
   var useInverseSimd = supported(modules && modules.inverseSimd);
@@ -32,8 +34,8 @@ function createAES(key, options) {
   var memory, buffer, core, enc, dec, gh, ctr, simd, inverseSimd, counterRun, pages = gcm ? 2 : 1;
   var nr = key.length / 4 + 6, dead = false;
   function instance(bytes) {
-    if (!(bytes instanceof Uint8Array) || bytes.byteLength > 4096) throw new Error('Wasm module size');
-    return new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { m: memory } }).exports;
+    if (!wasmCode.valid(bytes) || bytes.byteLength > 4096) throw new Error('Wasm module size');
+    return new WebAssembly.Instance(wasmCode.module(bytes), { e: { m: memory } }).exports;
   }
   if (useWasm) {
     // Exact initial/maximum limits: the backing store can never grow.
@@ -43,7 +45,7 @@ function createAES(key, options) {
     counterRun = ctr.r;
     if (useCounterSimd) { simd = instance(modules.ctrSimd); counterRun = runCounter; }
     if (useInverseSimd) inverseSimd = instance(modules.inverseSimd);
-    core = { t: enc.t, k: enc.k, w: enc.w, v: dec.w, r: run, d: inverseSimd ? runInverse : dec.r, h: gh && gh.k, u: gcm && (simd ? simd.u : gh.u) };
+    core = { a: enc.a, t: enc.t, k: enc.k, w: enc.w, v: dec.w, r: run, d: inverseSimd ? runInverse : dec.r, h: gh && gh.k, u: gcm && (simd ? simd.u : gh.u) };
     backend = 'wasm'; buffer = memory.buffer;
   } else {
     if (backend === 'wasm') throw new Error('Wasm modules required');
@@ -335,3 +337,9 @@ exports.createXSalsa20 = function (key, options) { return require('./salsa.js')(
  * @returns {import('./index').AESXTS} Synchronous storage cipher with ciphertext stealing.
  */
 exports.createAESXTS = require('./xts.js');
+
+/**
+ * Compile Wasm binaries synchronously for reuse across independent key contexts.
+ * @type {typeof import('./index').prepareModules}
+ */
+exports.prepareModules = wasmCode.prepare;

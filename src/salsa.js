@@ -1,5 +1,7 @@
 'use strict';
 
+var wasmCode = require('./wasm.js');
+
 var jsCore = require('./salsa-js.js');
 
 /** @internal Shared one-page setup for Salsa20 and XSalsa20/secretbox. */
@@ -12,14 +14,14 @@ module.exports = function (key, options, extended) {
   if (backend !== 'auto' && backend !== 'wasm' && backend !== 'js') throw new Error('backend');
   var useSimd = false;
   if (backend !== 'js' && modules && typeof WebAssembly === 'object') {
-    if (!(modules.salsa instanceof Uint8Array) || modules.salsa.length > 4096) throw new Error('Wasm module size');
+    if (!wasmCode.valid(modules.salsa) || modules.salsa.length > 4096) throw new Error('Wasm module size');
     memory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
-    core = new WebAssembly.Instance(new WebAssembly.Module(modules.salsa), { e: { m: memory } }).exports;
+    core = new WebAssembly.Instance(wasmCode.module(modules.salsa), { e: { m: memory } }).exports;
     if (modules.salsaSimd) {
-      if (!(modules.salsaSimd instanceof Uint8Array) || modules.salsaSimd.length > 4096) throw new Error('Wasm module size');
-      useSimd = typeof WebAssembly.validate === 'function' && WebAssembly.validate(modules.salsaSimd);
+      if (!wasmCode.valid(modules.salsaSimd) || modules.salsaSimd.length > 4096) throw new Error('Wasm module size');
+      useSimd = wasmCode.supported(modules.salsaSimd);
       if (useSimd) {
-        var scalar = core, accelerated = new WebAssembly.Instance(new WebAssembly.Module(modules.salsaSimd), { e: { m: memory } }).exports;
+        var scalar = core, accelerated = new WebAssembly.Instance(wasmCode.module(modules.salsaSimd), { e: { m: memory } }).exports;
         core = { r: function (p, n, low, high) {
           if (n < 256) { scalar.r(p, n, low, high); return; }
           var body = n - n % 256, nextLow = low + body / 64;

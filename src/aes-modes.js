@@ -14,9 +14,13 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear,
     var n = input.length, length = padded ? Math.ceil(n / 8) * 8 : n, count = length / 8, i, j;
     ready(n, output, length + 8);
     if (!n || length + 8 > io.size || (!padded && (n < 16 || n % 8))) throw new Error('key wrap length');
-    b.set(input, DATA + 8); clear(DATA + 8 + n, length - n);
-    if (padded) { b[S] = 0xa6; b[S + 1] = 0x59; b[S + 2] = 0x59; b[S + 3] = 0xa6; putBE(S + 4, 4, n); }
-    else for (i = 0; i < 8; i++) b[S + i] = 0xa6;
+    b.set(input, DATA + 8);
+    if (core.a) core.a(DATA, n, padded ? 1 : 0);
+    else {
+      clear(DATA + 8 + n, length - n);
+      if (padded) { b[S] = 0xa6; b[S + 1] = 0x59; b[S + 2] = 0x59; b[S + 3] = 0xa6; putBE(S + 4, 4, n); }
+      else for (i = 0; i < 8; i++) b[S + i] = 0xa6;
+    }
     if (count === 1) { move(S + 8, DATA + 8, 8); enc(S); move(DATA, S, 16); }
     else if (core.w) { move(DATA, S, 8); core.w(DATA, length, nr); }
     else {

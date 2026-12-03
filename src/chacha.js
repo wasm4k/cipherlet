@@ -1,5 +1,7 @@
 'use strict';
 
+var wasmCode = require('./wasm.js');
+
 var jsCore = require('./chacha-js.js');
 
 /**
@@ -19,16 +21,16 @@ module.exports = function createChaCha20(key, options, extended) {
   var useWasm = backend !== 'js' && modules && typeof WebAssembly === 'object';
   var simdBytes = modules && modules.chachaSimd, useSimd = false;
   if (useWasm && simdBytes) {
-    if (!(simdBytes instanceof Uint8Array) || simdBytes.byteLength > 4096) throw new Error('Wasm module size');
-    useSimd = typeof WebAssembly.validate === 'function' && WebAssembly.validate(simdBytes);
+    if (!wasmCode.valid(simdBytes) || simdBytes.byteLength > 4096) throw new Error('Wasm module size');
+    useSimd = wasmCode.supported(simdBytes);
   }
   var buffer, core, memory, dead = false;
   if (useWasm) {
-    if (!(modules.chacha instanceof Uint8Array) || modules.chacha.byteLength > 4096) throw new Error('Wasm module size');
+    if (!wasmCode.valid(modules.chacha) || modules.chacha.byteLength > 4096) throw new Error('Wasm module size');
     memory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
-    core = new WebAssembly.Instance(new WebAssembly.Module(modules.chacha), { e: { m: memory } }).exports;
+    core = new WebAssembly.Instance(wasmCode.module(modules.chacha), { e: { m: memory } }).exports;
     if (useSimd) {
-      var scalar = core, accelerated = new WebAssembly.Instance(new WebAssembly.Module(simdBytes), { e: { m: memory } }).exports;
+      var scalar = core, accelerated = new WebAssembly.Instance(wasmCode.module(simdBytes), { e: { m: memory } }).exports;
       core = { r: function (p, n, counter) {
         if (n < 256) scalar.r(p, n, counter);
         else accelerated.r(p, n, counter);

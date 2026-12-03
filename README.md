@@ -18,6 +18,13 @@ aes.destroy();
 
 Load the module bytes before calling `createAES`; compilation and instantiation use synchronous constructors. The library performs no I/O. Use `backend: 'js'` for the fallback. The default `auto` selects Wasm when supplied and available, otherwise JavaScript. There are no workers, pools, promises or implicit cryptographic initialization.
 
+When creating multiple contexts, call `prepareModules(wasmBytes)` once and pass
+its result as `options.modules`. It synchronously checks the size cap and SIMD
+support, then retains compiled code. Each context still creates independent
+memory and expands its own key. The frozen result can be shared across factories;
+source bytes can subsequently be released or changed. Preparation requires
+WebAssembly and does not retain context memory or keys.
+
 Supply the optional `ctrSimd` binary alongside the scalar binaries to accelerate CTR, GCM and CCM. Setup validates it once and selects scalar Wasm when SIMD is unavailable; `aes.simd` reports the selection. CTR chunks below 256 bytes or crossing a counter-field/low-word boundary use the scalar AES core. The SIMD loop processes eight blocks together, with scalar prefixes and tails. The same binary includes SIMD GHASH for GCM authentication. Optional `inverseSimd` independently accelerates CBC decryption in batches of eight blocks; ciphertexts below 256 bytes and incomplete batches use scalar inverse AES. Either accelerator sets `aes.simd`; each is validated independently at setup and requires the scalar modules (`ghash` only when GCM is enabled).
 
 All inputs and outputs are `Uint8Array`. Encode strings in the caller. Setup copies and expands the key, allocates fixed memory and prepares lookup tables. Successful cipher calls allocate no data buffers, never grow memory and return the number of bytes written. Bounded input and output copies may create temporary views over existing buffers. Arbitrary external input/output overlap is supported. `capacity` bounds plaintext/CTR length; CBC padding and GCM tags have separate reserved space. AAD and nonstandard GCM IVs are processed in chunks.

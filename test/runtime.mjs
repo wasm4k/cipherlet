@@ -9,6 +9,7 @@ const salsaModules = loadSalsaModules(dir);
 const modules = loadModules(dir), scalarModules = { ...modules }, chachaModules = loadChaChaModules(dir);
 delete scalarModules.ctrSimd; delete scalarModules.inverseSimd; delete scalarModules.forwardSimd;
 let blocked = false, allocations = 0, windowViews = 0, simdAllowed = true;
+let moduleCompilations = 0, featureChecks = 0;
 const buffers = [], memories = [];
 const runtimeModules = {};
 const nativeSubarray = Uint8Array.prototype.subarray;
@@ -27,6 +28,7 @@ function tracked(Constructor) {
       if (blocked && (target === Uint8Array || target === Uint16Array || target === Uint32Array) && args[0] instanceof ArrayBuffer)
         return checkWindowView({ buffer: args[0] }, new target(...args));
       allocations++;
+      if (target === WebAssembly.Module) moduleCompilations++;
       if (blocked) throw new Error('operation allocated ' + target.name);
       if (target === WebAssembly.Module && !simdAllowed &&
           (args[0] === modules.ctrSimd || args[0] === modules.inverseSimd || args[0] === modules.forwardSimd || args[0] === chachaModules.chachaSimd || args[0] === salsaModules.salsaSimd)) throw new Error('compiled unsupported SIMD');
@@ -38,6 +40,7 @@ function tracked(Constructor) {
 }
 const wasm = {
   validate(bytes) {
+    featureChecks++;
     if (blocked) throw new Error('feature detection during an operation');
     return simdAllowed && WebAssembly.validate(bytes);
   },
@@ -57,7 +60,7 @@ const sandbox = vm.createContext({
   require(name) { assert(name in runtimeModules); return runtimeModules[name]; },
   module: { exports: {} }
 });
-for (const name of ['buffer.js', 'js.js', 'poly1305-js.js', 'chacha-js.js', 'chacha.js', 'salsa-js.js', 'salsa.js', 'aes-modes.js', 'xts.js', 'index.js']) {
+for (const name of ['wasm.js', 'buffer.js', 'js.js', 'poly1305-js.js', 'chacha-js.js', 'chacha.js', 'salsa-js.js', 'salsa.js', 'aes-modes.js', 'xts.js', 'index.js']) {
   sandbox.module = { exports: {} };
   vm.runInContext('(function (module, exports, require) {\n' + readFileSync('src/' + name, 'utf8') +
     '\n}(module, module.exports, require));', sandbox);
@@ -65,6 +68,46 @@ for (const name of ['buffer.js', 'js.js', 'poly1305-js.js', 'chacha-js.js', 'cha
 }
 sandbox.exports = runtimeModules['./index.js'];
 assert.equal(allocations, 0, 'importing code must not allocate crypto state');
+// Compiled code may be reused, while every context owns independently erasable memory.
+const allModules = { ...modules, ...chachaModules, ...salsaModules };
+const prepared = sandbox.exports.prepareModules(allModules);
+const beforeReuse = { moduleCompilations, featureChecks };
+const reused = sandbox.exports.prepareModules(prepared);
+assert.equal(reused.aes, prepared.aes);
+assert(Object.isFrozen(prepared) && Object.isFrozen(prepared.aes));
+for (const factory of ['createAES', 'createAESXTS', 'createChaCha20', 'createXChaCha20', 'createSalsa20', 'createXSalsa20']) {
+  const key = new Uint8Array(factory === 'createAESXTS' ? 64 : 32);
+  key[0] = 1;
+  const first = sandbox.exports[factory](key, { backend: 'wasm', modules: prepared });
+  const firstMemory = memories[memories.length - 1];
+  key[0] = 2;
+  const second = sandbox.exports[factory](key, { backend: 'wasm', modules: prepared });
+  const secondMemory = memories[memories.length - 1];
+  assert.notEqual(firstMemory, secondMemory);
+  const saved = new Uint8Array(secondMemory.buffer).slice();
+  first.destroy();
+  assert(new Uint8Array(firstMemory.buffer).every(value => value === 0));
+  assert.deepEqual(new Uint8Array(secondMemory.buffer), saved);
+  second.destroy();
+}
+assert.deepEqual({ moduleCompilations, featureChecks }, beforeReuse, 'prepared contexts do not recompile or repeat feature checks');
+const copiedBytes = new Uint8Array(modules.aes);
+const ownedCode = sandbox.exports.prepareModules({ aes: copiedBytes });
+copiedBytes.fill(0);
+const ownedContext = sandbox.exports.createAES(new Uint8Array(16), {
+  backend: 'wasm', modules: { ...prepared, aes: ownedCode.aes }, gcm: false
+});
+ownedContext.destroy();
+assert.throws(() => sandbox.exports.prepareModules({ aes: new Uint8Array(4097) }), /size/);
+assert.throws(() => sandbox.exports.prepareModules({ aes: new Uint8Array([0]) }));
+assert.throws(() => sandbox.exports.prepareModules({ aes: {} }), /size/);
+assert.throws(() => sandbox.exports.prepareModules(null), /modules/);
+simdAllowed = false;
+const unsupportedCode = sandbox.exports.prepareModules(allModules);
+const preparedFallback = sandbox.exports.createAES(new Uint8Array(16), { backend: 'wasm', modules: unsupportedCode });
+assert.equal(preparedFallback.simd, false);
+preparedFallback.destroy();
+simdAllowed = true;
 const input = new Uint8Array(65536).fill(9), iv = new Uint8Array(16), aad = new Uint8Array(20003).fill(6);
 const output = new Uint8Array(65552), plain = new Uint8Array(65552);
 for (const variant of ['scalar', 'js', ...(modules.ctrSimd ? ['simd', 'unsupported'] : []),

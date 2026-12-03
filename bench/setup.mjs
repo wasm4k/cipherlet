@@ -56,6 +56,7 @@ const options = {
   samples: Number(process.env.BENCH_SAMPLES || 15),
   duration: Number(process.env.BENCH_MS || 100),
   batchSize: Number(process.env.BENCH_SETUP_BATCH || 8),
+  preparedModules: process.env.BENCH_PREPARED === '1',
   backends: (process.env.BENCH_BACKENDS || 'js,scalar,wasm').split(',')
 };
 let results, engine;
@@ -109,7 +110,8 @@ const report = process.argv.includes('--browser') ? 'setup-browser-benchmark.jso
 writeFileSync(join(dir, report), JSON.stringify({
   engine,
   options,
-  policy: 'warm process and compilation caches; new context and key expansion each iteration; ' +
+  policy: 'warm process and compilation caches; ' + (options.preparedModules ? 'explicitly reused compiled modules; ' : 'module construction per context; ') +
+    'new context and key expansion each iteration; ' +
     'first operation and destruction timed separately; no forced GC; fixed bounded batch; oracle checks outside timing',
   results
 }, null, 2) + '\n');

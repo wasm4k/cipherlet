@@ -27,8 +27,15 @@ EXPORT("k") __attribute__((minsize)) void key(u32 nr) {
     }
   }
 }
-// Whole batches of eight blocks. ecb=1 omits CBC chaining for XTS.
-// CBC preserves IV for the scalar tail; ECB leaves it zero.
+// Multiply the little-endian XTS tweak by x, including polynomial reduction.
+INLINE v128_t next_tweak(v128_t tweak) {
+  v128_t carry = wasm_i32x4_shr(tweak, 31);
+  carry = wasm_i32x4_shuffle(carry, carry, 3, 0, 1, 2);
+  carry = wasm_v128_and(carry, wasm_i32x4_const(135, 1, 1, 1));
+  return wasm_v128_xor(wasm_i32x4_shl(tweak, 1), carry);
+}
+// Whole batches of eight blocks: ecb=0 chains CBC, 1 runs independent blocks,
+// and 2 applies final XTS whitening. CBC preserves IV for the scalar tail.
 EXPORT("r") void run(u32 p,u32 n,u32 nr,u32 ecb) {
   v128_t mask=wasm_i32x4_splat(-(ecb == 0));
   v128_t prev=wasm_v128_and(wasm_v128_load(IV),mask);
@@ -72,69 +79,45 @@ EXPORT("r") void run(u32 p,u32 n,u32 nr,u32 ecb) {
       q6=SHIFT(q6);
       q7=SHIFT(q7);
       {
-        // Inverse affine transform around the forward Boolean S-box.
-        v128_t a0 = q0;
-        v128_t a1 = q1;
-        v128_t a2 = q2;
-        v128_t a3 = q3;
-        v128_t a4 = q4;
-        v128_t a5 = q5;
-        v128_t a6 = q6;
-        v128_t a7 = q7;
-
-        v128_t b0 = wasm_v128_xor(a2, wasm_v128_xor(a5, a7));
-        v128_t b1 = wasm_v128_xor(a3, wasm_v128_xor(a6, a0));
-        v128_t b2 = wasm_v128_xor(a4, wasm_v128_xor(a7, a1));
-        v128_t b3 = wasm_v128_xor(a5, wasm_v128_xor(a0, a2));
-        v128_t b4 = wasm_v128_xor(a6, wasm_v128_xor(a1, a3));
-        v128_t b5 = wasm_v128_xor(a7, wasm_v128_xor(a2, a4));
-        v128_t b6 = wasm_v128_xor(a0, wasm_v128_xor(a3, a5));
-        v128_t b7 = wasm_v128_xor(a1, wasm_v128_xor(a4, a6));
-
-        q0 = wasm_v128_not(b0);
-        q1 = b1;
-        q2 = wasm_v128_not(b2);
-        q3 = b3;
-        q4 = b4;
-        q5 = b5;
-        q6 = b6;
-        q7 = b7;
-      }
-      {
-        // Boyar-Peralta S-box, shared circuit with the CTR accelerator.
-        v128_t x0 = q7;
-        v128_t x1 = q6;
-        v128_t x2 = q5;
-        v128_t x3 = q4;
-        v128_t x4 = q3;
-        v128_t x5 = q2;
-        v128_t x6 = q1;
-        v128_t x7 = q0;
-
-        v128_t y14 = wasm_v128_xor(x3, x5);
-        v128_t y13 = wasm_v128_xor(x0, x6);
-        v128_t y9 = wasm_v128_xor(x0, x3);
-        v128_t y8 = wasm_v128_xor(x0, x5);
-        v128_t t0 = wasm_v128_xor(x1, x2);
-        v128_t y1 = wasm_v128_xor(t0, x7);
-        v128_t y4 = wasm_v128_xor(y1, x3);
-        v128_t y12 = wasm_v128_xor(y13, y14);
-        v128_t y2 = wasm_v128_xor(y1, x0);
-        v128_t y5 = wasm_v128_xor(y1, x6);
-        v128_t y3 = wasm_v128_xor(y5, y8);
-        v128_t t1 = wasm_v128_xor(x4, y12);
-        v128_t y15 = wasm_v128_xor(t1, x5);
-        v128_t y20 = wasm_v128_xor(t1, x1);
-        v128_t y6 = wasm_v128_xor(y15, x7);
-        v128_t y10 = wasm_v128_xor(y15, t0);
-        v128_t y11 = wasm_v128_xor(y20, y9);
-        v128_t y7 = wasm_v128_xor(x7, y11);
-        v128_t y17 = wasm_v128_xor(y10, y11);
-        v128_t y19 = wasm_v128_xor(y10, y8);
-        v128_t y16 = wasm_v128_xor(t0, y11);
-        v128_t y21 = wasm_v128_xor(y13, y16);
-        v128_t y18 = wasm_v128_xor(x0, y16);
-
+        // Combine the inverse-affine map with the S-box input XOR network.
+        // Each linear map below uses 35 XORs; the nonlinear core is unchanged.
+        v128_t ones = wasm_i32x4_splat(-1);
+        v128_t inputMix0 = wasm_v128_xor(q6, ones);
+        v128_t inputMix1 = wasm_v128_xor(q0, q1);
+        v128_t inputMix2 = wasm_v128_xor(q4, inputMix0);
+        v128_t inputMix3 = wasm_v128_xor(q3, q4);
+        v128_t inputMix4 = wasm_v128_xor(q2, q7);
+        v128_t inputMix5 = wasm_v128_xor(ones, inputMix3);
+        v128_t inputMix6 = wasm_v128_xor(q3, inputMix0);
+        v128_t inputMix7 = wasm_v128_xor(q7, inputMix2);
+        v128_t inputMix8 = wasm_v128_xor(q4, q6);
+        v128_t inputMix9 = wasm_v128_xor(q0, q3);
+        v128_t inputMix10 = wasm_v128_xor(q7, inputMix0);
+        v128_t inputMix11 = wasm_v128_xor(inputMix1, inputMix6);
+        v128_t inputMix12 = wasm_v128_xor(inputMix1, inputMix2);
+        v128_t inputMix13 = wasm_v128_xor(q5, inputMix8);
+        v128_t x7 = wasm_v128_xor(wasm_v128_xor(q5, ones), inputMix4);
+        v128_t y1 = wasm_v128_xor(q0, inputMix5);
+        v128_t y10 = wasm_v128_xor(wasm_v128_xor(q6, q7), inputMix9);
+        v128_t y11 = wasm_v128_xor(inputMix4, inputMix12);
+        v128_t y12 = wasm_v128_xor(inputMix1, inputMix10);
+        v128_t y13 = wasm_v128_xor(inputMix1, inputMix3);
+        v128_t y14 = wasm_v128_xor(q3, inputMix7);
+        v128_t y15 = wasm_v128_xor(q2, inputMix13);
+        v128_t y16 = wasm_v128_xor(wasm_v128_xor(q1, q5), inputMix6);
+        v128_t y17 = wasm_v128_xor(wasm_v128_xor(q1, q2), inputMix5);
+        v128_t y18 = wasm_v128_xor(q5, inputMix5);
+        v128_t y19 = wasm_v128_xor(ones, inputMix9);
+        v128_t y2 = inputMix11;
+        v128_t y20 = wasm_v128_xor(inputMix4, inputMix11);
+        v128_t y21 = wasm_v128_xor(wasm_v128_xor(q0, q5), inputMix2);
+        v128_t y3 = wasm_v128_xor(q4, q7);
+        v128_t y4 = inputMix12;
+        v128_t y5 = inputMix2;
+        v128_t y6 = inputMix7;
+        v128_t y7 = wasm_v128_xor(inputMix1, inputMix13);
+        v128_t y8 = inputMix10;
+        v128_t y9 = inputMix3;
         v128_t t2 = wasm_v128_and(y12, y15);
         v128_t t3 = wasm_v128_and(y3, y6);
         v128_t t4 = wasm_v128_xor(t3, t2);
@@ -198,73 +181,40 @@ EXPORT("r") void run(u32 p,u32 n,u32 nr,u32 ecb) {
         v128_t z16 = wasm_v128_and(t45, y14);
         v128_t z17 = wasm_v128_and(t41, y8);
 
-        v128_t t46 = wasm_v128_xor(z15, z16);
-        v128_t t47 = wasm_v128_xor(z10, z11);
-        v128_t t48 = wasm_v128_xor(z5, z13);
-        v128_t t49 = wasm_v128_xor(z9, z10);
-        v128_t t50 = wasm_v128_xor(z2, z12);
-        v128_t t51 = wasm_v128_xor(z2, z5);
-        v128_t t52 = wasm_v128_xor(z7, z8);
-        v128_t t53 = wasm_v128_xor(z0, z3);
-        v128_t t54 = wasm_v128_xor(z6, z7);
-        v128_t t55 = wasm_v128_xor(z16, z17);
-        v128_t t56 = wasm_v128_xor(z12, t48);
-        v128_t t57 = wasm_v128_xor(t50, t53);
-        v128_t t58 = wasm_v128_xor(z4, t46);
-        v128_t t59 = wasm_v128_xor(z3, t54);
-        v128_t t60 = wasm_v128_xor(t46, t57);
-        v128_t t61 = wasm_v128_xor(z14, t57);
-        v128_t t62 = wasm_v128_xor(t52, t58);
-        v128_t t63 = wasm_v128_xor(t49, t58);
-        v128_t t64 = wasm_v128_xor(z4, t59);
-        v128_t t65 = wasm_v128_xor(t61, t62);
-        v128_t t66 = wasm_v128_xor(z1, t63);
-        v128_t s0 = wasm_v128_xor(t59, t63);
-        v128_t s6 = wasm_v128_xor(t56, wasm_v128_not(t62));
-        v128_t s7 = wasm_v128_xor(t48, wasm_v128_not(t60));
-        v128_t t67 = wasm_v128_xor(t64, t65);
-        v128_t s3 = wasm_v128_xor(t53, t66);
-        v128_t s4 = wasm_v128_xor(t51, t66);
-        v128_t s5 = wasm_v128_xor(t47, t65);
-        v128_t s1 = wasm_v128_xor(t64, wasm_v128_not(s3));
-        v128_t s2 = wasm_v128_xor(t55, wasm_v128_not(t67));
-
-        q0 = s7;
-        q1 = s6;
-        q2 = s5;
-        q3 = s4;
-        q4 = s3;
-        q5 = s2;
-        q6 = s1;
-        q7 = s0;
-      }
-      {
-        v128_t a0 = q0;
-        v128_t a1 = q1;
-        v128_t a2 = q2;
-        v128_t a3 = q3;
-        v128_t a4 = q4;
-        v128_t a5 = q5;
-        v128_t a6 = q6;
-        v128_t a7 = q7;
-
-        v128_t b0 = wasm_v128_xor(a2, wasm_v128_xor(a5, a7));
-        v128_t b1 = wasm_v128_xor(a3, wasm_v128_xor(a6, a0));
-        v128_t b2 = wasm_v128_xor(a4, wasm_v128_xor(a7, a1));
-        v128_t b3 = wasm_v128_xor(a5, wasm_v128_xor(a0, a2));
-        v128_t b4 = wasm_v128_xor(a6, wasm_v128_xor(a1, a3));
-        v128_t b5 = wasm_v128_xor(a7, wasm_v128_xor(a2, a4));
-        v128_t b6 = wasm_v128_xor(a0, wasm_v128_xor(a3, a5));
-        v128_t b7 = wasm_v128_xor(a1, wasm_v128_xor(a4, a6));
-
-        q0 = wasm_v128_not(b0);
-        q1 = b1;
-        q2 = wasm_v128_not(b2);
-        q3 = b3;
-        q4 = b4;
-        q5 = b5;
-        q6 = b6;
-        q7 = b7;
+        // Combine the S-box output XOR network with the inverse-affine map.
+        v128_t outputMix0 = wasm_v128_xor(z6, z15);
+        v128_t outputMix1 = wasm_v128_xor(z13, outputMix0);
+        v128_t outputMix2 = wasm_v128_xor(z12, outputMix1);
+        v128_t outputMix3 = wasm_v128_xor(z16, outputMix2);
+        v128_t outputMix4 = wasm_v128_xor(z3, z4);
+        v128_t outputMix5 = wasm_v128_xor(z8, outputMix3);
+        v128_t outputMix6 = wasm_v128_xor(z2, z10);
+        v128_t outputMix7 = wasm_v128_xor(z1, outputMix4);
+        v128_t outputMix8 = wasm_v128_xor(z4, z5);
+        v128_t outputMix9 = wasm_v128_xor(z9, z17);
+        v128_t outputMix10 = wasm_v128_xor(z8, outputMix6);
+        v128_t outputMix11 = wasm_v128_xor(z14, outputMix10);
+        v128_t outputMix12 = wasm_v128_xor(z0, outputMix5);
+        v128_t outputMix13 = wasm_v128_xor(outputMix7, outputMix11);
+        v128_t result0 = wasm_v128_xor(wasm_v128_xor(z11, z15), outputMix9);
+        v128_t result1 = wasm_v128_xor(wasm_v128_xor(z7, outputMix3), outputMix4);
+        v128_t result2 = wasm_v128_xor(wasm_v128_xor(z1, outputMix8), outputMix12);
+        v128_t result3 = wasm_v128_xor(
+          wasm_v128_xor(wasm_v128_xor(z0, z7), wasm_v128_xor(z11, z17)),
+          wasm_v128_xor(wasm_v128_xor(outputMix2, outputMix6), outputMix8));
+        v128_t result4 = wasm_v128_xor(z2, outputMix12);
+        v128_t result5 = wasm_v128_xor(
+          wasm_v128_xor(wasm_v128_xor(z11, z12), wasm_v128_xor(z16, outputMix0)), outputMix13);
+        v128_t result6 = wasm_v128_xor(wasm_v128_xor(outputMix1, outputMix9), outputMix13);
+        v128_t result7 = wasm_v128_xor(wasm_v128_xor(z3, z5), outputMix5);
+        q0 = result0;
+        q1 = result1;
+        q2 = result2;
+        q3 = result3;
+        q4 = result4;
+        q5 = result5;
+        q6 = result6;
+        q7 = result7;
       }
       q0=XOR(q0,wasm_v128_load(BK+128*r+0));
       q1=XOR(q1,wasm_v128_load(BK+128*r+16));
@@ -356,6 +306,26 @@ EXPORT("r") void run(u32 p,u32 n,u32 nr,u32 ecb) {
     SWAP(q1,q5,4,15);
     SWAP(q2,q6,4,15);
     SWAP(q3,q7,4,15);
+    if (ecb == 2) {
+      v128_t tweak = wasm_v128_load(HASH);
+      q0 = XOR(q0, tweak);
+      tweak = next_tweak(tweak);
+      q1 = XOR(q1, tweak);
+      tweak = next_tweak(tweak);
+      q2 = XOR(q2, tweak);
+      tweak = next_tweak(tweak);
+      q3 = XOR(q3, tweak);
+      tweak = next_tweak(tweak);
+      q4 = XOR(q4, tweak);
+      tweak = next_tweak(tweak);
+      q5 = XOR(q5, tweak);
+      tweak = next_tweak(tweak);
+      q6 = XOR(q6, tweak);
+      tweak = next_tweak(tweak);
+      q7 = XOR(q7, tweak);
+      tweak = next_tweak(tweak);
+      wasm_v128_store(HASH, tweak);
+    }
     {
       v128_t next = wasm_v128_load((u8 *)(p + pos + 0));
       wasm_v128_store((u8 *)(p + pos + 0), XOR(q0, prev));

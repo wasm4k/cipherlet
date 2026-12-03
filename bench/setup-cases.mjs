@@ -21,8 +21,9 @@ export function measureSetup(lib, modules, vectors, options) {
     const nonce = new Uint8Array(vector.nonce);
     const input = new Uint8Array(vector.input);
     const expected = new Uint8Array(vector.expected);
-    const selected = Object.fromEntries(Object.entries(modules).filter(([name]) =>
+    let selected = Object.fromEntries(Object.entries(modules).filter(([name]) =>
       backend !== 'scalar' || !name.endsWith('Simd')));
+    if (options.preparedModules && backend !== 'js') selected = lib.prepareModules(selected);
     const settings = {
       backend: backend === 'js' ? 'js' : 'wasm',
       modules: selected,

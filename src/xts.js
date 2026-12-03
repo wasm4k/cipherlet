@@ -1,5 +1,7 @@
 'use strict';
 
+var wasmCode = require('./wasm.js');
+
 var jsCore = require('./js.js');
 
 /**
@@ -21,24 +23,24 @@ module.exports = function (key, options) {
   var useWasm = backend !== 'js' && modules && typeof WebAssembly === 'object';
   var useSimd = false, useForward = false;
   if (useWasm && modules.inverseSimd) {
-    if (!(modules.inverseSimd instanceof Uint8Array) || modules.inverseSimd.length > 4096) throw new Error('Wasm module size');
-    useSimd = typeof WebAssembly.validate === 'function' && WebAssembly.validate(modules.inverseSimd);
+    if (!wasmCode.valid(modules.inverseSimd) || modules.inverseSimd.length > 4096) throw new Error('Wasm module size');
+    useSimd = wasmCode.supported(modules.inverseSimd);
   }
   if (useWasm && modules.forwardSimd) {
-    if (!(modules.forwardSimd instanceof Uint8Array) || modules.forwardSimd.length > 4096) throw new Error('Wasm module size');
-    useForward = typeof WebAssembly.validate === 'function' && WebAssembly.validate(modules.forwardSimd);
+    if (!wasmCode.valid(modules.forwardSimd) || modules.forwardSimd.length > 4096) throw new Error('Wasm module size');
+    useForward = wasmCode.supported(modules.forwardSimd);
   }
   var DATA = 11712, IV = 9184, T = 9200, INITIAL = 9232, S = 9248, nr = half / 4 + 6;
   function instance(bytes) {
-    if (!(bytes instanceof Uint8Array) || bytes.length > 4096) throw new Error('Wasm module size');
-    return new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { m: memory } }).exports;
+    if (!wasmCode.valid(bytes) || bytes.length > 4096) throw new Error('Wasm module size');
+    return new WebAssembly.Instance(wasmCode.module(bytes), { e: { m: memory } }).exports;
   }
   if (useWasm) {
     memory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
     enc = instance(modules.aes); dec = instance(modules.inverse); buffer = memory.buffer;
     if (useSimd) inverseSimd = instance(modules.inverseSimd);
     if (useForward) forwardSimd = instance(modules.forwardSimd);
-    core = { t: enc.t, k: enc.k, r: runForward, x: enc.x, d: runInverse }; backend = 'wasm';
+    core = { t: enc.t, k: enc.k, r: enc.r, x: enc.x, d: dec.r }; backend = 'wasm';
   } else {
     if (backend === 'wasm') throw new Error('Wasm modules required');
     buffer = new ArrayBuffer(65536); core = jsCore(buffer); backend = 'js';
@@ -52,19 +54,6 @@ module.exports = function (key, options) {
   b.set(key.subarray(0, half), 8704); core.k(half / 4); dataKey.set(expanded); if (dec) dec.k(nr);
   if (inverseSimd) inverseSimd.k(nr);
   else if (forwardSimd) forwardSimd.k(nr);
-  function runForward(p, n, rounds) {
-    if (!forwardSimd || n < 256) { enc.r(p, n, rounds, 0); return; }
-    var body = n & ~127;
-    forwardSimd.r(p, body, rounds);
-    if (body < n) enc.r(p + body, n - body, rounds, 0);
-  }
-  function runInverse(p, n, rounds) {
-    if (!inverseSimd || n < 256) { dec.r(p, n, rounds, 1); return; }
-    var body = n & ~127;
-    inverseSimd.r(p, body, rounds, 1);
-    // ECB blocks are independent; scalar AES handles the incomplete batch.
-    if (body < n) dec.r(p + body, n - body, rounds, 1);
-  }
   function clear(p, n) { for (var j = p; j < p + n; j++) b[j] = 0; }
   function move(to, from, n) { for (var j = 0; j < n; j++) b[to + j] = b[from + j]; }
   function block(p, decrypt) {
@@ -90,10 +79,31 @@ module.exports = function (key, options) {
     input = io.source(input, output, n);
     for (pos = 0; pos < body; pos += take) {
       take = Math.min(io.size, body - pos); io.load(input, pos, take);
-      move(INITIAL, T, 16); core.x(DATA, take);
-      if (decrypt) { clear(IV, 16); core.d(DATA, take, nr, 1); }
-      else core.r(DATA, take, nr, 0, 128);
-      move(T, INITIAL, 16); core.x(DATA, take); io.copy(output, take, pos);
+      var accelerated = (decrypt ? inverseSimd : forwardSimd) && take >= 256 ? take & ~127 : 0;
+      if (accelerated) {
+        if (decrypt) {
+          move(INITIAL, T, 16);
+          core.x(DATA, accelerated);
+          move(T, INITIAL, 16);
+          inverseSimd.r(DATA, accelerated, nr, 2);
+        } else {
+          forwardSimd.r(DATA, accelerated, nr);
+        }
+      }
+      if (accelerated < take) {
+        var remaining = take - accelerated, at = DATA + accelerated;
+        move(INITIAL, T, 16);
+        core.x(at, remaining);
+        if (decrypt) {
+          clear(IV, 16);
+          core.d(at, remaining, nr, 1);
+        } else {
+          core.r(at, remaining, nr, 0, 128);
+        }
+        move(T, INITIAL, 16);
+        core.x(at, remaining);
+      }
+      io.copy(output, take, pos);
     }
     if (tail) {
       io.load(input, body, 16 + tail);

@@ -29,18 +29,34 @@ EXPORT("k") __attribute__((minsize)) void key(u32 nr) {
   }
 }
 #ifdef CRYPTO4K_AES_ECB
-// Independent ECB blocks for XTS, transposed into the shared bitplane layout.
+// Multiply a little-endian XTS tweak by x in GF(2^128). Arithmetic shifts
+// produce all-one carry lanes; masks select the reduction polynomial or bit.
+INLINE v128_t next_tweak(v128_t tweak) {
+  v128_t carry = wasm_i32x4_shr(tweak, 31);
+  carry = wasm_i32x4_shuffle(carry, carry, 3, 0, 1, 2);
+  carry = wasm_v128_and(carry, wasm_i32x4_const(135, 1, 1, 1));
+  return wasm_v128_xor(wasm_i32x4_shl(tweak, 1), carry);
+}
+// Complete XTS batches: whiten at the loads/stores and advance HASH's tweak.
 EXPORT("r") void run(u32 p,u32 n,u32 nr) {
   v128_t shiftMask=wasm_i8x16_const(0,5,10,15,4,9,14,3,8,13,2,7,12,1,6,11);
   for(u32 pos=0;pos<n;pos+=128) {
-    v128_t q0=wasm_v128_load((u8 *)(p+pos+0));
-    v128_t q1=wasm_v128_load((u8 *)(p+pos+16));
-    v128_t q2=wasm_v128_load((u8 *)(p+pos+32));
-    v128_t q3=wasm_v128_load((u8 *)(p+pos+48));
-    v128_t q4=wasm_v128_load((u8 *)(p+pos+64));
-    v128_t q5=wasm_v128_load((u8 *)(p+pos+80));
-    v128_t q6=wasm_v128_load((u8 *)(p+pos+96));
-    v128_t q7=wasm_v128_load((u8 *)(p+pos+112));
+    v128_t tweak = wasm_v128_load(HASH);
+    v128_t q0 = XOR(wasm_v128_load((u8 *)(p + pos + 0)), tweak);
+    tweak = next_tweak(tweak);
+    v128_t q1 = XOR(wasm_v128_load((u8 *)(p + pos + 16)), tweak);
+    tweak = next_tweak(tweak);
+    v128_t q2 = XOR(wasm_v128_load((u8 *)(p + pos + 32)), tweak);
+    tweak = next_tweak(tweak);
+    v128_t q3 = XOR(wasm_v128_load((u8 *)(p + pos + 48)), tweak);
+    tweak = next_tweak(tweak);
+    v128_t q4 = XOR(wasm_v128_load((u8 *)(p + pos + 64)), tweak);
+    tweak = next_tweak(tweak);
+    v128_t q5 = XOR(wasm_v128_load((u8 *)(p + pos + 80)), tweak);
+    tweak = next_tweak(tweak);
+    v128_t q6 = XOR(wasm_v128_load((u8 *)(p + pos + 96)), tweak);
+    tweak = next_tweak(tweak);
+    v128_t q7 = XOR(wasm_v128_load((u8 *)(p + pos + 112)), tweak);
     // Transpose eight ordinary AES blocks into local bitplanes.
     SWAP(q0,q1,1,85);
     SWAP(q2,q3,1,85);
@@ -289,14 +305,24 @@ EXPORT("r") void run(u32 p,u32 n,u32 nr) {
     SWAP(q2,q6,4,15);
     SWAP(q3,q7,4,15);
 #ifdef CRYPTO4K_AES_ECB
-    wasm_v128_store((u8 *)(p+pos+0),q0);
-    wasm_v128_store((u8 *)(p+pos+16),q1);
-    wasm_v128_store((u8 *)(p+pos+32),q2);
-    wasm_v128_store((u8 *)(p+pos+48),q3);
-    wasm_v128_store((u8 *)(p+pos+64),q4);
-    wasm_v128_store((u8 *)(p+pos+80),q5);
-    wasm_v128_store((u8 *)(p+pos+96),q6);
-    wasm_v128_store((u8 *)(p+pos+112),q7);
+    tweak = wasm_v128_load(HASH);
+    wasm_v128_store((u8 *)(p + pos + 0), XOR(q0, tweak));
+    tweak = next_tweak(tweak);
+    wasm_v128_store((u8 *)(p + pos + 16), XOR(q1, tweak));
+    tweak = next_tweak(tweak);
+    wasm_v128_store((u8 *)(p + pos + 32), XOR(q2, tweak));
+    tweak = next_tweak(tweak);
+    wasm_v128_store((u8 *)(p + pos + 48), XOR(q3, tweak));
+    tweak = next_tweak(tweak);
+    wasm_v128_store((u8 *)(p + pos + 64), XOR(q4, tweak));
+    tweak = next_tweak(tweak);
+    wasm_v128_store((u8 *)(p + pos + 80), XOR(q5, tweak));
+    tweak = next_tweak(tweak);
+    wasm_v128_store((u8 *)(p + pos + 96), XOR(q6, tweak));
+    tweak = next_tweak(tweak);
+    wasm_v128_store((u8 *)(p + pos + 112), XOR(q7, tweak));
+    tweak = next_tweak(tweak);
+    wasm_v128_store(HASH, tweak);
 #else
     wasm_v128_store((u8 *)(p+pos+0),XOR(q0,wasm_v128_load((u8 *)(p+pos+0))));
     wasm_v128_store((u8 *)(p+pos+16),XOR(q1,wasm_v128_load((u8 *)(p+pos+16))));
