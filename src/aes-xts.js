@@ -15,18 +15,19 @@ exports.createAESXTS = function (key, options) {
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
   if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 16777216) throw new Error('capacity');
   if (typeof options.backend !== 'function') throw new Error('backend required');
-  var state = options.backend(options, true), buffer = state.buffer, core = state.core;
-  var backend = state.backend, inverseSimd = state.inverseSimd, forwardSimd = state.forwardSimd, dead = false;
-  var useSimd = state.simd;
+  var core = options.backend(options, true), b = core.bytes, w = core.words;
+  var buffer = b.buffer;
+  var backend = core.backend, inverseSimd = core.inverseSimd, forwardSimd = core.forwardSimd, dead = false;
+  var useSimd = core.simd;
   var DATA = 11712, IV = 9184, T = 9200, INITIAL = 9232, S = 9248, nr = half / 4 + 6;
-  var b = new Uint8Array(buffer), w = new Uint32Array(buffer), io = require('./buffer.js')(buffer, capacity, DATA, 53248);
+  var io = require('./buffer.js')(b, w, capacity, DATA, 53248);
   var tweakKey = new Uint8Array(buffer, 9280, 240), dataKey = new Uint8Array(buffer, 9520, 240);
   var expanded = new Uint8Array(buffer, 8704, 240);
   w[S / 4] = 1; if (b[S] !== 1) throw new Error('little-endian host required'); w[S / 4] = 0;
-  core.t();
   b.set(key.subarray(half), 8704); core.k(half / 4); tweakKey.set(expanded);
   b.set(key.subarray(0, half), 8704); core.k(half / 4); dataKey.set(expanded);
-  if (state.finishKey) state.finishKey(nr);
+  if (core.inverseKey) core.inverseKey(nr);
+  if (core.simdKey) core.simdKey(nr);
   function clear(p, n) { for (var j = p; j < p + n; j++) b[j] = 0; }
   function move(to, from, n) { for (var j = 0; j < n; j++) b[to + j] = b[from + j]; }
   function block(p, decrypt) {

@@ -13,10 +13,9 @@ exports.createChaCha20 = function createChaCha20(key, options, nonceFactory) {
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
   if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 0x7ffe0000 - 256) throw new Error('capacity');
   if (typeof options.backend !== 'function') throw new Error('backend required');
-  var state = options.backend(options), buffer = state.buffer, core = state.core;
-  var backend = state.backend, useSimd = state.simd, dead = false, extended = !!nonceFactory;
-  var b = new Uint8Array(buffer), w = new Uint32Array(buffer);
-  var io = require('./buffer.js')(buffer, capacity, 256, 65280), copyOut = io.copy;
+  var core = options.backend(options), b = core.bytes, w = core.words;
+  var backend = core.backend, useSimd = core.simd, dead = false, extended = !!nonceFactory;
+  var io = require('./buffer.js')(b, w, capacity, 256, 65280), copyOut = io.copy;
   w[48] = 1;
   if (b[192] !== 1) throw new Error('little-endian host required');
   w[48] = 0; b.set(key);

@@ -7,12 +7,7 @@
  */
 exports.chachaJS = function () {
   var buffer = new ArrayBuffer(65536);
-  return { buffer: buffer, core: jsCore(buffer), backend: 'js', simd: false };
-};
-
-// Handwritten ES5 stream core. Poly1305 arithmetic is shared with secretbox.
-function jsCore(buffer) {
-  var w = new Uint32Array(buffer);
+  var b = new Uint8Array(buffer), w = new Uint32Array(buffer);
   function stream(p, n, counter) {
     var k0=w[0]|0, k1=w[1]|0, k2=w[2]|0, k3=w[3]|0;
     var k4=w[4]|0, k5=w[5]|0, k6=w[6]|0, k7=w[7]|0;
@@ -108,6 +103,6 @@ function jsCore(buffer) {
       p+=64; n-=64; counter=(counter+1)|0;
     }
   }
-  var auth = require('./poly1305-js.js')(buffer);
-  return { r:stream, k:auth.k, u:auth.u, f:auth.f };
-}
+  var auth = require('./poly1305-js.js')(w);
+  return { bytes: b, words: w, backend: 'js', simd: false, r: stream, k: auth.k, u: auth.u, f: auth.f };
+};

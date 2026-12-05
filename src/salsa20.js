@@ -12,10 +12,10 @@ exports.createSalsa20 = function (key, options, nonceFactory) {
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
   if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 0x7ffe0000 - 352) throw new Error('capacity');
   if (typeof options.backend !== 'function') throw new Error('backend required');
-  var state = options.backend(options), buffer = state.buffer, core = state.core;
-  var backend = state.backend, useSimd = state.simd, dead = false, extended = !!nonceFactory;
-  var b = new Uint8Array(buffer), w = new Uint32Array(buffer);
-  var io = require('./buffer.js')(buffer, capacity, 288, 65216);
+  var core = options.backend(options), b = core.bytes, w = core.words;
+  var backend = core.backend, useSimd = core.simd, dead = false, extended = !!nonceFactory;
+  var stream = core.r;
+  var io = require('./buffer.js')(b, w, capacity, 288, 65216);
   w[48] = 1;
   if (b[192] !== 1) throw new Error('little-endian host required');
   w[48] = 0; b.set(key); if (extended) b.set(key, 224);
@@ -50,7 +50,7 @@ exports.createSalsa20 = function (key, options, nonceFactory) {
       // Secretbox reserves the first 32 stream bytes for the Poly1305 key.
       // Finish the first window at a block boundary before advancing the counter.
       take = Math.min(n, n > io.size ? io.size - 32 : io.size);
-      load(input, from, take); clear(256, 32); core.r(256, take + 32, 0, 0);
+      load(input, from, take); clear(256, 32); stream(256, take + 32, 0, 0);
       if (authenticate) {
         if (backend === 'wasm') {
           core.c();
@@ -66,7 +66,7 @@ exports.createSalsa20 = function (key, options, nonceFactory) {
     for (; pos < n; pos += take) {
       take = Math.min(io.size, n - pos); load(input, from + pos, take);
       nextLow = low + (pos + (secret ? 32 : 0)) / 64;
-      core.r(288, take, nextLow >>> 0, (high + Math.floor(nextLow / 4294967296)) >>> 0);
+      stream(288, take, nextLow >>> 0, (high + Math.floor(nextLow / 4294967296)) >>> 0);
       if (authenticate) auth(take);
       io.copy(output, take, to + pos);
     }
@@ -132,7 +132,7 @@ exports.createSalsa20 = function (key, options, nonceFactory) {
       ready(Math.max(n, 0), output, Math.max(n, 0)); if (n < 0) return -1;
       prepareNonce(iv);
       if (backend === 'wasm') core.b();
-      else { clear(64, 64); core.r(64, 64, 0, 0); core.k(); }
+      else { clear(64, 64); stream(64, 64, 0, 0); core.k(); }
       for (pos = 0; pos < n; pos += take) {
         take = Math.min(io.size, n - pos); load(input, 16 + pos, take); auth(take);
       }
@@ -141,7 +141,7 @@ exports.createSalsa20 = function (key, options, nonceFactory) {
       eraseAuth();
       if (bad) { clear(256, Math.min(n + 32, 65536 - 256)); return -1; }
       if (n <= io.size) {
-        clear(256, 32); core.r(256, n + 32, 0, 0); clear(256, 32);
+        clear(256, 32); stream(256, n + 32, 0, 0); clear(256, 32);
         return io.copy(output, n, 0);
       }
       return crypt(input, output, n, 0, 0, 16, 0, true, false);

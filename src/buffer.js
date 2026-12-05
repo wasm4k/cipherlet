@@ -2,8 +2,8 @@
 
 // Fixed in-place windows with preallocated output views and unaligned input copies.
 /** @internal Prepare fixed windows and transfers without new data buffers. */
-module.exports = function (buffer, capacity, DATA, size) {
-  var b = new Uint8Array(buffer), w = new Uint32Array(buffer), chunks = [], i;
+module.exports = function (b, w, capacity, DATA, size) {
+  var buffer = b.buffer, chunks = [], i;
   var limit = Math.min(size + 16, buffer.byteLength - DATA);
   var span = Math.min(size, capacity), payload = new Uint8Array(buffer, DATA, span);
   for (i = 0; i + 4096 <= size; i += 4096) chunks.push(new Uint8Array(buffer, DATA + i, 4096));

@@ -8,8 +8,8 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-# Explicitly enabled extensions; compiler defaults still apply. Keep independent
-# switches so feature combinations can be measured without changing source.
+# Explicitly enabled extensions. Validate the final binary against the same
+# feature policy so compiler defaults cannot raise the compatibility floor.
 FEATURES = {
     "bulk-memory": "bulk-memory",
     "multivalue": "multivalue",
@@ -17,6 +17,15 @@ FEATURES = {
     "nontrapping-fptoint": "nontrapping-float-to-int",
     "reference-types": "reference-types",
     "sign-ext": "sign-ext",
+    "simd128": "simd",
+}
+VALIDATOR_FEATURES = {
+    "bulk-memory": "bulk-memory",
+    "multivalue": "multi-value",
+    "mutable-globals": "mutable-globals",
+    "nontrapping-fptoint": "saturating-float-to-int",
+    "reference-types": "reference-types",
+    "sign-ext": "sign-extension",
     "simd128": "simd",
 }
 
@@ -35,7 +44,7 @@ def memory_pages(name):
     return 1, 2 if name in {"aes", "inverse", "ctr", "ctr-simd", "inverse-simd"} else 1
 
 
-def audit(path, simd=False):
+def audit(path, simd=False, features=()):
     data = path.read_bytes()
     if len(data) > 4096:
         raise RuntimeError(f"{path.name}: {len(data)} bytes exceeds 4096")
@@ -58,10 +67,13 @@ def audit(path, simd=False):
     uses_simd = bool(re.search(r"\bv128\b|\b[if]\d+x\d+\.", wat))
     if uses_simd != simd:
         raise RuntimeError(f"{path.name}: expected {'SIMD instructions' if simd else 'scalar fallback'}")
-    run(os.environ.get("WASM_VALIDATE", "wasm-validate"), str(path))
+    run(os.environ.get("WASM_VALIDATE", "wasm-validate"),
+        *("--disable-" + flag for feature, flag in VALIDATOR_FEATURES.items() if feature not in features),
+        str(path))
     offsets = list(map(int, re.findall(r"\(data .*?\(i32.const (\d+)\)", wat)))
     return {"bytes": len(data), "stack": 0, "functionImports": 0, "start": False, "simd": uses_simd,
-            "memoryMinPages": expected[0], "memoryMaxPages": expected[1], "dataOffsets": offsets}
+            "memoryMinPages": expected[0], "memoryMaxPages": expected[1], "dataOffsets": offsets,
+            "allowedExtensions": list(features)}
 
 
 def main():
@@ -112,7 +124,7 @@ def main():
         run(os.environ.get("WASM_OPT", "wasm-opt"), str(raw),
             *("--enable-" + FEATURES[feature] for feature in module_features), binaryen_opt, "--strip-debug",
             "--strip-producers", "--vacuum", "-o", str(final))
-        report[name] = audit(final, simd=simd)
+        report[name] = audit(final, simd=simd, features=module_features)
         print(f"{name}: {report[name]['bytes']} / 4096 bytes; structural audit passed")
     (out / "sizes.json").write_text(json.dumps(report, indent=2) + "\n")
     (out / "toolchain.json").write_text(json.dumps({

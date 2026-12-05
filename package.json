@@ -1,6 +1,6 @@
 {
   "name": "crypto-4k",
-  "version": "0.0.1-alpha.2",
+  "version": "0.0.1-alpha.3",
   "description": "Small freestanding synchronous WebAssembly ciphers with an ES5 fallback",
   "type": "commonjs",
   "sideEffects": false,

@@ -23,6 +23,12 @@ test/benchmark harness in `test/library.js` selects both backends for shared
 fixtures and is excluded from the package. ESM generation changes module
 boundaries only and preserves the handwritten function bodies.
 
+Backends return their operations and one byte/word view pair directly. Cipher
+operations, transfer helpers and JS Poly1305 reuse those views; the AES asm.js
+module constructs its own heap views to preserve its validation contract.
+AES backends initialize tables during setup and expose direct key-setup
+functions. Do not add another state wrapper or forwarding setup closures.
+
 AES reserves bytes 0..8703 for tables, 8704..9791 for keys and mode state, and
 9792..11711 for SIMD key bitplanes. Its 53,248-byte payload window starts at
 11712; GCM's GHASH table fills page two. ChaCha uses 256 bytes of state and a
@@ -42,7 +48,7 @@ node bench/aes.mjs
 
 The build rejects oversized modules, function imports, start functions, stack-pointer accesses, memory growth and incorrect memory limits. New modules default to a one-page maximum; the AES/GHASH exception is explicit in the build policy. `--stack-first`, a zero stack size and a zero global base remove Clang's reserved prefix. The only import is fixed memory shared by the modules. Initialization is explicit; scalar state resides in Wasm locals. The 4096-byte limit is a project compatibility constraint; [Chromium raised its original synchronous compilation limit in 2023](https://chromium.googlesource.com/chromium/src/+/d1a1a8fdd9b28feaf5d3accc0578092444a1083e).
 
-Feature tuning remains open. `tools/build.py --features=simd128,bulk-memory,sign-ext` explicitly enables those extensions in Clang and Binaryen; `--help` lists the supported switches. Selecting `simd128` also builds `ctr-simd.wasm`, `forward-simd.wasm`, `inverse-simd.wasm`, `chacha-simd.wasm` and `salsa-simd.wasm`; all scalar binaries are built with SIMD disabled and audited for scalar instructions. Omit that feature for a scalar-only build. Other compiler defaults still apply. Use a separate `--out` directory on the RAM disk for each variant. Auto-vectorization stays disabled: SIMD uses explicit `wasm_simd128.h` intrinsics. Feature flags alone are not evidence of a speedup.
+Feature tuning remains open. `tools/build.py --features=simd128,bulk-memory,sign-ext` explicitly enables those extensions in Clang and Binaryen; `--help` lists the supported switches. Selecting `simd128` also builds `ctr-simd.wasm`, `forward-simd.wasm`, `inverse-simd.wasm`, `chacha-simd.wasm` and `salsa-simd.wasm`; all scalar binaries are built with SIMD disabled and audited for scalar instructions. Omit that feature for a scalar-only build. The final validator disables every unselected extension, including compiler defaults. The package build therefore enforces MVP for scalar kernels and MVP plus fixed-width SIMD for accelerators. Use a separate `--out` directory on the RAM disk for each variant. Auto-vectorization stays disabled: SIMD uses explicit `wasm_simd128.h` intrinsics. Feature flags alone are not evidence of a speedup.
 
 For benchmarks, set `AWASM_NOBLE` to the compiled reference's `wasm.js` and optionally `NOBLE_CIPHERS` to its AES entry. The default noble source is in `references/`. Results stay in the build directory. Benchmarks compare warmed public APIs, reuse caller outputs where supported, and state that crypto-4k retains expanded keys. Set `BENCH_GATE=1` to require a stable win for every selected comparison. `BENCH_VARIANT_GATE=1` requires a SIMD build and at least a 20% gain over scalar Wasm for measured CTR/GCM and SIMD CBC decryption inputs of 4 KiB or more. Do not generalize results across CPUs, engines, sizes or key reuse patterns. SIMD retention is supported by repeated bulk Chromium measurements; some sizes and engines still produce inconclusive samples. The overall performance gate remains open, particularly CBC encryption and JavaScript CTR cases near parity with references. See [the experiment notes](bench/experiments.md) for retained and rejected candidates.
 

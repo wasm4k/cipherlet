@@ -29,9 +29,7 @@ exports.aesWasm = function (options, xts) {
   var inverseSimd = optional(modules.inverseSimd);
   var forwardSimd = xts ? optional(modules.forwardSimd) : null;
   var counterRun = simd ? runCounter : ctr && ctr.r;
-  var core = { a: enc.a, t: function () { enc.t(); dec.t(); }, k: enc.k,
-    w: enc.w, v: dec.w, x: enc.x, r: xts ? enc.r : run,
-    d: !xts && inverseSimd ? runInverse : dec.r, h: gh && gh.k, u: gcm && (simd ? simd.u : gh.u) };
+  enc.t(); dec.t();
   function run(p, n, rounds, mode, bits) {
     if (mode === 1) counterRun(p, n, rounds, bits);
     else if (mode === 3) enc.m(p, n, rounds);
@@ -62,13 +60,11 @@ exports.aesWasm = function (options, xts) {
     if (first + body < n) ctr.r(p + first + body, n - first - body, rounds, bits);
   }
   return {
-    buffer: buffer, core: core, backend: 'wasm', simd: !!(simd || inverseSimd || forwardSimd),
+    bytes: b, words: words, backend: 'wasm', simd: !!(simd || inverseSimd || forwardSimd),
+    a: enc.a, k: enc.k, w: enc.w, v: dec.w, x: enc.x, r: xts ? enc.r : run,
+    d: !xts && inverseSimd ? runInverse : dec.r, h: gh && gh.k, u: gcm && (simd ? simd.u : gh.u),
     inverseSimd: inverseSimd, forwardSimd: forwardSimd,
-    finishKey: function (rounds) {
-      dec.k(rounds);
-      if (simd) simd.k(rounds);
-      else if (inverseSimd) inverseSimd.k(rounds);
-      else if (forwardSimd) forwardSimd.k(rounds);
-    }
+    inverseKey: dec.k,
+    simdKey: simd ? simd.k : inverseSimd ? inverseSimd.k : forwardSimd && forwardSimd.k
   };
 };

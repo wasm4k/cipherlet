@@ -7,12 +7,7 @@
  */
 exports.salsaJS = function () {
   var buffer = new ArrayBuffer(65536);
-  return { buffer: buffer, core: jsCore(buffer), backend: 'js', simd: false };
-};
-
-// Handwritten ES5 Salsa20/20. Round words stay in locals, with direct XOR output.
-function jsCore(buffer) {
-  var w = new Uint32Array(buffer), auth = require('./poly1305-js.js')(buffer);
+  var b = new Uint8Array(buffer), w = new Uint32Array(buffer), auth = require('./poly1305-js.js')(w);
   function stream(p,n,low,high) {
     var k0=w[0]|0,k1=w[1]|0,k2=w[2]|0,k3=w[3]|0,k4=w[4]|0,k5=w[5]|0,k6=w[6]|0,k7=w[7]|0;
     var n0=w[8]|0,n1=w[9]|0,x0,x1,x2,x3,x4,x5,x6,x7,x8,x9,x10,x11,x12,x13,x14,x15,t,i;
@@ -65,5 +60,5 @@ function jsCore(buffer) {
       p+=64;n-=64;low=(low+1)>>>0;if (!low) high=(high+1)>>>0;
     }
   }
-  return { r:stream, k:auth.k, u:auth.u, f:auth.f };
-}
+  return { bytes: b, words: w, backend: 'js', simd: false, r: stream, k: auth.k, u: auth.u, f: auth.f };
+};

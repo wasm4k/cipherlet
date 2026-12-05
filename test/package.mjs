@@ -138,10 +138,20 @@ const modules = {};
 const decoderContext = { Uint8Array, module: { exports: {} } };
 vm.runInNewContext(readFileSync(join(installed, 'dist/cjs/base64.js'), 'utf8'), decoderContext);
 const decode = decoderContext.module.exports;
-for (let length = 0; length < 20; length++) {
+let nativeDecodes = 0;
+const nativeDecoderContext = { Uint8Array, module: { exports: {} }, atob(text) {
+  nativeDecodes++;
+  return Buffer.from(text, 'base64').toString('latin1');
+} };
+vm.runInNewContext(readFileSync(join(installed, 'dist/cjs/base64.js'), 'utf8'), nativeDecoderContext);
+const nativeDecode = nativeDecoderContext.module.exports;
+for (let length = 0; length <= 257; length++) {
   const fixture = Uint8Array.from({ length }, (_, index) => index * 37 + length);
-  assert.deepEqual(decode(Buffer.from(fixture).toString('base64'), length), fixture);
+  const encoded = Buffer.from(fixture).toString('base64');
+  assert.deepEqual(decode(encoded, length), fixture);
+  assert.deepEqual(nativeDecode(encoded, length), fixture);
 }
+assert.equal(nativeDecodes, 258, 'Native decoding is used when available');
 for (const name of moduleNames) {
   const raw = readFileSync(require.resolve('crypto-4k/wasm/' + name + '.wasm'));
   assert(raw.length <= 4096 && WebAssembly.validate(raw));

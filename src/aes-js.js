@@ -7,17 +7,11 @@
  */
 exports.aesJS = function (options, xts) {
   var buffer = new ArrayBuffer((options.gcm !== false && !xts ? 2 : 1) * 65536);
-  return { buffer: buffer, core: jsCore(buffer), backend: 'js', simd: false };
-};
-
-// Handwritten ES5 over the same fixed buffer layout as scalar Wasm.
-// Small byte-indexed AES tables avoid the large paired lookup tables.
-// Table rounds follow the Rijndael specification. See NOTICE for reference credits.
-/** @internal Create the scalar JavaScript backend over an existing fixed buffer. */
-function jsCore(buffer) {
   var b = new Uint8Array(buffer), u = new Uint32Array(buffer);
   var EK = 2176, DK = 2236, H = 2304, GH = 16384;
 
+  // Small byte-indexed AES tables follow the Rijndael specification.
+  // See NOTICE for reference credits.
   function xt(x) { return (x << 1) ^ ((x >>> 7) * 283); }
   function rot(x, n) { return (x << n) | (x >>> (32 - n)); }
   function swap(x) { return (x << 24) | ((x << 8) & 16711680) | ((x >>> 8) & 65280) | (x >>> 24); }
@@ -87,8 +81,13 @@ function jsCore(buffer) {
   }
 
   var intCore = integerCore({ Uint8Array: Uint8Array, Uint32Array: Uint32Array }, {}, buffer);
-  return { t: tables, k: key, r: intCore.r, d: intCore.d, h: hashKey, u: intCore.u, x: intCore.x, w: intCore.w, v: intCore.v };
-}
+  tables();
+  return {
+    bytes: b, words: u, backend: 'js', simd: false,
+    k: key, r: intCore.r, d: intCore.d, h: hashKey, u: intCore.u,
+    x: intCore.x, w: intCore.w, v: intCore.v
+  };
+};
 
 // Explicit integer coercions and byte offsets are part of the asm.js contract.
 // This is handwritten JavaScript and also runs as ordinary ES5 when asm.js is

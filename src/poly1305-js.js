@@ -1,8 +1,7 @@
 'use strict';
 
 // Handwritten exact 13-bit arithmetic shared by ChaCha and secretbox.
-module.exports = function (buffer) {
-  var w = new Uint32Array(buffer);
+module.exports = function (w) {
   // Every product is below 2^30. imul removes speculative overflow checks;
   // the ordinary multiplication fallback is exact on ES5-only engines.
   var mul = Math.imul || function (a, b) { return (a * b) | 0; };

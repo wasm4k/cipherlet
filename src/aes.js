@@ -16,18 +16,17 @@ function createAES(key, options) {
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
   if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 0x7ffe0000 - 74816) throw new Error('capacity');
   if (typeof options.backend !== 'function') throw new Error('backend required');
-  var state = options.backend(options, false), buffer = state.buffer, core = state.core;
-  var backend = state.backend, useSimd = state.simd, gcm = options.gcm !== false, DATA = 11712;
+  var core = options.backend(options, false), b = core.bytes, words = core.words;
+  var backend = core.backend, useSimd = core.simd, gcm = options.gcm !== false, DATA = 11712;
   var nr = key.length / 4 + 6, dead = false;
-  var b = new Uint8Array(buffer), words = new Uint32Array(buffer);
-  var io = require('./buffer.js')(buffer, capacity, DATA, 53248), windowSize = io.size, copyOut = io.copy;
+  var io = require('./buffer.js')(b, words, capacity, DATA, 53248), windowSize = io.size, copyOut = io.copy;
   // Wasm and this fixed-buffer JS backend use little-endian words.
   words[SCRATCH / 4] = 1;
   if (b[SCRATCH] !== 1) throw new Error('little-endian host required');
   words[SCRATCH / 4] = 0;
-  core.t();
   b.set(key, 8704); core.k(key.length / 4);
-  if (state.finishKey) state.finishKey(nr);
+  if (core.inverseKey) core.inverseKey(nr);
+  if (core.simdKey) core.simdKey(nr);
   if (gcm) { core.r(H, 16, nr, 0, 128); core.h(); }
 
   function ready(n, out, needed) {

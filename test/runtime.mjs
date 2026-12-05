@@ -12,6 +12,7 @@ delete scalarModules.ctrSimd; delete scalarModules.inverseSimd; delete scalarMod
 let blocked = false, allocations = 0, windowViews = 0, simdAllowed = true;
 let moduleCompilations = 0, featureChecks = 0;
 const buffers = [], memories = [];
+const fullBufferViews = [];
 const runtimeModules = {};
 const nativeSubarray = Uint8Array.prototype.subarray;
 function checkWindowView(source, view) {
@@ -35,6 +36,8 @@ function tracked(Constructor) {
           (args[0] === modules.ctrSimd || args[0] === modules.inverseSimd || args[0] === modules.forwardSimd || args[0] === chachaModules.chachaSimd || args[0] === salsaModules.salsaSimd)) throw new Error('compiled unsupported SIMD');
       const result = new target(...args);
       if (result instanceof ArrayBuffer) buffers.push(result);
+      if ((target === Uint8Array || target === Uint32Array) && args.length === 1 && args[0] instanceof ArrayBuffer)
+        fullBufferViews.push(result);
       return result;
     }
   });
@@ -78,6 +81,18 @@ const beforeReuse = { moduleCompilations, featureChecks };
 const reused = sandbox.exports.prepareModules(prepared);
 assert.equal(reused.aes, prepared.aes);
 assert(Object.isFrozen(prepared) && Object.isFrozen(prepared.aes));
+// Backends, cipher operations and copy helpers share their full-memory views.
+// The handwritten AES asm.js module must construct its own two heap views.
+for (const backend of ['js', 'wasm']) {
+  for (const factory of ['createAES', 'createAESXTS', 'createChaCha20', 'createXChaCha20', 'createSalsa20', 'createXSalsa20']) {
+    const key = new Uint8Array(factory === 'createAESXTS' ? 64 : 32); key[0] = 1;
+    const before = fullBufferViews.length;
+    const context = sandbox.exports[factory](key, { backend, modules: prepared });
+    const expected = backend === 'js' && factory.startsWith('createAES') ? 4 : 2;
+    assert.equal(fullBufferViews.length - before, expected, factory + ' shares backend memory views');
+    context.destroy();
+  }
+}
 for (const factory of ['createAES', 'createAESXTS', 'createChaCha20', 'createXChaCha20', 'createSalsa20', 'createXSalsa20']) {
   const key = new Uint8Array(factory === 'createAESXTS' ? 64 : 32);
   key[0] = 1;

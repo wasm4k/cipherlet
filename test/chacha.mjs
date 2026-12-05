@@ -57,9 +57,9 @@ for (const backend of ['js', 'js-es5', 'wasm']) {
   const imul = Math.imul;
   if (backend === 'js-es5') Math.imul = undefined;
   const javascript = memory ? null : chachaJS();
-  const buffer = memory ? memory.buffer : javascript.buffer, b = new Uint8Array(buffer);
+  const buffer = memory ? memory.buffer : javascript.bytes.buffer, b = new Uint8Array(buffer);
   let core;
-  try { core = memory ? new WebAssembly.Instance(new WebAssembly.Module(modules.chacha), { e: { m: memory } }).exports : javascript.core; }
+  try { core = memory ? new WebAssembly.Instance(new WebAssembly.Module(modules.chacha), { e: { m: memory } }).exports : javascript; }
   finally { Math.imul = imul; }
   // Long all-ones cases exercise unsigned half-sum carries across repeated
   // reductions, as well as persistence across separate update calls.

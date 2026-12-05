@@ -5,7 +5,7 @@ modes, freestanding Wasm kernels and optional handwritten ES5 JavaScript
 backends. Each Wasm binary is at most 4096 bytes. The package has no runtime
 dependencies or installation hooks.
 
-Install the review tarball with `npm install ./crypto-4k-0.0.1-alpha.2.tgz`.
+Install the review tarball with `npm install ./crypto-4k-0.0.1-alpha.3.tgz`.
 Import the algorithm, backend and binary payloads you use. Each entry has
 separate CommonJS and native, tree-shakable ESM files with TypeScript declarations.
 There is no aggregate package-root entry.
@@ -138,7 +138,26 @@ pre-release has automated cross-checks but has not had an independent
 cryptographic review. The declarations supplied with each entry document
 output sizes and error behavior in detail.
 
-Runtime bodies use ES5 syntax; ESM adds native module syntax. The JavaScript
-AES core preserves its `"use asm"` directive; further bundling may rewrite it.
+Compatibility depends on both the runtime and the module loader:
+
+| Layer | Required features |
+| --- | --- |
+| JavaScript backend and embedded-byte decoder | ES5, `ArrayBuffer`, `Uint8Array`/`Uint32Array` with `set`/`subarray`, and a little-endian host. `Math.imul` and typed-array `fill` have fallbacks. |
+| Scalar Wasm backend | The above plus WebAssembly MVP and synchronous `Module`, `Instance` and `Memory` constructors. CSP must permit Wasm compilation. |
+| Optional SIMD | Fixed-width SIMD128. Unsupported accelerators fall back to the required scalar kernels during setup. |
+| Module loading | CommonJS or a bundler for the ES5 files; native ESM support for `.mjs` files. Browsers need resolved URLs or a bundler/import map for bare package names. |
+| Node package paths | Node 14.19+ on the 14.x line, or Node 16.9+. The raw-Wasm export uses a [subpath pattern trailer](https://nodejs.org/api/packages.html#subpath-patterns). |
+
+`atob` is optional, and `Buffer` is not required. Byte entries use native `atob`
+when present and otherwise decode directly into `Uint8Array` with ES5 arithmetic.
+Decoding runs once when the selected byte entry is evaluated. Neither path uses
+`eval`, promises or Wasm compilation. JS cipher operations also require no
+WebCrypto, `BigInt`, DOM or network APIs.
+
+The build validates scalar binaries with post-MVP extensions disabled; SIMD
+binaries enable only SIMD128. These are feature requirements, not a claim that
+every historical browser version has been tested. Native ESM and CSP support
+can impose a newer browser requirement than the scalar Wasm engine itself.
+The JavaScript AES core preserves its `"use asm"` directive; further bundling may rewrite it.
 See [LICENSE](LICENSE), [NOTICE](NOTICE) and the included license texts for
 licensing and attribution.
