@@ -1,0 +1,13 @@
+{
+  "name": "crypto-4k-ci-tools",
+  "private": true,
+  "dependencies": {
+    "@awasm/noble": "0.1.4",
+    "@noble/ciphers": "2.2.0",
+    "acorn": "8.19.0",
+    "esbuild": "0.28.2",
+    "playwright": "1.65.1",
+    "terser": "5.51.4",
+    "typescript": "5.9.3"
+  }
+}

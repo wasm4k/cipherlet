@@ -41,7 +41,7 @@ const acorn = await import(pathToFileURL(resolve(process.env.ACORN)));
 const localDirectories = [root, build, ...['ACORN', 'ESBUILD', 'TSC', 'TERSER', 'PLAYWRIGHT', 'CHROMIUM', 'BROWSER_EXECUTABLE']
   .filter(name => process.env[name]).map(name => dirname(resolve(process.env[name])))];
 for (const file of inventory) {
-  assert(/^(?:dist\/|wasm\/[^/]+\.wasm$|licenses\/|docs\/usage\.md$|README\.md$|CHANGELOG\.md$|SECURITY\.md$|LICENSE$|NOTICE$|package\.json$)/.test(file), file);
+  assert(/^(?:dist\/|wasm\/[^/]+\.wasm$|licenses\/|docs\/usage\.md$|README\.md$|CHANGELOG\.md$|SECURITY\.md$|PERFORMANCE\.md$|LICENSE$|NOTICE$|package\.json$)/.test(file), file);
   assert(!/(?:manifest|sizes|toolchain)\.json$|\.(?:map|log|wat)$/.test(file), file);
   const bytes = readFileSync(join(installed, file));
   assert(!/\/mnt\/|\/home\/|\/Users\/|sourceMappingURL|sourceURL=/.test(bytes.toString()), file);
@@ -58,6 +58,15 @@ for (const file of inventory) {
         assert(existsSync(resolve(installed, dirname(file), target)), 'Packaged documentation link: ' + target);
       }
     }
+  }
+}
+if (process.env.CRYPTO4K_REQUIRE_MEASUREMENTS === '1') {
+  const report = readFileSync(join(installed, 'PERFORMANCE.md'), 'utf8');
+  assert.equal(report, readFileSync(join(build, 'measurements/PERFORMANCE.md'), 'utf8'));
+  assert(report.includes('`crypto-4k@' + metadata.version + '`'));
+  for (const name of readdirSync(join(installed, 'wasm'))) {
+    assert(report.includes(createHash('sha256').update(readFileSync(join(installed, 'wasm', name))).digest('hex')),
+      'Measurements identify the shipped binary: ' + name);
   }
 }
 const require = createRequire(join(scratch, 'consumer.cjs'));

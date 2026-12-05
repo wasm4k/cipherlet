@@ -30,6 +30,7 @@ libraries.native = ({ mode, direction, key, iv, aad, source }) => {
 const modules = loadModules(dir), scalarModules = { ...modules };
 delete scalarModules.ctrSimd; delete scalarModules.inverseSimd; delete scalarModules.forwardSimd;
 const samples = Number(process.env.BENCH_SAMPLES || 15), duration = Number(process.env.BENCH_MS || 100);
+const warmup = process.env.BENCH_WARMUP_MS === undefined ? undefined : Number(process.env.BENCH_WARMUP_MS);
 const sizes = (process.env.BENCH_SIZES || '16,1024,16384,65536,1048576').split(',').map(Number);
 const capacity = Number(process.env.BENCH_CAPACITY || Math.max(...sizes));
 assert(capacity >= Math.max(...sizes), 'BENCH_CAPACITY must cover every input');
@@ -60,7 +61,7 @@ for (const size of sizes) {
       const expected = direction === 'encrypt' ? ciphertext : input;
       const runs = activeNames.map(name => makeRun(name, contexts, libraries, { mode, direction, key, iv, aad, source, expected }));
       for (const run of runs) verifyRun(run, expected);
-      const measurement = measureRuns(runs, { samples, duration, comparisons: active }), stats = measurement.comparisons;
+      const measurement = measureRuns(runs, { samples, duration, warmup, comparisons: active }), stats = measurement.comparisons;
       for (const run of runs) { verifyRun(run, expected); run.dispose?.(); }
       const row = { size, mode, direction, ...measurement };
       results.push(row);
@@ -70,7 +71,7 @@ for (const size of sizes) {
   }
 }
 assert(results.length, 'No supported benchmark cases selected');
-const report = { engine: process.version, openssl: names.includes('native') ? process.versions.openssl : undefined, cpu: cpus()[0]?.model, samples, sampleMilliseconds: duration, keyBits, capacity, pattern, simd: !!contexts.wasm?.simd,
+const report = { engine: process.version, openssl: names.includes('native') ? process.versions.openssl : undefined, cpu: cpus()[0]?.model, samples, sampleMilliseconds: duration, warmupMilliseconds: warmup ?? Math.max(250, duration * 3), keyBits, capacity, pattern, simd: !!contexts.wasm?.simd,
   references, policy: 'warm public APIs; crypto-4k and StableLib retain keys; awasm clone retains key/IV/AAD; native includes setup and output allocation; caller outputs where supported; complete streaming calls; no workers', results };
 writeFileSync(resolve(dir, 'benchmark.json'), JSON.stringify(report, null, 2) + '\n');
 for (const ctx of Object.values(contexts)) ctx.destroy();

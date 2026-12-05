@@ -23,8 +23,10 @@ export function selectComparisons(include) {
 
 export function measureRuns(runs, options) {
   const { samples, duration } = options;
+  const warmup = options.warmup === undefined ? Math.max(250, duration * 3) : options.warmup;
   if (!Number.isInteger(samples) || samples < 1 || !Number.isFinite(duration) || duration <= 0)
     throw new Error('Use positive sample counts and durations');
+  if (!Number.isFinite(warmup) || warmup <= 0) throw new Error('Use a positive warmup duration');
   const comparisons = (options.comparisons || selectComparisons(options.include))
     .map(c => ({ ...c, baselineSamples: [], candidateSamples: [] }));
   if (!comparisons.length) throw new Error('Select at least one comparison');
@@ -47,7 +49,7 @@ export function measureRuns(runs, options) {
     const s = sorted(a);
     return (quantile(s, 0.75) - quantile(s, 0.25)) / quantile(s, 0.5);
   }
-  for (const run of runs) time(run.fn, Math.max(250, duration * 3));
+  for (const run of runs) time(run.fn, warmup);
   for (let sample = 0; sample < samples; sample++) {
     for (let j = 0; j < comparisons.length; j++) {
       const c = comparisons[(sample + j) % comparisons.length];

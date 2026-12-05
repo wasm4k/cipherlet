@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Committed package version (no v prefix)
+        required: true
+        default: '0.1.0'
+        type: string
+      publish:
+        description: Publish the verified tarball to npm
+        type: boolean
+        default: false
+      npm_tag:
+        description: npm distribution tag (prereleases require next)
+        type: choice
+        options: [latest, next]
+        default: latest
+      npm_auth:
+        description: Token for first publication, OIDC after configuring the trusted publisher
+        type: choice
+        options: [token, oidc]
+        default: token
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+    with:
+      suite: full
+      minutes: 8
+      release_version: ${{ inputs.version }}
+      npm_tag: ${{ inputs.npm_tag }}
+      npm_auth: ${{ inputs.npm_auth }}
+  publish:
+    if: inputs.publish
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org/
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/release
+      - name: Use npm with trusted publishing support
+        run: npm install --global npm@11.6.2 --ignore-scripts --no-audit --no-fund
+      - name: Publish the exact tested tarball
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          NPM_TAG: ${{ inputs.npm_tag }}
+          NPM_AUTH: ${{ inputs.npm_auth }}
+          NODE_AUTH_TOKEN: ${{ inputs.npm_auth == 'token' && secrets.NPM_TOKEN || '' }}
+        run: node tools/ci/release.mjs publish "$RUNNER_TEMP/release"

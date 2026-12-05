@@ -12,12 +12,15 @@ if (process.argv.includes('--check-staged')) {
     'Use npm run package to build and pack the complete release in CRYPTO4K_BUILD_DIR');
   process.exit(0);
 }
-assert(process.argv.length === 2, 'Usage: node tools/package.mjs');
+const options = process.argv.slice(2);
+assert(options.every(option => ['--from-build', '--with-measurements'].includes(option)),
+  'Usage: node tools/package.mjs [--from-build] [--with-measurements]');
 assert(process.env.CRYPTO4K_BUILD_DIR && process.env.ACORN, 'Set CRYPTO4K_BUILD_DIR and the external build tool paths');
 const build = resolve(process.env.CRYPTO4K_BUILD_DIR);
 assert(build !== root && !build.startsWith(root + '/'), 'Package output must be outside the source tree');
 mkdirSync(build, { recursive: true });
-execFileSync(process.env.PYTHON || 'python3', ['tools/build.py', '--features=simd128'], { cwd: root, stdio: 'inherit' });
+execFileSync(process.env.PYTHON || 'python3', ['tools/build.py', '--features=simd128',
+  ...(options.includes('--from-build') ? ['--audit-only'] : [])], { cwd: root, stdio: 'inherit' });
 
 const acorn = await import(pathToFileURL(resolve(process.env.ACORN)));
 const stage = mkdtempSync(join(build, 'package-'));
@@ -73,6 +76,11 @@ for (const name of names) {
   write('dist/esm/bytes/' + name + '.d.mts', comment + 'declare var bytes: Uint8Array;\nexport default bytes;\n');
 }
 for (const file of ['README.md', 'docs/usage.md', 'CHANGELOG.md', 'SECURITY.md', 'LICENSE', 'NOTICE']) copy(file);
+if (options.includes('--with-measurements')) {
+  execFileSync(process.execPath, ['tools/ci/measure.mjs', '--check'], { cwd: root, stdio: 'inherit' });
+  copyFileSync(join(build, 'measurements/PERFORMANCE.md'), join(stage, 'PERFORMANCE.md'));
+  metadata.files.push('PERFORMANCE.md');
+}
 for (const file of readdirSync(join(root, 'licenses'))) copy('licenses/' + file);
 // Consumers receive only ready-to-use artifacts and no development/install hooks.
 delete metadata.scripts;

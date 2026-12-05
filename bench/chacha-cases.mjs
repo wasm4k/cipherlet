@@ -68,7 +68,7 @@ export function runChaCha(libraries, modules, candidateModules, vectors, options
     const args = { mode, direction, key: f.key, iv, aad: f.aad, source, expected, extended, salsa };
     const runs = names.map(name => makeChaChaRun(name, contexts, libraries, args));
     for (const run of runs) verifyRun(run, expected);
-    const measured = measureRuns(runs, { samples, duration, comparisons });
+    const measured = measureRuns(runs, { samples, duration, warmup: options.warmup, comparisons });
     for (const run of runs) { verifyRun(run, expected); run.dispose?.(); }
     results.push({ size, mode, direction, ...measured });
     console.log(size, mode, direction, Object.entries(measured.comparisons).map(([name, c]) =>

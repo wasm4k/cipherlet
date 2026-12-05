@@ -44,6 +44,7 @@ assert(!(extended || salsa) || !names.includes('native'), 'Node has no matching 
 const options = {
   extended, salsa,
   comparisons, samples: Number(process.env.BENCH_SAMPLES || 15), duration: Number(process.env.BENCH_MS || 100),
+  warmup: process.env.BENCH_WARMUP_MS === undefined ? undefined : Number(process.env.BENCH_WARMUP_MS),
   sizes: (process.env.BENCH_SIZES || '64,4096,65536,1048576').split(',').map(Number),
   modes: (process.env.BENCH_MODES || (salsa && !extended ? 'xor' : 'xor,aead')).split(','),
   directions: (process.env.BENCH_DIRECTIONS || 'encrypt,decrypt').split(',')

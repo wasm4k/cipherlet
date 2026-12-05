@@ -1,0 +1,74 @@
+name: Verify
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        type: string
+        required: true
+      minutes:
+        type: number
+        required: true
+      release_version:
+        type: string
+        default: ''
+      npm_tag:
+        type: string
+        default: latest
+      npm_auth:
+        type: string
+        default: token
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.minutes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check manual release inputs
+        if: inputs.release_version != ''
+        env:
+          RELEASE_VERSION: ${{ inputs.release_version }}
+          NPM_TAG: ${{ inputs.npm_tag }}
+          NPM_AUTH: ${{ inputs.npm_auth }}
+        run: node tools/ci/release.mjs check
+      - name: Install compiler
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-19 lld-19
+      - name: Install pinned build and browser tools
+        run: node tools/ci/setup.mjs
+      - name: Run the bounded suite
+        env:
+          SUITE: ${{ inputs.suite }}
+        run: node tools/ci/run.mjs "$SUITE"
+      - name: Retain the tested tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-tarball
+          path: ${{ env.CRYPTO4K_BUILD_DIR }}/release/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain checks and measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-results
+          path: |
+            ${{ runner.temp }}/crypto4k-ci/build/ci-result.json
+            ${{ runner.temp }}/crypto4k-ci/build/sizes.json
+            ${{ runner.temp }}/crypto4k-ci/build/*result.json
+            ${{ runner.temp }}/crypto4k-ci/build/fuzz-failure.json
+            ${{ runner.temp }}/crypto4k-ci/build/measurements/
+            ${{ runner.temp }}/crypto4k-ci/build/package-test-*/result.json
+          if-no-files-found: ignore
+          retention-days: 7

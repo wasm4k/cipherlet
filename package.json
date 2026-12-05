@@ -165,6 +165,9 @@
     "prepack": "node tools/package.mjs --check-staged",
     "test": "node test/aes.mjs && node test/chacha.mjs && node test/salsa.mjs && node test/aes-modes.mjs && node test/runtime.mjs",
     "test:package": "node test/package.mjs",
+    "test:fuzz": "node test/fuzz.mjs",
+    "ci:quick": "node tools/ci/run.mjs quick",
+    "ci:full": "node tools/ci/run.mjs full",
     "bench": "node bench/aes.mjs"
   },
   "license": "(MIT AND Apache-2.0 AND BSD-2-Clause)",

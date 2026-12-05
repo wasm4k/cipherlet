@@ -70,6 +70,10 @@ modules, raw Wasm files and browser loading under CSP. The [release notes](CHANG
 describe this release. Public JavaScript APIs may change during the 0.x series;
 review the release notes when upgrading.
 
+Publication builds include `PERFORMANCE.md` with measurements from that CI run,
+the tested runtime and binary hashes, comparison intervals, and inconclusive
+results where samples are noisy. These timings are specific to that environment.
+
 | Algorithm entry | Factory | Backend entries and exports |
 | --- | --- | --- |
 | `crypto-4k/aes` | `createAES` | `aes-wasm`: `aesWasm`; `aes-js`: `aesJS` |

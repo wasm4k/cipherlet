@@ -9,7 +9,7 @@ export async function launchBrowser(tmp) {
   assert(['chromium', 'firefox', 'webkit'].includes(engine), 'Unknown BROWSER_ENGINE');
   assert(process.env.PLAYWRIGHT, 'Set PLAYWRIGHT to the installed module entry');
   const executablePath = process.env.BROWSER_EXECUTABLE || process.env[engine.toUpperCase()];
-  assert(executablePath, 'Set BROWSER_EXECUTABLE or ' + engine.toUpperCase());
+  // Without an explicit path, use the browser installed by this Playwright package.
   mkdirSync(tmp, { recursive: true });
   const playwright = await import(pathToFileURL(resolve(process.env.PLAYWRIGHT)));
   return playwright[engine].launch({ executablePath, headless: true,

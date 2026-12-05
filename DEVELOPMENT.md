@@ -23,14 +23,49 @@ Before publication, check that `npm whoami` returns `myfreeer`. Keep the
 version in `package.json`, the README, usage examples and
 release notes in sync. New tarball contents require a new published version.
 
-Build and test the complete tarball from a clean checkout using the configured
-toolchain, then inspect it with `npm publish --dry-run --ignore-scripts` followed
-by the tarball path. When publication is authorized, publish that exact tested
-tarball with `npm publish --ignore-scripts --access public --tag latest` followed
-by its path. Record its checksum outside the tracked source. Verify the public
-repository links and private vulnerability-reporting option when the repository
-becomes public. These are manual release steps; publication is separate from
-building and reviewing the package.
+Regular CI runs one Linux job with a five-minute timeout, including tool setup
+and artifact upload. It builds and audits all kernels, runs AES and runtime
+regressions, checks the installed package (ESM/CJS, types, tree shaking and browser
+CSP), and measures AES-CTR/GCM and ChaCha20-Poly1305 at 4096 bytes. Select `full`
+when manually dispatching CI for a single job with a ten-minute timeout. It adds
+all Node and browser correctness tests, 30 seconds of differential fuzzing, and
+84 public-operation measurements covering all algorithms, both directions and
+small/bulk inputs. These are elapsed runner-time limits, not promises about
+network setup speed; exceeding a limit fails the run. No test matrix multiplies
+the budget. The same suites run locally with `npm run ci:quick` or `npm run ci:full`
+after configuring the tool paths. See `tools/ci/package.json` and its lockfile for
+the isolated development dependencies; consumers receive none of them.
+
+Fuzzing uses independent Node/SubtleCrypto and array-state oracles, tests all
+backends, and exercises tampering, aliasing and window boundaries. CI derives
+its seed from the commit, run and attempt; `FUZZ_SEED` overrides it. Replay a
+failure with the reported `FUZZ_SEED` and `FUZZ_CASE` using `npm run test:fuzz`.
+`FUZZ_MS` controls standalone runs up to 60 seconds. Generated reports stay in
+scratch and CI artifacts. Timing uses warmed, serial, alternating adjacent pairs;
+noisy ratios are inconclusive and do not fail CI. Correctness and structural
+failures do. Full CI measures 256-bit keys (two such keys for XTS), three input
+sizes, 100 ms warmup per implementation and nine 15 ms pairs, comparing JS with
+noble-ciphers and Wasm with awasm-noble where available; CCM/XTS use native
+OpenSSL comparisons. This bounded
+CI matrix does not replace longer profiling across engines and key sizes.
+
+The `Release` workflow is manual and accepts only the committed version on
+upstream `main`. It always runs the full suite, with eight minutes for verification
+and two for publication: at most ten runner minutes total. Leave `publish` off
+to inspect artifacts without publishing. Enable it to publish the exact tested
+tarball, including its generated `PERFORMANCE.md`; publication never rebuilds.
+Packaging re-audits the existing binaries and rejects measurements whose version,
+runtime source hash or Wasm hashes no longer match. `SHA256SUMS` accompanies the
+artifact. The report includes medians, paired confidence intervals, noise status,
+reference versions and the CI run link; raw samples remain separate CI artifacts.
+
+For the first publication, select `token` and set the `npm` environment's
+`NPM_TOKEN` to a publishing token owned by `myfreeer`; CI verifies that account.
+For later releases, configure npm's [trusted publisher](https://docs.npmjs.com/trusted-publishers/)
+for organization `wasm4k`, repository `crypto-4k`, workflow `release.yml` and
+environment `npm`, then select `oidc`. The workflow has no push or tag publication
+trigger and changes neither source versions nor Git tags. Verify the repository
+links and private vulnerability-reporting option before the first public release.
 
 Algorithm modules own validation, bounded windows and cipher operations. They
 import neither backend: callers pass an implementation from the matching

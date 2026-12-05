@@ -80,6 +80,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default=os.environ.get("CRYPTO4K_BUILD_DIR"))
     parser.add_argument("--opt", default="-O3", choices=["-O3", "-Os", "-Oz"])
+    parser.add_argument("--audit-only", action="store_true",
+                        help="audit existing final binaries without rebuilding")
     parser.add_argument("--features", default="", metavar="LIST",
                         help="comma-separated extensions to enable: " + ", ".join(FEATURES))
     args = parser.parse_args()
@@ -103,6 +105,10 @@ def main():
         min_pages, max_pages = memory_pages(name)
         module_features = [feature for feature in features if feature != "simd128" or simd]
         raw, final = out / (name + ".raw.wasm"), out / (name + ".wasm")
+        if args.audit_only:
+            report[name] = audit(final, simd=simd, features=module_features)
+            print(f"{name}: {report[name]['bytes']} / 4096 bytes; structural audit passed")
+            continue
         run(os.environ.get("CLANG", "clang"), "--target=wasm32-unknown-unknown", args.opt,
             *("-m" + feature for feature in module_features),
             *([] if simd else ["-mno-simd128"]),
@@ -127,6 +133,8 @@ def main():
         report[name] = audit(final, simd=simd, features=module_features)
         print(f"{name}: {report[name]['bytes']} / 4096 bytes; structural audit passed")
     (out / "sizes.json").write_text(json.dumps(report, indent=2) + "\n")
+    if args.audit_only:
+        return
     (out / "toolchain.json").write_text(json.dumps({
         "enabledFeatures": features,
         "clang": run(os.environ.get("CLANG", "clang"), "--version").splitlines()[0],
