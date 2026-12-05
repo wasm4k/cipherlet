@@ -84,13 +84,14 @@ Use the sampling, fixed-capacity, and noise rules in the main README.
 On Linux, an optional idle gate schedules one pinned command:
 
 ```sh
-python3 bench/idle.py --cpu 6 --log "$RUN_DIR/host.jsonl" -- \
+python3 bench/idle.py --log "$RUN_DIR/host.jsonl" -- \
   node bench/chacha.mjs --browser
 ```
 
 It waits for three consecutive two-second polls with total CPU activity at most
-25% and the selected physical core's logical CPUs at most 20%. Omitting `--cpu`
-selects a quiet permitted core. It records load before and during the command
+25% and the selected physical core's logical CPUs at most 20%. It selects a
+quiet permitted core by default; use `--cpu` to choose one explicitly for the
+current machine. It records load before and during the command
 without changing other workloads. These polls do not replace timing stability
 gates or guarantee an idle VM host. Keep busy-host diagnostics separate from
 qualifying runs even when their paired timing spreads pass.
