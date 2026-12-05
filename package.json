@@ -1,16 +1,43 @@
 {
   "name": "crypto-4k",
-  "version": "0.0.1",
+  "version": "0.0.1-alpha.0",
   "description": "Small freestanding synchronous WebAssembly ciphers with an ES5 fallback",
-  "main": "src/index.js",
-  "types": "src/index.d.ts",
+  "type": "commonjs",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.mjs",
+  "types": "./dist/cjs/index.d.ts",
+  "unpkg": "./dist/browser/crypto4k.js",
+  "jsdelivr": "./dist/browser/crypto4k.js",
+  "sideEffects": ["./dist/browser/crypto4k.js"],
   "exports": {
-    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" }
+    ".": {
+      "node": {
+        "import": { "types": "./dist/node/index.d.mts", "default": "./dist/node/index.mjs" },
+        "require": { "types": "./dist/cjs/index.d.ts", "default": "./dist/cjs/index.js" }
+      },
+      "import": { "types": "./dist/esm/index.d.mts", "default": "./dist/esm/index.mjs" },
+      "require": { "types": "./dist/cjs/index.d.ts", "default": "./dist/cjs/index.js" },
+      "default": "./dist/esm/index.mjs"
+    },
+    "./bytes/*": {
+      "node": {
+        "import": { "types": "./dist/node/bytes/*.d.mts", "default": "./dist/node/bytes/*.mjs" },
+        "require": { "types": "./dist/cjs/bytes/*.d.ts", "default": "./dist/cjs/bytes/*.js" }
+      },
+      "import": { "types": "./dist/esm/bytes/*.d.mts", "default": "./dist/esm/bytes/*.mjs" },
+      "require": { "types": "./dist/cjs/bytes/*.d.ts", "default": "./dist/cjs/bytes/*.js" },
+      "default": "./dist/esm/bytes/*.mjs"
+    },
+    "./wasm/*.wasm": "./wasm/*.wasm",
+    "./package.json": "./package.json"
   },
-  "files": ["src", "dist", "README.md", "LICENSE", "NOTICE", "licenses"],
+  "files": ["dist", "wasm/*.wasm", "README.md", "LICENSE", "NOTICE", "licenses", "bench/README.md", "bench/experiments.md"],
   "scripts": {
     "build": "python3 tools/build.py --features=simd128",
+    "package": "node tools/package.mjs",
+    "prepack": "node tools/package.mjs --check-staged",
     "test": "node test/aes.mjs && node test/chacha.mjs && node test/salsa.mjs && node test/aes-modes.mjs && node test/runtime.mjs",
+    "test:package": "node test/package.mjs",
     "bench": "node bench/aes.mjs"
   },
   "license": "(MIT AND Apache-2.0 AND BSD-2-Clause)",

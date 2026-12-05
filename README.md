@@ -2,11 +2,25 @@
 
 Synchronous AES-CTR/CBC/GCM/CCM, AES-KW/KWP, AES-XTS, ChaCha20/XChaCha20 and Salsa20/XSalsa20 with their authenticated modes, with freestanding Wasm cores and handwritten ES5 JavaScript fallbacks. AES-128, AES-192 and AES-256 are supported. Every Wasm module must fit in **4096 bytes**, including its data and metadata.
 
+Install the review package with `npm install ./crypto-4k-0.0.1-alpha.0.tgz`.
+The package has no runtime dependencies or installation hooks. It includes
+CommonJS, browser ESM, a classic browser bundle, TypeScript declarations and
+the raw Wasm binaries. The main entry contains the API and JS fallback;
+import individual byte entries to select the Wasm modules you need.
+
 ```js
-var createAES = require('crypto-4k').createAES;
-var aes = createAES(keyBytes, {
+var crypto4k = require('crypto-4k');
+var modules = crypto4k.prepareModules({
+  aes: require('crypto-4k/bytes/aes'),
+  inverse: require('crypto-4k/bytes/inverse'),
+  ctr: require('crypto-4k/bytes/ctr'),
+  ghash: require('crypto-4k/bytes/ghash'),
+  ctrSimd: require('crypto-4k/bytes/ctr-simd'),
+  inverseSimd: require('crypto-4k/bytes/inverse-simd')
+});
+var aes = crypto4k.createAES(keyBytes, {
   backend: 'wasm',
-  modules: wasmBytes, // { aes, inverse, ctr, ghash, ctrSimd?, inverseSimd? }: Uint8Array artifacts
+  modules: modules,
   capacity: 65536
 });
 var length = aes.gcmEncrypt(nonceBytes, plaintextBytes, outputBytes, aadBytes);
@@ -16,7 +30,59 @@ var opened = aes.gcmDecrypt(nonceBytes, ciphertextAndTag, plaintextOutput, aadBy
 aes.destroy();
 ```
 
-Load the module bytes before calling `createAES`; compilation and instantiation use synchronous constructors. The library performs no I/O. Use `backend: 'js'` for the fallback. The default `auto` selects Wasm when supplied and available, otherwise JavaScript. There are no workers, pools, promises or implicit cryptographic initialization.
+Each `crypto-4k/bytes/*` entry decodes its embedded base64 synchronously and
+exports a `Uint8Array`. CommonJS returns the array directly; ESM uses a default
+export. Decoding happens once per loaded entry and requires neither `Buffer`
+nor `atob`. Treat these shared arrays as read-only. Importing the API or bytes
+does not compile Wasm, create context memory or initialize keys.
+
+```js
+import { createChaCha20, prepareModules } from 'crypto-4k';
+import chacha from 'crypto-4k/bytes/chacha';
+import chachaSimd from 'crypto-4k/bytes/chacha-simd';
+
+var modules = prepareModules({ chacha: chacha, chachaSimd: chachaSimd });
+var cipher = createChaCha20(keyBytes, { modules: modules });
+```
+
+Node's `import` and `require` entries share the same runtime and byte arrays.
+Bundlers select the browser ESM entry. Without a bundler, load
+`dist/esm/index.mjs` and `dist/esm/bytes/<name>.mjs` by URL, or use
+`dist/browser/crypto4k.js` as a classic script exposing `crypto4k`. Runtime
+function bodies and the classic/CommonJS builds use ES5; ESM entries add
+module syntax. The distributed builds preserve the integer core's `"use asm"`
+directive. Further bundling can remove it or rewrite the core; use the
+distributed builds when preserving asm.js compilation matters.
+
+Raw files are available as `crypto-4k/wasm/<name>.wasm`. In Node, resolve an
+asset with `require.resolve('crypto-4k/wasm/chacha.wasm')` and read it using the
+application's file loader. Browser applications can serve the files and load
+their bytes before context creation. A raw `.wasm` asset is not a JavaScript
+byte export; its loading is controlled by the application.
+
+| Module names | Purpose |
+| --- | --- |
+| `aes`, `inverse`, `ctr`, `ghash` | Scalar AES and GCM; omit `ghash` with `gcm: false`. |
+| `ctr-simd`, `inverse-simd`, `forward-simd` | Optional AES accelerators; forward SIMD is for XTS. |
+| `chacha`, `chacha-simd` | ChaCha/XChaCha and their Poly1305 modes; SIMD is optional. |
+| `salsa`, `salsa-simd` | Salsa/XSalsa and secretbox; SIMD is optional. |
+
+Load the module bytes before creating a context; compilation and instantiation use synchronous constructors. The library performs no I/O. Use `backend: 'js'` for the fallback. The default `auto` selects Wasm when supplied and available, otherwise JavaScript. There are no workers, pools, promises or implicit cryptographic initialization.
+
+Under a restrictive Content Security Policy, Wasm compilation requires
+permission such as `script-src 'self' 'wasm-unsafe-eval'`. This applies to
+both external binaries and embedded bytes. Base64 decoding uses ordinary
+JavaScript and requires no `eval` permission. If policy prohibits Wasm,
+explicitly select `backend: 'js'`. See the
+[CSP Wasm integration](https://www.w3.org/TR/CSP3/#wasm-integration).
+
+The Wasm ABI is private and may change in any release, including patch
+releases. Use the wrapper and all scalar/SIMD binaries from the same exact
+package release, or the same source revision when building locally. Mixing
+versions and calling kernel exports directly are unsupported. Upgrade cached
+assets together using versioned URLs. Runtime validation does not verify a
+binary's package version. The documented JavaScript API and loading entries
+are separate public interfaces.
 
 When creating multiple contexts, call `prepareModules(wasmBytes)` once and pass
 its result as `options.modules`. It synchronously checks the size cap and SIMD
@@ -101,6 +167,15 @@ do not expose Salsa. Browser tests repeat the same vectors on both backends.
 New algorithms must fit all per-context linear memory in one fixed 64 KiB page, independent of message capacity, including the JavaScript fallback. Reuse bounded windows for larger inputs. Additional pages require a separate explicit decision and documented justification; GCM's second page for GHASH tables is the existing exception.
 
 Provide Clang/LLD, Binaryen `wasm-opt`, WABT (`wasm2wat`, `wasm-validate`), Python and Node. Set `CRYPTO4K_BUILD_DIR` to a directory on a RAM disk. Tool locations can be supplied with `CLANG`, `WASM_OPT`, `WASM2WAT` and `WASM_VALIDATE`; nothing is installed into external tool directories.
+
+From a source checkout, `npm run package` rebuilds and audits all Wasm modules,
+validates the ES5 bundle, stages a complete package under `CRYPTO4K_BUILD_DIR`,
+and writes the tarball to its `release` subdirectory. Set `TERSER` and `ACORN`
+to the installed development module entries. `npm run test:package` installs
+that tarball into scratch and checks its public entries, types, browser loading
+and CSP behavior; it also uses `TSC`, `ESBUILD`, `PLAYWRIGHT` and the browser
+selection described below. Direct `npm pack` from the source checkout rejects
+missing generated artifacts. Generated package files and reports remain untracked.
 
 ```sh
 python3 tools/build.py --features=simd128
