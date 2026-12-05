@@ -1,0 +1,60 @@
+import { WasmBinary } from './prepare.js';
+
+/** XTS reuses existing AES modules; each binary must be at most 4096 bytes. */
+export interface AESXTSModules {
+  /** AES forward rounds, table generation and key setup. */
+  aes: WasmBinary;
+  /** AES inverse rounds and inverse key setup. */
+  inverse: WasmBinary;
+  /**
+   * Optional forward-simd.wasm for XTS encryption with integrated whitening; validates once during setup.
+   * Encrypts complete eight-block batches in bodies of at least 256 bytes.
+   * Invalid or unsupported bytes select scalar AES; sizes above 4096 bytes are rejected.
+   */
+  forwardSimd?: WasmBinary;
+  /**
+   * Optional inverse-simd.wasm shared with CBC, with final XTS whitening; validates once during setup.
+   * Invalid or unsupported bytes select scalar AES; sizes above 4096 bytes are rejected.
+   * Decrypts complete eight-block batches in bodies of at least 256 bytes.
+   */
+  inverseSimd?: WasmBinary;
+}
+/** Options used during explicit, synchronous XTS setup. */
+export interface AESXTSOptions {
+  /** Auto selects supplied Wasm when available, otherwise handwritten ES5. Default: auto. */
+  backend?: 'auto' | 'wasm' | 'js';
+  /** Maximum bytes per storage data unit: 16..16777216, default 65536. Memory stays fixed at 64 KiB. */
+  capacity?: number;
+  /** Caller-loaded scalar AES modules and optional forward/inverse accelerators. */
+  modules?: AESXTSModules;
+}
+/**
+ * AES-XTS for storage data units with ciphertext stealing. Provides no authentication.
+ * Supports 128- or 256-bit AES keys in distinct data/tweak pairs. All calls are synchronous,
+ * use fixed private storage, support arbitrary external overlap and preserve output suffixes.
+ */
+export interface AESXTS {
+  /** Selected execution backend. */
+  readonly backend: 'wasm' | 'js';
+  /** Whether SIMD encryption or decryption was selected; small data units and tails use scalar AES. */
+  readonly simd: boolean;
+  /** Maximum storage data-unit length, bounded by 16 MiB. */
+  readonly capacity: number;
+  /**
+   * Encrypt 16..capacity bytes, with no padding or expansion. Output needs input.length bytes.
+   * Tweak is a raw 16-byte data-unit identifier encoded by the caller. Returns bytes written.
+   */
+  encrypt(tweak: Uint8Array, input: Uint8Array, output: Uint8Array): number;
+  /**
+   * Decrypt 16..capacity bytes using the same raw 16-byte tweak. Output needs input.length bytes.
+   * Returns bytes written. XTS does not detect tampering or incorrect tweaks.
+   */
+  decrypt(tweak: Uint8Array, input: Uint8Array, output: Uint8Array): number;
+  /** Erase both expanded keys and all fixed storage; permanently disable calls. Safe to repeat. */
+  destroy(): void;
+}
+/**
+ * Copy a 32- or 64-byte key (data key followed by a distinct tweak key) and prepare AES-XTS.
+ * Allocates one 64 KiB page only during explicit synchronous setup. Equal key halves are rejected.
+ */
+export function createAESXTS(key: Uint8Array, options?: AESXTSOptions): AESXTS;

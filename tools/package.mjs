@@ -4,8 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { runtimeExpression } from './runtime-bundle.mjs';
+import { esmSource } from './runtime-esm.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 if (process.argv.includes('--check-staged')) {
@@ -25,9 +24,6 @@ const acorn = await import(pathToFileURL(resolve(process.env.ACORN)));
 const stage = mkdtempSync(join(build, 'package-'));
 const metadata = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const audit = JSON.parse(readFileSync(join(build, 'sizes.json'), 'utf8'));
-const api = createRequire(import.meta.url)(join(root, 'src/index.js'));
-const publicNames = Object.keys(api);
-assert(publicNames.every(name => /^[A-Za-z_$][\w$]*$/.test(name)));
 const names = ['aes', 'inverse', 'ctr', 'ghash', 'chacha', 'salsa',
   'ctr-simd', 'forward-simd', 'inverse-simd', 'chacha-simd', 'salsa-simd'];
 assert.deepEqual(Object.keys(audit).sort(), names.slice().sort(), 'Package every audited scalar and SIMD module');
@@ -49,19 +45,19 @@ function javascript(file, source, esm = false) {
   write(file, source);
 }
 
-for (const file of readdirSync(join(root, 'src'))) {
-  if (file.endsWith('.js')) javascript('dist/cjs/' + file, readFileSync(join(root, 'src', file), 'utf8'));
+const sources = new Map(readdirSync(join(root, 'src')).filter(file => file.endsWith('.js'))
+  .map(file => [file, readFileSync(join(root, 'src', file), 'utf8')]));
+const defaultModules = new Set([...sources].filter(([, source]) => /^module\.exports =/m.test(source))
+  .map(([file]) => './' + file));
+for (const [file, source] of sources) {
+  javascript('dist/cjs/' + file, source);
+  javascript('dist/esm/' + file.replace(/\.js$/, '.mjs'), esmSource(source, acorn, defaultModules), true);
 }
-copy('src/index.d.ts', 'dist/cjs/index.d.ts');
-const declarations = "export * from '../cjs/index.js';\n";
-write('dist/node/index.d.mts', declarations);
-write('dist/esm/index.d.mts', declarations);
-javascript('dist/node/index.mjs', "import runtime from '../cjs/index.js';\n" +
-  publicNames.map(name => 'export var ' + name + ' = runtime.' + name + ';').join('\n') + '\n', true);
-javascript('dist/esm/index.mjs', 'var runtime = ' + runtimeExpression(join(root, 'src'), acorn) + ';\n' +
-  publicNames.map(name => 'export var ' + name + ' = runtime.' + name + ';').join('\n') + '\n', true);
-javascript('dist/esm/base64.mjs', 'var decode = ' + runtimeExpression(join(root, 'src'), acorn, 'base64.js') +
-  ';\nexport default decode;\n', true);
+for (const file of readdirSync(join(root, 'src')).filter(file => file.endsWith('.d.ts'))) {
+  copy('src/' + file, 'dist/cjs/' + file);
+  write('dist/esm/' + file.replace(/\.d\.ts$/, '.d.mts'),
+    readFileSync(join(root, 'src', file), 'utf8').replace(/(from '\.[^']+)\.js'/g, "$1.mjs'"));
+}
 
 for (const name of names) {
   const bytes = readFileSync(join(build, name + '.wasm'));
@@ -72,15 +68,10 @@ for (const name of names) {
   const comment = '/** Wasm bytes from this package release; shared and read-only by convention. */\n';
   javascript('dist/cjs/bytes/' + name + '.js', "'use strict';\nvar decode = require('../base64.js');\n" +
     comment + 'module.exports = decode(' + payload + ');\n');
-  javascript('dist/node/bytes/' + name + '.mjs', "import bytes from '../../cjs/bytes/" + name + ".js';\n" +
-    comment + 'export default bytes;\n', true);
   javascript('dist/esm/bytes/' + name + '.mjs', "import decode from '../base64.mjs';\n" +
-    comment + 'var bytes = decode(' + payload + ');\nexport default bytes;\n', true);
+    comment + 'var bytes = /* @__PURE__ */ decode(' + payload + ');\nexport default bytes;\n', true);
   write('dist/cjs/bytes/' + name + '.d.ts', comment + 'declare var bytes: Uint8Array;\nexport = bytes;\n');
-  for (const format of ['node', 'esm']) {
-    write('dist/' + format + '/bytes/' + name + '.d.mts', comment +
-      'declare var bytes: Uint8Array;\nexport default bytes;\n');
-  }
+  write('dist/esm/bytes/' + name + '.d.mts', comment + 'declare var bytes: Uint8Array;\nexport default bytes;\n');
 }
 javascript('dist/browser/crypto4k.js', readFileSync(join(build, 'crypto4k.js'), 'utf8'));
 write('dist/browser/crypto4k.d.ts', "declare var crypto4k: typeof import('../cjs/index.js');\n");

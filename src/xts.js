@@ -7,8 +7,8 @@ var jsCore = require('./js.js');
 /**
  * Prepare AES-XTS in one fixed 64 KiB page; includes ciphertext stealing and no padding.
  * @param {Uint8Array} key A 32- or 64-byte key: data key followed by a distinct tweak key.
- * @param {import('./index').AESXTSOptions} [options] Backend, fixed capacity and AES modules.
- * @returns {import('./index').AESXTS} Synchronous storage cipher; provides no authentication.
+ * @param {import('./aes-xts').AESXTSOptions} [options] Backend, fixed capacity and AES modules.
+ * @returns {import('./aes-xts').AESXTS} Synchronous storage cipher; provides no authentication.
  */
 module.exports = function (key, options) {
   options = options || {};

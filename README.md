@@ -2,15 +2,16 @@
 
 Synchronous AES-CTR/CBC/GCM/CCM, AES-KW/KWP, AES-XTS, ChaCha20/XChaCha20 and Salsa20/XSalsa20 with their authenticated modes, with freestanding Wasm cores and handwritten ES5 JavaScript fallbacks. AES-128, AES-192 and AES-256 are supported. Every Wasm module must fit in **4096 bytes**, including its data and metadata.
 
-Install the review package with `npm install ./crypto-4k-0.0.1-alpha.0.tgz`.
-The package has no runtime dependencies or installation hooks. It includes
-CommonJS, browser ESM, a classic browser bundle, TypeScript declarations and
-the raw Wasm binaries. The main entry contains the API and JS fallback;
-import individual byte entries to select the Wasm modules you need.
+Install the review package with `npm install ./crypto-4k-0.0.1-alpha.1.tgz`.
+The package has no runtime dependencies or installation hooks. ESM and
+CommonJS have separate files for each algorithm, with matching TypeScript
+declarations. The ESM index uses static re-exports so bundlers can remove
+unused algorithms. Import individual byte entries to include the Wasm you need.
 
 ```js
-var crypto4k = require('crypto-4k');
-var modules = crypto4k.prepareModules({
+var createAES = require('crypto-4k/aes').createAES;
+var prepareModules = require('crypto-4k/prepare').prepareModules;
+var modules = prepareModules({
   aes: require('crypto-4k/bytes/aes'),
   inverse: require('crypto-4k/bytes/inverse'),
   ctr: require('crypto-4k/bytes/ctr'),
@@ -18,7 +19,7 @@ var modules = crypto4k.prepareModules({
   ctrSimd: require('crypto-4k/bytes/ctr-simd'),
   inverseSimd: require('crypto-4k/bytes/inverse-simd')
 });
-var aes = crypto4k.createAES(keyBytes, {
+var aes = createAES(keyBytes, {
   backend: 'wasm',
   modules: modules,
   capacity: 65536
@@ -45,14 +46,38 @@ var modules = prepareModules({ chacha: chacha, chachaSimd: chachaSimd });
 var cipher = createChaCha20(keyBytes, { modules: modules });
 ```
 
-Node's `import` and `require` entries share the same runtime and byte arrays.
-Bundlers select the browser ESM entry. Without a bundler, load
-`dist/esm/index.mjs` and `dist/esm/bytes/<name>.mjs` by URL, or use
-`dist/browser/crypto4k.js` as a classic script exposing `crypto4k`. Runtime
-function bodies and the classic/CommonJS builds use ES5; ESM entries add
-module syntax. The distributed builds preserve the integer core's `"use asm"`
-directive. Further bundling can remove it or rewrite the core; use the
-distributed builds when preserving asm.js compilation matters.
+This named ESM import retains ChaCha's code and the two requested payloads.
+AES and Salsa are removed by tree shaking. Direct algorithm entries are also
+available in both formats:
+
+| Entry | Exports |
+| --- | --- |
+| `crypto-4k/aes` | `createAES` |
+| `crypto-4k/aes-xts` | `createAESXTS` |
+| `crypto-4k/chacha20` | `createChaCha20` |
+| `crypto-4k/xchacha20` | `createXChaCha20` |
+| `crypto-4k/salsa20` | `createSalsa20` |
+| `crypto-4k/xsalsa20` | `createXSalsa20` |
+| `crypto-4k/prepare` | `prepareModules` |
+
+CommonJS callers should require these entries to load only their chosen
+algorithm. Requiring the package root loads all factories. Each factory
+includes its JavaScript fallback and the operations exposed by its context;
+`aes` includes CTR/CBC/GCM/CCM/KW/KWP, while XTS has its own entry. Algorithms
+reuse their shared helpers within each format.
+
+ESM uses native imports and exports in both Node and browsers. CommonJS and
+ESM have independent runtime instances and decoded byte arrays. Keep prepared
+module handles and their consuming factories in the same format and package
+instance; raw `Uint8Array` bytes work with either format.
+
+Without a bundler, import `dist/esm/<algorithm>.mjs` and
+`dist/esm/bytes/<name>.mjs` by URL to load one algorithm and its dependencies.
+The optional `dist/browser/crypto4k.js` classic script exposes the complete
+`crypto4k` API. Runtime function bodies and the classic/CommonJS builds use
+ES5; ESM entries add module syntax. Distributed builds preserve the integer
+core's `"use asm"` directive. Further bundling can remove it or rewrite the
+core; use the distributed builds when preserving asm.js compilation matters.
 
 Raw files are available as `crypto-4k/wasm/<name>.wasm`. In Node, resolve an
 asset with `require.resolve('crypto-4k/wasm/chacha.wasm')` and read it using the
@@ -172,8 +197,10 @@ From a source checkout, `npm run package` rebuilds and audits all Wasm modules,
 validates the ES5 bundle, stages a complete package under `CRYPTO4K_BUILD_DIR`,
 and writes the tarball to its `release` subdirectory. Set `TERSER` and `ACORN`
 to the installed development module entries. `npm run test:package` installs
-that tarball into scratch and checks its public entries, types, browser loading
-and CSP behavior; it also uses `TSC`, `ESBUILD`, `PLAYWRIGHT` and the browser
+that tarball into scratch and checks each format, algorithm entry, declarations,
+browser loading and CSP behavior. It inspects consumer bundles to verify that
+unused algorithms and payloads contribute no output. It also uses `TSC`,
+`ESBUILD`, `PLAYWRIGHT` and the browser
 selection described below. Direct `npm pack` from the source checkout rejects
 missing generated artifacts. Generated package files and reports remain untracked.
 

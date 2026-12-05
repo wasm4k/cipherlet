@@ -1,6 +1,6 @@
 {
   "name": "crypto-4k",
-  "version": "0.0.1-alpha.0",
+  "version": "0.0.1-alpha.1",
   "description": "Small freestanding synchronous WebAssembly ciphers with an ES5 fallback",
   "type": "commonjs",
   "main": "./dist/cjs/index.js",
@@ -8,30 +8,113 @@
   "types": "./dist/cjs/index.d.ts",
   "unpkg": "./dist/browser/crypto4k.js",
   "jsdelivr": "./dist/browser/crypto4k.js",
-  "sideEffects": ["./dist/browser/crypto4k.js"],
+  "sideEffects": [
+    "./dist/browser/crypto4k.js"
+  ],
   "exports": {
     ".": {
-      "node": {
-        "import": { "types": "./dist/node/index.d.mts", "default": "./dist/node/index.mjs" },
-        "require": { "types": "./dist/cjs/index.d.ts", "default": "./dist/cjs/index.js" }
+      "import": {
+        "types": "./dist/esm/index.d.mts",
+        "default": "./dist/esm/index.mjs"
       },
-      "import": { "types": "./dist/esm/index.d.mts", "default": "./dist/esm/index.mjs" },
-      "require": { "types": "./dist/cjs/index.d.ts", "default": "./dist/cjs/index.js" },
-      "default": "./dist/esm/index.mjs"
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./aes": {
+      "import": {
+        "types": "./dist/esm/aes.d.mts",
+        "default": "./dist/esm/aes.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/aes.d.ts",
+        "default": "./dist/cjs/aes.js"
+      }
+    },
+    "./aes-xts": {
+      "import": {
+        "types": "./dist/esm/aes-xts.d.mts",
+        "default": "./dist/esm/aes-xts.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/aes-xts.d.ts",
+        "default": "./dist/cjs/aes-xts.js"
+      }
+    },
+    "./chacha20": {
+      "import": {
+        "types": "./dist/esm/chacha20.d.mts",
+        "default": "./dist/esm/chacha20.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/chacha20.d.ts",
+        "default": "./dist/cjs/chacha20.js"
+      }
+    },
+    "./xchacha20": {
+      "import": {
+        "types": "./dist/esm/xchacha20.d.mts",
+        "default": "./dist/esm/xchacha20.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/xchacha20.d.ts",
+        "default": "./dist/cjs/xchacha20.js"
+      }
+    },
+    "./salsa20": {
+      "import": {
+        "types": "./dist/esm/salsa20.d.mts",
+        "default": "./dist/esm/salsa20.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/salsa20.d.ts",
+        "default": "./dist/cjs/salsa20.js"
+      }
+    },
+    "./xsalsa20": {
+      "import": {
+        "types": "./dist/esm/xsalsa20.d.mts",
+        "default": "./dist/esm/xsalsa20.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/xsalsa20.d.ts",
+        "default": "./dist/cjs/xsalsa20.js"
+      }
+    },
+    "./prepare": {
+      "import": {
+        "types": "./dist/esm/prepare.d.mts",
+        "default": "./dist/esm/prepare.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/prepare.d.ts",
+        "default": "./dist/cjs/prepare.js"
+      }
     },
     "./bytes/*": {
-      "node": {
-        "import": { "types": "./dist/node/bytes/*.d.mts", "default": "./dist/node/bytes/*.mjs" },
-        "require": { "types": "./dist/cjs/bytes/*.d.ts", "default": "./dist/cjs/bytes/*.js" }
+      "import": {
+        "types": "./dist/esm/bytes/*.d.mts",
+        "default": "./dist/esm/bytes/*.mjs"
       },
-      "import": { "types": "./dist/esm/bytes/*.d.mts", "default": "./dist/esm/bytes/*.mjs" },
-      "require": { "types": "./dist/cjs/bytes/*.d.ts", "default": "./dist/cjs/bytes/*.js" },
-      "default": "./dist/esm/bytes/*.mjs"
+      "require": {
+        "types": "./dist/cjs/bytes/*.d.ts",
+        "default": "./dist/cjs/bytes/*.js"
+      }
     },
     "./wasm/*.wasm": "./wasm/*.wasm",
     "./package.json": "./package.json"
   },
-  "files": ["dist", "wasm/*.wasm", "README.md", "LICENSE", "NOTICE", "licenses", "bench/README.md", "bench/experiments.md"],
+  "files": [
+    "dist",
+    "wasm/*.wasm",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "licenses",
+    "bench/README.md",
+    "bench/experiments.md"
+  ],
   "scripts": {
     "build": "python3 tools/build.py --features=simd128",
     "package": "node tools/package.mjs",
@@ -41,5 +124,33 @@
     "bench": "node bench/aes.mjs"
   },
   "license": "(MIT AND Apache-2.0 AND BSD-2-Clause)",
-  "private": true
+  "private": true,
+  "typesVersions": {
+    "*": {
+      "aes": [
+        "dist/cjs/aes.d.ts"
+      ],
+      "aes-xts": [
+        "dist/cjs/aes-xts.d.ts"
+      ],
+      "chacha20": [
+        "dist/cjs/chacha20.d.ts"
+      ],
+      "xchacha20": [
+        "dist/cjs/xchacha20.d.ts"
+      ],
+      "salsa20": [
+        "dist/cjs/salsa20.d.ts"
+      ],
+      "xsalsa20": [
+        "dist/cjs/xsalsa20.d.ts"
+      ],
+      "prepare": [
+        "dist/cjs/prepare.d.ts"
+      ],
+      "bytes/*": [
+        "dist/cjs/bytes/*.d.ts"
+      ]
+    }
+  }
 }

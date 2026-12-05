@@ -8,8 +8,8 @@ var jsCore = require('./chacha-js.js');
  * Prepare an IETF ChaCha20 key and its ChaCha20-Poly1305 AEAD operations.
  * Setup allocates one fixed 64 KiB page; calls use a bounded window and caller-owned outputs.
  * @param {Uint8Array} key A 32-byte key, copied during setup.
- * @param {import('./index').ChaCha20Options} [options] Backend, modules and capacity.
- * @returns {import('./index').ChaCha20} Reusable context; destroy after use.
+ * @param {import('./chacha20').ChaCha20Options} [options] Backend, modules and capacity.
+ * @returns {import('./chacha20').ChaCha20} Reusable context; destroy after use.
  */
 module.exports = function createChaCha20(key, options, extended) {
   options = options || {};

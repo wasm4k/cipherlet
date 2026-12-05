@@ -60,7 +60,8 @@ const sandbox = vm.createContext({
   require(name) { assert(name in runtimeModules); return runtimeModules[name]; },
   module: { exports: {} }
 });
-for (const name of ['wasm.js', 'buffer.js', 'js.js', 'poly1305-js.js', 'chacha-js.js', 'chacha.js', 'salsa-js.js', 'salsa.js', 'aes-modes.js', 'xts.js', 'index.js']) {
+for (const name of ['wasm.js', 'buffer.js', 'js.js', 'poly1305-js.js', 'chacha-js.js', 'chacha.js', 'salsa-js.js', 'salsa.js', 'aes-modes.js', 'xts.js',
+  'aes.js', 'aes-xts.js', 'chacha20.js', 'xchacha20.js', 'salsa20.js', 'xsalsa20.js', 'prepare.js', 'index.js']) {
   sandbox.module = { exports: {} };
   vm.runInContext('(function (module, exports, require) {\n' + readFileSync('src/' + name, 'utf8') +
     '\n}(module, module.exports, require));', sandbox);
