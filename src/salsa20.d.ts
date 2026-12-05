@@ -1,5 +1,12 @@
 import { WasmBinary } from './prepare.js';
 
+declare const backendBrand: unique symbol;
+
+/** Backend from the matching JavaScript or Wasm entry; its callable ABI is private. */
+export interface Salsa20Backend {
+  readonly [backendBrand]: true;
+}
+
 /** Freestanding Salsa20/XSalsa20 and Poly1305 module, at most 4096 bytes. */
 export interface Salsa20Modules {
   /** Caller-loaded salsa.wasm; no imports except fixed memory. */
@@ -12,8 +19,8 @@ export interface Salsa20Modules {
 }
 /** Options read only during explicit synchronous Salsa setup. */
 export interface Salsa20Options {
-  /** Auto selects supplied Wasm when available, otherwise handwritten ES5. Default: auto. */
-  backend?: 'auto' | 'wasm' | 'js';
+  /** Explicitly imported JavaScript or Wasm backend. No backend is loaded implicitly. */
+  backend: Salsa20Backend;
   /** Logical maximum plaintext/stream length; minimum 16, default 65536. Memory stays at one 64 KiB page. */
   capacity?: number;
   /** Caller-loaded module bytes. */
@@ -43,4 +50,4 @@ export interface Salsa20 {
 }
 
 /** Copy a 32-byte key and prepare Salsa20/20 in one fixed 64 KiB page, independent of capacity. */
-export function createSalsa20(key: Uint8Array, options?: Salsa20Options): Salsa20;
+export function createSalsa20(key: Uint8Array, options: Salsa20Options): Salsa20;

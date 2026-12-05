@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import lib from '../src/index.js';
+import lib from '../test/library.js';
 import { loadModules, loadChaChaModules, loadSalsaModules } from '../tools/modules.mjs';
 import { launchBrowser } from '../tools/browser.mjs';
 import { salsaOracle, secretboxOracle } from '../test/salsa-vectors.mjs';

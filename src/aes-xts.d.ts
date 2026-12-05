@@ -1,3 +1,4 @@
+import { AESBackend } from './aes.js';
 import { WasmBinary } from './prepare.js';
 
 /** XTS reuses existing AES modules; each binary must be at most 4096 bytes. */
@@ -21,8 +22,8 @@ export interface AESXTSModules {
 }
 /** Options used during explicit, synchronous XTS setup. */
 export interface AESXTSOptions {
-  /** Auto selects supplied Wasm when available, otherwise handwritten ES5. Default: auto. */
-  backend?: 'auto' | 'wasm' | 'js';
+  /** Explicitly imported aesJS or aesWasm backend. */
+  backend: AESBackend;
   /** Maximum bytes per storage data unit: 16..16777216, default 65536. Memory stays fixed at 64 KiB. */
   capacity?: number;
   /** Caller-loaded scalar AES modules and optional forward/inverse accelerators. */
@@ -57,4 +58,4 @@ export interface AESXTS {
  * Copy a 32- or 64-byte key (data key followed by a distinct tweak key) and prepare AES-XTS.
  * Allocates one 64 KiB page only during explicit synchronous setup. Equal key halves are rejected.
  */
-export function createAESXTS(key: Uint8Array, options?: AESXTSOptions): AESXTS;
+export function createAESXTS(key: Uint8Array, options: AESXTSOptions): AESXTS;

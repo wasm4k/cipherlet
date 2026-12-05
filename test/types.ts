@@ -1,10 +1,18 @@
-import { createAES, AES, AESModules, createChaCha20, ChaCha20, ChaCha20Modules, createXChaCha20, XChaCha20 } from '../src/index';
-import { prepareModules, PreparedWasmModule } from '../src/index';
+import { createAES, AES, AESModules } from '../src/aes.js';
+import { createChaCha20, ChaCha20, ChaCha20Modules } from '../src/chacha20.js';
+import { createXChaCha20, XChaCha20 } from '../src/xchacha20.js';
+import { aesWasm } from '../src/aes-wasm.js';
+import { aesJS } from '../src/aes-js.js';
+import { chachaWasm } from '../src/chacha-wasm.js';
+import { chachaJS } from '../src/chacha-js.js';
+import { salsaWasm } from '../src/salsa-wasm.js';
+import { salsaJS } from '../src/salsa-js.js';
+import { prepareModules, PreparedWasmModule } from '../src/prepare.js';
 const bytes = new Uint8Array(16);
 const modules: AESModules = { aes: bytes, inverse: bytes, ghash: bytes, ctr: bytes };
 modules.ctrSimd = bytes;
 modules.inverseSimd = bytes;
-const cipher: AES = createAES(bytes, { modules, capacity: 65536, backend: 'wasm' });
+const cipher: AES = createAES(bytes, { modules, capacity: 65536, backend: aesWasm });
 const length: number = cipher.ctr(bytes, bytes, bytes, 128);
 const simd: boolean = cipher.simd;
 cipher.cbcEncrypt(bytes, bytes, new Uint8Array(32));
@@ -22,7 +30,7 @@ void length;
 void simd;
 const chachaModules: ChaCha20Modules = { chacha: bytes };
 chachaModules.chachaSimd = bytes;
-const chacha: ChaCha20 = createChaCha20(new Uint8Array(32), { modules: chachaModules, capacity: 65536 });
+const chacha: ChaCha20 = createChaCha20(new Uint8Array(32), { backend: chachaWasm, modules: chachaModules, capacity: 65536 });
 chacha.xor(new Uint8Array(12), bytes, bytes, 0xffffffff);
 chacha.encrypt(new Uint8Array(12), bytes, new Uint8Array(32), bytes);
 chacha.decrypt(new Uint8Array(12), new Uint8Array(32), bytes, bytes);
@@ -33,7 +41,7 @@ void chachaSimd;
 chacha.encrypt(bytes, bytes);
 // @ts-expect-error no string key encoding in the runtime
 createChaCha20('key');
-const extended: XChaCha20 = createXChaCha20(new Uint8Array(32), { modules: chachaModules });
+const extended: XChaCha20 = createXChaCha20(new Uint8Array(32), { backend: chachaWasm, modules: chachaModules });
 extended.xor(new Uint8Array(24), bytes, bytes, 1);
 extended.encrypt(new Uint8Array(24), bytes, new Uint8Array(32), bytes);
 extended.decrypt(new Uint8Array(24), new Uint8Array(32), bytes, bytes);
@@ -42,12 +50,14 @@ extended.destroy();
 extended.encrypt(bytes, bytes);
 // @ts-expect-error raw bytes only
 createXChaCha20('key');
-import { createSalsa20, createXSalsa20, createAESXTS, Salsa20Modules, Salsa20, XSalsa20, AESXTS } from '../src/index';
+import { createSalsa20, Salsa20Modules, Salsa20 } from '../src/salsa20.js';
+import { createXSalsa20, XSalsa20 } from '../src/xsalsa20.js';
+import { createAESXTS, AESXTS } from '../src/aes-xts.js';
 const salsaModules: Salsa20Modules = { salsa: bytes, salsaSimd: bytes };
-const salsa: Salsa20 = createSalsa20(new Uint8Array(32), { modules: salsaModules });
+const salsa: Salsa20 = createSalsa20(new Uint8Array(32), { backend: salsaWasm, modules: salsaModules });
 salsa.xor(new Uint8Array(8), bytes, bytes, 0xffffffff, 3);
 salsa.destroy();
-const xsalsa: XSalsa20 = createXSalsa20(new Uint8Array(32), { modules: salsaModules });
+const xsalsa: XSalsa20 = createXSalsa20(new Uint8Array(32), { backend: salsaWasm, modules: salsaModules });
 xsalsa.xor(new Uint8Array(24), bytes, bytes, 1, 2);
 xsalsa.encrypt(new Uint8Array(24), bytes, new Uint8Array(32));
 xsalsa.decrypt(new Uint8Array(24), new Uint8Array(32), bytes);
@@ -62,29 +72,39 @@ cipher.kwpWrap(bytes, new Uint8Array(24));
 cipher.kwpUnwrap(new Uint8Array(24), bytes);
 cipher.ccmEncrypt(new Uint8Array(13), bytes, new Uint8Array(24), bytes, 64);
 cipher.ccmDecrypt(new Uint8Array(13), new Uint8Array(24), bytes, bytes, 64);
-const xts: AESXTS = createAESXTS(new Uint8Array(64), { modules: { aes: bytes, inverse: bytes, forwardSimd: bytes, inverseSimd: bytes }, capacity: 4096 });
+const xts: AESXTS = createAESXTS(new Uint8Array(64), { backend: aesWasm, modules: { aes: bytes, inverse: bytes, forwardSimd: bytes, inverseSimd: bytes }, capacity: 4096 });
 xts.encrypt(bytes, bytes, bytes); xts.decrypt(bytes, bytes, bytes); xts.destroy();
 // @ts-expect-error required output
 xts.encrypt(bytes, bytes);
 
-const compactAES = createAES(bytes, { gcm: false, modules: { aes: bytes, inverse: bytes, ctr: bytes } });
+const compactAES = createAES(bytes, { backend: aesWasm, gcm: false, modules: { aes: bytes, inverse: bytes, ctr: bytes } });
 const gcmEnabled: boolean = compactAES.gcm;
 const wrappingLimit: number = compactAES.wrapCapacity;
 compactAES.ctr(bytes, bytes, bytes); compactAES.destroy();
 void gcmEnabled; void wrappingLimit;
 // @ts-expect-error memory selection is a boolean setup option
-createAES(bytes, { gcm: 'false' });
+createAES(bytes, { backend: aesWasm, gcm: 'false' });
 
 const preparedAES = prepareModules(modules);
 const preparedCode: PreparedWasmModule = preparedAES.aes;
-createAES(bytes, { modules: preparedAES });
-createAES(bytes, { modules: { ...modules, aes: preparedCode } });
-createChaCha20(new Uint8Array(32), { modules: prepareModules(chachaModules) });
-createXSalsa20(new Uint8Array(32), { modules: prepareModules(salsaModules) });
-createAESXTS(new Uint8Array(64), { modules: prepareModules({ aes: bytes, inverse: bytes }) });
+createAES(bytes, { backend: aesWasm, modules: preparedAES });
+createAES(bytes, { backend: aesWasm, modules: { ...modules, aes: preparedCode } });
+createChaCha20(new Uint8Array(32), { backend: chachaWasm, modules: prepareModules(chachaModules) });
+createXSalsa20(new Uint8Array(32), { backend: salsaWasm, modules: prepareModules(salsaModules) });
+createAESXTS(new Uint8Array(64), { backend: aesWasm, modules: prepareModules({ aes: bytes, inverse: bytes }) });
 prepareModules(preparedAES);
 // @ts-expect-error module preparation accepts binary entries only
 prepareModules({ aes: 'bytes' });
 // @ts-expect-error prepared code must originate from prepareModules
 const forged: PreparedWasmModule = { byteLength: 10 };
 void forged;
+
+createAES(bytes, { backend: aesJS });
+createChaCha20(new Uint8Array(32), { backend: chachaJS });
+createSalsa20(new Uint8Array(32), { backend: salsaJS });
+// @ts-expect-error backend selection is mandatory
+createAES(bytes);
+// @ts-expect-error a backend from another cipher family is incompatible
+createChaCha20(new Uint8Array(32), { backend: aesJS });
+// @ts-expect-error string backend selection would pull in implicit implementations
+createAES(bytes, { backend: 'js' });

@@ -1,7 +1,17 @@
 'use strict';
 
+/**
+ * Handwritten JavaScript backend for ChaCha20; allocates fixed context memory only at setup.
+ * Pass this backend to the matching cipher factory. It performs no Wasm loading or compilation.
+ * @type {import('./chacha20').ChaCha20Backend}
+ */
+exports.chachaJS = function () {
+  var buffer = new ArrayBuffer(65536);
+  return { buffer: buffer, core: jsCore(buffer), backend: 'js', simd: false };
+};
+
 // Handwritten ES5 stream core. Poly1305 arithmetic is shared with secretbox.
-module.exports = function (buffer) {
+function jsCore(buffer) {
   var w = new Uint32Array(buffer);
   function stream(p, n, counter) {
     var k0=w[0]|0, k1=w[1]|0, k2=w[2]|0, k3=w[3]|0;
@@ -100,4 +110,4 @@ module.exports = function (buffer) {
   }
   var auth = require('./poly1305-js.js')(buffer);
   return { r:stream, k:auth.k, u:auth.u, f:auth.f };
-};
+}

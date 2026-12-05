@@ -40,4 +40,4 @@ export interface XChaCha20 {
  * Copy a 32-byte key and prepare XChaCha20/Poly1305 with 24-byte nonces.
  * Uses ChaCha20Options and the same binaries. Synchronous setup allocates one fixed 64 KiB page at any capacity.
  */
-export function createXChaCha20(key: Uint8Array, options?: ChaCha20Options): XChaCha20;
+export function createXChaCha20(key: Uint8Array, options: ChaCha20Options): XChaCha20;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import lib from '../src/index.js';
+import lib from './library.js';
 import { loadSalsaModules } from '../tools/modules.mjs';
 import { salsaOracle, salsaVectors, checkSalsa } from './salsa-vectors.mjs';
 const modules=loadSalsaModules(process.env.CRYPTO4K_BUILD_DIR),vectors=salsaVectors();

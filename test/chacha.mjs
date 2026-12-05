@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { createRequire } from 'node:module';
-import lib from '../src/index.js';
+import lib from './library.js';
 import { loadChaChaModules } from '../tools/modules.mjs';
 import { chachaVectors, checkChaCha } from './chacha-vectors.mjs';
 
@@ -48,17 +48,18 @@ assert.equal(invalidSimd.simd, false); invalidSimd.destroy();
 for (const capacity of [-1, 15, NaN, Infinity, 0x80000000]) assert.throws(() => lib.createChaCha20(new Uint8Array(32), { capacity }), /capacity/);
 
 // Independent integer-polynomial oracle probes Poly1305 reduction and carries.
-const jsCore = createRequire(import.meta.url)('../src/chacha-js.js');
+const { chachaJS } = createRequire(import.meta.url)('../src/chacha-js.js');
 const prime = (1n << 130n) - 5n, clamp = 0x0ffffffc0ffffffc0ffffffc0fffffffn;
 function little(b) { let v = 0n; for (let i = b.length - 1; i >= 0; i--) v = (v << 8n) | BigInt(b[i]); return v; }
 let boundaryChecks = 0, finishChecks = 0;
 for (const backend of ['js', 'js-es5', 'wasm']) {
   const memory = backend === 'wasm' ? new WebAssembly.Memory({ initial: 1, maximum: 1 }) : null;
-  const buffer = memory ? memory.buffer : new ArrayBuffer(65536), b = new Uint8Array(buffer);
   const imul = Math.imul;
   if (backend === 'js-es5') Math.imul = undefined;
+  const javascript = memory ? null : chachaJS();
+  const buffer = memory ? memory.buffer : javascript.buffer, b = new Uint8Array(buffer);
   let core;
-  try { core = memory ? new WebAssembly.Instance(new WebAssembly.Module(modules.chacha), { e: { m: memory } }).exports : jsCore(buffer); }
+  try { core = memory ? new WebAssembly.Instance(new WebAssembly.Module(modules.chacha), { e: { m: memory } }).exports : javascript.core; }
   finally { Math.imul = imul; }
   // Long all-ones cases exercise unsigned half-sum carries across repeated
   // reductions, as well as persistence across separate update calls.

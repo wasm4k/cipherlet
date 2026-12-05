@@ -49,14 +49,14 @@ export function aesModeVectors() {
   return vectors;
 }
 // Shared Node/browser public-API checks; every expected ciphertext is an external oracle.
-export function checkAESModes(lib, modules, vectors) {
+export function checkAESModes(lib, modules, vectors, variants) {
   let checks=0;
   const equal=(a,b,label)=>{if(a.length!==b.length||!a.every((x,i)=>x===b[i]))throw new Error(label);checks++;};
   const rejectCCM=call=>{
     try{call();}catch(error){if(error.message!=='CCM authentication failed')throw error;checks++;return;}
     throw new Error('CCM tamper accepted');
   };
-  for(const variant of ['js','wasm',...(modules.inverseSimd||modules.forwardSimd||modules.ctrSimd?['scalar']:[]),
+  for(const variant of variants || ['js','wasm',...(modules.inverseSimd||modules.forwardSimd||modules.ctrSimd?['scalar']:[]),
     ...(modules.forwardSimd?['forward-only']:[]),...(modules.inverseSimd?['inverse-only']:[])]) for(const v of vectors) {
     if(variant==='scalar'&&v.mode!=='xts'&&v.mode!=='ccm')continue;
     if((variant==='forward-only'||variant==='inverse-only')&&v.mode!=='xts')continue;

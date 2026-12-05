@@ -1,10 +1,20 @@
 'use strict';
 
+/**
+ * Handwritten JavaScript backend for AES; allocates fixed context memory only at setup.
+ * Pass this backend to the matching cipher factory. It performs no Wasm loading or compilation.
+ * @type {import('./aes').AESBackend}
+ */
+exports.aesJS = function (options, xts) {
+  var buffer = new ArrayBuffer((options.gcm !== false && !xts ? 2 : 1) * 65536);
+  return { buffer: buffer, core: jsCore(buffer), backend: 'js', simd: false };
+};
+
 // Handwritten ES5 over the same fixed buffer layout as scalar Wasm.
 // Small byte-indexed AES tables avoid the large paired lookup tables.
 // Table rounds follow the Rijndael specification. See NOTICE for reference credits.
 /** @internal Create the scalar JavaScript backend over an existing fixed buffer. */
-module.exports = function jsCore(buffer) {
+function jsCore(buffer) {
   var b = new Uint8Array(buffer), u = new Uint32Array(buffer);
   var EK = 2176, DK = 2236, H = 2304, GH = 16384;
 
@@ -78,7 +88,7 @@ module.exports = function jsCore(buffer) {
 
   var intCore = integerCore({ Uint8Array: Uint8Array, Uint32Array: Uint32Array }, {}, buffer);
   return { t: tables, k: key, r: intCore.r, d: intCore.d, h: hashKey, u: intCore.u, x: intCore.x, w: intCore.w, v: intCore.v };
-};
+}
 
 // Explicit integer coercions and byte offsets are part of the asm.js contract.
 // This is handwritten JavaScript and also runs as ordinary ES5 when asm.js is

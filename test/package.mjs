@@ -12,7 +12,7 @@ import { launchBrowser } from '../tools/browser.mjs';
 import { chachaVectors, checkChaCha } from './chacha-vectors.mjs';
 import { salsaVectors, checkSalsa } from './salsa-vectors.mjs';
 import { aesModeVectors, checkAESModes } from './aes-modes-vectors.mjs';
-import { algorithmEntries, checkTreeShaking } from './package-tree-shaking.mjs';
+import { algorithmEntries, entryCode, checkTreeShaking } from './package-tree-shaking.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 assert(process.env.CRYPTO4K_BUILD_DIR && process.env.TSC && process.env.ESBUILD && process.env.ACORN,
@@ -36,12 +36,12 @@ function files(directory, prefix = '') {
   });
 }
 const inventory = files(installed);
-assert(!inventory.some(file => file.startsWith('dist/node/')), 'No CommonJS-backed ESM facade');
+assert(!inventory.some(file => /^(bench|test|tools|src)\/|^dist\/(browser|node)\/|\/index\./.test(file)), 'Only consumer entries are packaged');
 const acorn = await import(pathToFileURL(resolve(process.env.ACORN)));
 const localDirectories = [root, build, ...['ACORN', 'ESBUILD', 'TSC', 'TERSER', 'PLAYWRIGHT', 'CHROMIUM', 'BROWSER_EXECUTABLE']
   .filter(name => process.env[name]).map(name => dirname(resolve(process.env[name])))];
 for (const file of inventory) {
-  assert(/^(?:dist\/|wasm\/[^/]+\.wasm$|licenses\/|README\.md$|LICENSE$|NOTICE$|package\.json$|bench\/(?:README|experiments)\.md$)/.test(file), file);
+  assert(/^(?:dist\/|wasm\/[^/]+\.wasm$|licenses\/|README\.md$|LICENSE$|NOTICE$|package\.json$)/.test(file), file);
   assert(!/(?:manifest|sizes|toolchain)\.json$|\.(?:map|log|wat)$/.test(file), file);
   const bytes = readFileSync(join(installed, file));
   assert(!/\/mnt\/|\/home\/|\/Users\/|sourceMappingURL|sourceURL=/.test(bytes.toString()), file);
@@ -61,26 +61,52 @@ for (const file of inventory) {
   }
 }
 const require = createRequire(join(scratch, 'consumer.cjs'));
-const library = require('crypto-4k');
-const esmProbe = join(scratch, 'consumer.mjs');
-writeFileSync(esmProbe, "export * from 'crypto-4k';\n");
-const esm = await import(pathToFileURL(esmProbe));
-assert.deepEqual(Object.keys(esm).sort(), Object.keys(library).sort());
-for (const name of Object.keys(library)) assert.notEqual(esm[name], library[name], 'Independent ESM implementation: ' + name);
-for (const [entry, { factory, code }] of Object.entries(algorithmEntries)) {
-  assert.equal(require('crypto-4k/' + entry)[factory], library[factory]);
+const publicEntries = {
+  ...Object.fromEntries(Object.entries(algorithmEntries).map(([entry, value]) => [entry, value.factory])),
+  prepare: 'prepareModules',
+  'aes-js': 'aesJS', 'aes-wasm': 'aesWasm',
+  'chacha-js': 'chachaJS', 'chacha-wasm': 'chachaWasm',
+  'salsa-js': 'salsaJS', 'salsa-wasm': 'salsaWasm'
+};
+const cjsAPI = {}, esmAPI = {};
+for (const [entry, name] of Object.entries(publicEntries)) {
+  cjsAPI[name] = require('crypto-4k/' + entry)[name];
   const probe = join(scratch, 'entry-' + entry + '.mjs');
-  writeFileSync(probe, "export * from 'crypto-4k/" + entry + "';\n");
-  assert.equal((await import(pathToFileURL(probe)))[factory], esm[factory]);
+  writeFileSync(probe, "export { " + name + " } from 'crypto-4k/" + entry + "';\n");
+  esmAPI[name] = (await import(pathToFileURL(probe)))[name];
+  assert.equal(typeof cjsAPI[name], 'function');
+  assert.equal(typeof esmAPI[name], 'function');
+  assert.notEqual(cjsAPI[name], esmAPI[name], 'Independent ESM implementation: ' + name);
+}
+// Keep fixture backend labels in the test harness; production APIs require imports.
+function fixtureAPI(api) {
+  const result = { prepareModules: api.prepareModules };
+  const families = { createAES: 'aes', createAESXTS: 'aes', createChaCha20: 'chacha',
+    createXChaCha20: 'chacha', createSalsa20: 'salsa', createXSalsa20: 'salsa' };
+  for (const [factory, family] of Object.entries(families)) if (api[factory]) {
+    result[factory] = (key, options) => api[factory](key, {
+      ...options, backend: api[family + (options.backend === 'js' ? 'JS' : 'Wasm')]
+    });
+  }
+  return result;
+}
+const library = fixtureAPI(cjsAPI), esm = fixtureAPI(esmAPI);
+for (const [entry, { factory, family }] of Object.entries(algorithmEntries)) for (const backend of ['js', 'wasm']) {
+  const backendName = family + (backend === 'js' ? 'JS' : 'Wasm');
   const cache = JSON.parse(execFileSync(process.execPath, ['-e',
     "const api = require('crypto-4k/" + entry + "');\n" +
-    (entry === 'prepare' ? '' : "const key = new Uint8Array(" + (entry === 'aes-xts' ? 64 : 32) + "); key[0] = 1;\n" +
-      'api.' + factory + "(key, { backend: 'js' }).destroy();\n") +
+    "const backend = require('crypto-4k/" + family + '-' + backend + "')." + backendName + ";\n" +
+    "if (typeof backend !== 'function') throw new Error('backend export');\n" +
     'console.log(JSON.stringify(Object.keys(require.cache)));'], { cwd: scratch, encoding: 'utf8' }));
-  const allowed = new Set([entry, 'wasm', ...(entry === 'prepare' ? [] : ['buffer']), ...code]);
+  const allowed = new Set(entryCode(entry, backend));
+  // buffer and mode helpers are lazy in CJS; imports may load less, never more.
   for (const file of cache) assert(file.startsWith(join(installed, 'dist/cjs') + sep) &&
-    allowed.has(file.split(sep).pop().replace(/\.js$/, '')), 'CJS subpath loads only its algorithm: ' + file);
+    allowed.has(file.split(sep).pop().replace(/\.js$/, '')), 'CJS loads only the selected backend: ' + file);
+  const key = new Uint8Array(entry === 'aes-xts' ? 64 : 32);
+  key[0] = 1;
+  assert.throws(() => cjsAPI[factory](key, {}), /backend required/);
 }
+assert.throws(() => require('crypto-4k'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
 assert.throws(() => require('crypto-4k/dist/cjs/base64.js'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
 assert.throws(() => require('crypto-4k/manifest.json'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
 assert.throws(() => require('crypto-4k/browser/crypto4k.js'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
@@ -91,14 +117,21 @@ const moduleNames = ['aes', 'inverse', 'ctr', 'ghash', 'chacha', 'salsa',
 const importProbe = "import { createRequire } from 'node:module';\n" +
   "const require = createRequire(import.meta.url);\n" +
   "Object.defineProperty(globalThis, 'WebAssembly', { get() { throw new Error('Wasm accessed during import'); } });\n" +
-  "await import('crypto-4k');\n" +
-  "if (Object.keys(require.cache).length) throw new Error('ESM loaded CommonJS');\nrequire('crypto-4k');\n" +
+  'for (const entry of ' + JSON.stringify(Object.keys(publicEntries)) + ") {\n" +
+  "  await import('crypto-4k/' + entry);\n" +
+  "  if (Object.keys(require.cache).length) throw new Error('ESM loaded CommonJS');\n}\n" +
+  'for (const entry of ' + JSON.stringify(Object.keys(publicEntries)) + ") require('crypto-4k/' + entry);\n" +
   'for (const name of ' + JSON.stringify(moduleNames) + ") {\n" +
   "  require('crypto-4k/bytes/' + name);\n  await import('crypto-4k/bytes/' + name);\n}\n";
 writeFileSync(join(scratch, 'import-probe.mjs'), importProbe);
 execFileSync(process.execPath, ['import-probe.mjs'], { cwd: scratch, stdio: 'inherit' });
-for (const file of ['dist/cjs/js.js', 'dist/esm/js.mjs', 'dist/browser/crypto4k.js']) {
+for (const file of ['dist/cjs/aes-js.js', 'dist/esm/aes-js.mjs']) {
   assert(/['"]use asm['"]/.test(readFileSync(join(installed, file), 'utf8')), 'Shipped asm.js directive: ' + file);
+}
+for (const file of readdirSync(join(root, 'src')).filter(file => file.endsWith('.js'))) {
+  const source = readFileSync(join(root, 'src', file), 'utf8');
+  assert.equal(readFileSync(join(installed, 'dist/cjs', file), 'utf8'), source, 'Package uses the actual source module');
+  assert(!/^exports\.\w+ = require\(/m.test(source), 'No forwarding-only source entries');
 }
 const field = name => name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
 const modules = {};
@@ -151,9 +184,8 @@ for (const keyLength of [16, 24, 32]) for (const mode of ['ctr', 'cbc', 'gcm']) 
   if (mode === 'gcm') chunks.push(cipher.getAuthTag());
   vectors.aes.push({ key: [...key], iv: [...iv], mode, input: [...input], expected: [...Buffer.concat(chunks)] });
 }
-function checkAES(library, modules, rows, allowWasm = true) {
+function checkAES(library, modules, rows, selected = ['js', 'wasm']) {
   let checks = 0;
-  const selected = allowWasm ? ['js', 'wasm'] : ['js'];
   for (const backend of selected) for (const row of rows) {
     const context = library.createAES(new Uint8Array(row.key), { backend, modules });
     const output = new Uint8Array(row.expected.length), plain = new Uint8Array(row.expected.length);
@@ -168,16 +200,16 @@ function checkAES(library, modules, rows, allowWasm = true) {
   }
   return checks;
 }
-function checkAlgorithm(entry, api, modules, vectors) {
-  if (entry === 'aes') return checkAES(api, modules, vectors.aes) +
-    checkAESModes(api, modules, vectors.aesModes.filter(row => row.mode !== 'xts'));
-  if (entry === 'aes-xts') return checkAESModes(api, modules, vectors.aesModes.filter(row => row.mode === 'xts'));
-  if (entry === 'chacha20') return checkChaCha(api, modules, vectors.chacha);
-  if (entry === 'xchacha20') return checkChaCha(api, modules, vectors.xchacha, true);
-  if (entry === 'salsa20') return checkSalsa(api, modules, vectors.salsa.filter(row => !row.extended));
-  if (entry === 'xsalsa20') return checkSalsa(api, modules, vectors.salsa.filter(row => row.extended));
-  api.prepareModules({});
-  return 1;
+function checkAlgorithm(entry, api, modules, vectors, backend) {
+  api = fixtureAPI(api);
+  const variants = backend === 'js' ? ['js'] : ['scalar'];
+  if (entry === 'aes') return checkAES(api, modules, vectors.aes, [backend]) +
+    checkAESModes(api, modules, vectors.aesModes.filter(row => row.mode !== 'xts'), variants);
+  if (entry === 'aes-xts') return checkAESModes(api, modules, vectors.aesModes.filter(row => row.mode === 'xts'), [backend]);
+  if (entry === 'chacha20') return checkChaCha(api, modules, vectors.chacha, false, variants);
+  if (entry === 'xchacha20') return checkChaCha(api, modules, vectors.xchacha, true, variants);
+  if (entry === 'salsa20') return checkSalsa(api, modules, vectors.salsa.filter(row => !row.extended), variants);
+  return checkSalsa(api, modules, vectors.salsa.filter(row => row.extended), variants);
 }
 const nodeChecks = {};
 for (const [format, api] of Object.entries({ cjs: library, esm })) {
@@ -188,52 +220,50 @@ for (const [format, api] of Object.entries({ cjs: library, esm })) {
 }
 console.log('Installed independent Node builds:', nodeChecks);
 
-const typeBody = readFileSync(join(root, 'test/types.ts'), 'utf8').replaceAll('../src/index', 'crypto-4k');
+const typeBody = readFileSync(join(root, 'test/types.ts'), 'utf8').replace(/'\.\.\/src\/([^']+)\.js'/g, "'crypto-4k/$1'");
 writeFileSync(join(scratch, 'types.mts'), typeBody + "\nimport chachaBytes from 'crypto-4k/bytes/chacha';\nprepareModules({ chacha: chachaBytes });\n");
 writeFileSync(join(scratch, 'types.cts'), typeBody + "\nimport chachaBytes = require('crypto-4k/bytes/chacha');\nprepareModules({ chacha: chachaBytes });\n");
-writeFileSync(join(scratch, 'mixed.mts'), "import { prepareModules } from 'crypto-4k';\n" +
-  "import cjs = require('crypto-4k');\nimport chacha from 'crypto-4k/bytes/chacha';\n" +
-  "cjs.createChaCha20(new Uint8Array(32), { modules: { chacha } });\n" +
+writeFileSync(join(scratch, 'mixed.mts'), "import { prepareModules } from 'crypto-4k/prepare';\n" +
+  "import cjs = require('crypto-4k/chacha20');\nimport wasm = require('crypto-4k/chacha-wasm');\n" +
+  "import chacha from 'crypto-4k/bytes/chacha';\n" +
+  "cjs.createChaCha20(new Uint8Array(32), { backend: wasm.chachaWasm, modules: { chacha } });\n" +
   "// @ts-expect-error compiled handles belong to their format's runtime\n" +
-  "cjs.createChaCha20(new Uint8Array(32), { modules: prepareModules({ chacha }) });\n");
+  "cjs.createChaCha20(new Uint8Array(32), { backend: wasm.chachaWasm, modules: prepareModules({ chacha }) });\n");
 const tsc = args => execFileSync(process.execPath, [resolve(process.env.TSC), '--noEmit', '--strict', '--target', 'es5',
   '--lib', 'es5,es2015.core,dom', ...args], { cwd: scratch, stdio: 'inherit' });
-const subpathTypes = Object.entries(algorithmEntries).map(([entry, { factory }]) =>
-  'import { ' + factory + " } from 'crypto-4k/" + entry + "';\n" +
-  (entry === 'prepare' ? 'prepareModules({});' : factory + '(new Uint8Array(32), { backend: "js" });')).join('\n');
-for (const extension of ['mts', 'cts', 'ts']) writeFileSync(join(scratch, 'subpaths.' + extension), subpathTypes);
-tsc(['--module', 'nodenext', '--moduleResolution', 'nodenext', 'types.mts', 'types.cts', 'mixed.mts', 'subpaths.mts', 'subpaths.cts']);
-tsc(['--module', 'esnext', '--moduleResolution', 'bundler', 'types.mts', 'subpaths.mts']);
+tsc(['--module', 'nodenext', '--moduleResolution', 'nodenext', 'types.mts', 'types.cts', 'mixed.mts']);
+tsc(['--module', 'esnext', '--moduleResolution', 'bundler', 'types.mts']);
 writeFileSync(join(scratch, 'legacy.ts'), typeBody);
-tsc(['--module', 'commonjs', '--moduleResolution', 'node', 'legacy.ts', 'subpaths.ts']);
-writeFileSync(join(scratch, 'classic.ts'), 'crypto4k.createChaCha20(new Uint8Array(32), { backend: "js" });\n');
-tsc(['classic.ts', join(installed, 'dist/browser/crypto4k.d.ts')]);
+tsc(['--module', 'commonjs', '--moduleResolution', 'node', 'legacy.ts']);
 
 const esbuild = await import(pathToFileURL(resolve(process.env.ESBUILD)));
 const treeShaking = await checkTreeShaking(esbuild, scratch);
 console.log('Tree shaking:', Object.fromEntries(Object.entries(treeShaking).map(([name, sizes]) => [name, sizes.withWasmBytes])));
 
-const browserHelpers = [checkAES, checkChaCha, checkSalsa, checkAESModes, checkAlgorithm]
+const browserHelpers = [fixtureAPI, checkAES, checkChaCha, checkSalsa, checkAESModes, checkAlgorithm]
   .map(fn => 'window.' + fn.name + ' = ' + fn.toString() + ';').join('\n') +
   "\nwindow.evalBlocked = false;\ntry { eval('1'); } catch (error) { window.evalBlocked = error instanceof EvalError; }\n";
-const browserImports = "import * as api from '/dist/esm/index.mjs';\n" +
+const browserImports = Object.entries(publicEntries).map(([entry, name]) =>
+  "import { " + name + " } from '/dist/esm/" + entry + ".mjs';\n").join('') +
   moduleNames.map(name => "import " + field(name) + " from '/dist/esm/bytes/" + name + ".mjs';").join('\n') +
-  '\nwindow.packageAPI = api;\nwindow.packageBytes = {' + moduleNames.map(field).join(',') + '};\n';
+  '\nwindow.packageAPI = fixtureAPI({' + Object.values(publicEntries).join(',') + '});\nwindow.packageBytes = {' + moduleNames.map(field).join(',') + '};\n';
 writeFileSync(join(scratch, 'browser-entry.mjs'), browserImports);
 writeFileSync(join(scratch, 'browser-chacha.mjs'), "import { createChaCha20 } from '/dist/esm/chacha20.mjs';\n" +
+  "import { chachaWasm } from '/dist/esm/chacha-wasm.mjs';\n" +
   "import chacha from '/dist/esm/bytes/chacha.mjs';\nimport chachaSimd from '/dist/esm/bytes/chacha-simd.mjs';\n" +
-  'window.packageAPI = { createChaCha20 };\nwindow.packageBytes = { chacha, chachaSimd };\n');
+  'window.packageAPI = fixtureAPI({ createChaCha20, chachaWasm });\nwindow.packageBytes = { chacha, chachaSimd };\n');
+writeFileSync(join(scratch, 'browser-js.mjs'), "import { createAES } from '/dist/esm/aes.mjs';\n" +
+  "import { aesJS } from '/dist/esm/aes-js.mjs';\n" +
+  'window.packageAPI = fixtureAPI({ createAES, aesJS });\nwindow.packageBytes = {};\n');
 const server = createServer((request, response) => {
   const url = new URL(request.url, 'http://localhost');
-  const page = ['/allowed', '/blocked', '/classic', '/chacha-only'].includes(url.pathname);
+  const page = ['/allowed', '/blocked', '/chacha-only'].includes(url.pathname);
   response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'" +
     (url.pathname === '/blocked' ? '' : " 'wasm-unsafe-eval'") + "; connect-src 'self'");
   if (page) {
     response.setHeader('Content-Type', 'text/html');
-    response.end('<!doctype html><script src="/helpers.js"></script>' + (url.pathname === '/classic'
-      ? '<script src="/dist/browser/crypto4k.js"></script>'
-      : url.pathname === '/chacha-only' ? '<script type="module" src="/entry-chacha.mjs"></script>'
-      : '<script type="module" src="/entry.mjs"></script>'));
+    const entry = url.pathname === '/blocked' ? 'js' : url.pathname === '/chacha-only' ? 'chacha' : 'all';
+    response.end('<!doctype html><script src="/helpers.js"></script><script type="module" src="/entry-' + entry + '.mjs"></script>');
     return;
   }
   if (url.pathname === '/helpers.js') {
@@ -241,8 +271,8 @@ const server = createServer((request, response) => {
     response.end(browserHelpers);
     return;
   }
-  const special = { '/entry.mjs': 'browser-entry.mjs', '/entry-chacha.mjs': 'browser-chacha.mjs',
-    ...Object.fromEntries(Object.keys(algorithmEntries).map(entry => ['/bundle-' + entry + '.mjs', 'bundle-' + entry + '.mjs'])) };
+  const special = { '/entry-all.mjs': 'browser-entry.mjs', '/entry-chacha.mjs': 'browser-chacha.mjs', '/entry-js.mjs': 'browser-js.mjs',
+    ...Object.fromEntries(Object.keys(treeShaking).map(entry => ['/bundle-' + entry + '.mjs', 'bundle-' + entry + '.mjs'])) };
   const target = special[url.pathname] ? join(scratch, special[url.pathname]) : resolve(installed, '.' + url.pathname);
   if ((!special[url.pathname] && !target.startsWith(installed + sep)) || !existsSync(target)) {
     response.writeHead(404); response.end(); return;
@@ -255,20 +285,20 @@ let browser;
 const browserChecks = {};
 try {
   browser = await launchBrowser(join(scratch, 'browser'));
-  for (const policy of ['allowed', 'blocked', 'classic', 'chacha-only']) {
+  for (const policy of ['allowed', 'blocked', 'chacha-only']) {
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const requests = [];
     page.on('request', request => requests.push(new URL(request.url()).pathname));
     await page.goto('http://127.0.0.1:' + server.address().port + '/' + policy);
-    await page.waitForFunction(classic => !!(classic ? window.crypto4k : window.packageAPI), policy === 'classic');
+    await page.waitForFunction(() => !!window.packageAPI);
     assert.deepEqual(errors, []);
     browserChecks[policy] = await page.evaluate(async ({ policy, serialized, names, entries }) => {
       const vectors = JSON.parse(serialized);
-      const api = policy === 'classic' ? window.crypto4k : window.packageAPI;
-      const bytes = policy === 'classic' ? {} : window.packageBytes;
-      if (policy !== 'classic') {
+      const api = window.packageAPI;
+      const bytes = window.packageBytes;
+      if (policy !== 'blocked') {
         for (const name of names) {
           const field = name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
           const raw = new Uint8Array(await (await fetch('/wasm/' + name + '.wasm')).arrayBuffer());
@@ -278,27 +308,27 @@ try {
       }
       if (policy === 'blocked') {
         let rejected = false;
-        try { api.prepareModules({ chacha: bytes.chacha }); } catch (error) { rejected = error instanceof WebAssembly.CompileError; }
+        try { new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])); } catch (error) { rejected = error instanceof WebAssembly.CompileError; }
         if (!rejected) throw new Error('CSP did not block Wasm compilation');
-        return window.checkAES(api, bytes, vectors.aes, false);
+        return window.checkAES(api, bytes, vectors.aes, ['js']);
       }
-      if (policy === 'classic') return window.checkAES(api, {}, vectors.aes, false);
-      if (policy === 'chacha-only') return window.checkChaCha(api, bytes, vectors.chacha);
+      if (policy === 'chacha-only') return window.checkChaCha(api, bytes, vectors.chacha, false, ['scalar', 'simd']);
       if (!window.evalBlocked) throw new Error('JavaScript eval must remain blocked');
       let bundleChecks = 0;
       for (const entry of entries) {
         const bundled = await import('/bundle-' + entry + '.mjs');
-        bundleChecks += window.checkAlgorithm(entry, bundled, bundled.modules, vectors);
+        const backend = entry.endsWith('-wasm') ? 'wasm' : 'js';
+        bundleChecks += window.checkAlgorithm(entry.slice(0, -(backend.length + 1)), bundled, bundled.modules, vectors, backend);
       }
       const prepared = api.prepareModules(bytes);
       return { bundles: bundleChecks, direct: window.checkAES(api, prepared, vectors.aes) +
         window.checkChaCha(api, prepared, vectors.chacha) + window.checkChaCha(api, prepared, vectors.xchacha, true) +
         window.checkSalsa(api, prepared, vectors.salsa) + window.checkAESModes(api, prepared, vectors.aesModes) };
     }, { policy, serialized: JSON.stringify(vectors), names: policy === 'chacha-only' ? ['chacha', 'chacha-simd'] : moduleNames,
-      entries: Object.keys(algorithmEntries) });
+      entries: Object.keys(treeShaking) });
     assert.deepEqual(errors, []);
-    if (policy === 'classic') assert(!requests.some(path => /\/bytes\/|\.wasm$/.test(path)));
-    if (policy === 'chacha-only') assert(!requests.some(path => /aes|salsa|\/index\.|\/cjs\//.test(path)),
+    if (policy === 'blocked') assert(!requests.some(path => /\/bytes\/|\.wasm$|-wasm\.|\/prepare\./.test(path)), 'JS execution loads no Wasm code or binaries');
+    if (policy === 'chacha-only') assert(!requests.some(path => /aes|salsa|-js\.|\/index\.|\/cjs\//.test(path)),
       'Direct browser entry loads no unrelated algorithms');
     await page.close();
   }
@@ -307,7 +337,7 @@ try {
   await new Promise(done => server.close(done));
 }
 const report = { tarball: tarball.split(sep).pop(), sha256: createHash('sha256').update(readFileSync(tarball)).digest('hex'),
-  files: inventory.length, nodeChecks, browserChecks, types: ['nodenext', 'bundler', 'legacy', 'classic'],
+  files: inventory.length, nodeChecks, browserChecks, types: ['nodenext', 'bundler', 'legacy'],
   byteEquality: moduleNames.length, treeShaking };
 writeFileSync(join(scratch, 'result.json'), JSON.stringify(report, null, 2) + '\n');
 console.log('Installed package validated:', report);

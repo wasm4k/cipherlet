@@ -1,27 +1,10 @@
 {
   "name": "crypto-4k",
-  "version": "0.0.1-alpha.1",
+  "version": "0.0.1-alpha.2",
   "description": "Small freestanding synchronous WebAssembly ciphers with an ES5 fallback",
   "type": "commonjs",
-  "main": "./dist/cjs/index.js",
-  "module": "./dist/esm/index.mjs",
-  "types": "./dist/cjs/index.d.ts",
-  "unpkg": "./dist/browser/crypto4k.js",
-  "jsdelivr": "./dist/browser/crypto4k.js",
-  "sideEffects": [
-    "./dist/browser/crypto4k.js"
-  ],
+  "sideEffects": false,
   "exports": {
-    ".": {
-      "import": {
-        "types": "./dist/esm/index.d.mts",
-        "default": "./dist/esm/index.mjs"
-      },
-      "require": {
-        "types": "./dist/cjs/index.d.ts",
-        "default": "./dist/cjs/index.js"
-      }
-    },
     "./aes": {
       "import": {
         "types": "./dist/esm/aes.d.mts",
@@ -103,7 +86,67 @@
       }
     },
     "./wasm/*.wasm": "./wasm/*.wasm",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./aes-js": {
+      "import": {
+        "types": "./dist/esm/aes-js.d.mts",
+        "default": "./dist/esm/aes-js.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/aes-js.d.ts",
+        "default": "./dist/cjs/aes-js.js"
+      }
+    },
+    "./aes-wasm": {
+      "import": {
+        "types": "./dist/esm/aes-wasm.d.mts",
+        "default": "./dist/esm/aes-wasm.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/aes-wasm.d.ts",
+        "default": "./dist/cjs/aes-wasm.js"
+      }
+    },
+    "./chacha-js": {
+      "import": {
+        "types": "./dist/esm/chacha-js.d.mts",
+        "default": "./dist/esm/chacha-js.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/chacha-js.d.ts",
+        "default": "./dist/cjs/chacha-js.js"
+      }
+    },
+    "./chacha-wasm": {
+      "import": {
+        "types": "./dist/esm/chacha-wasm.d.mts",
+        "default": "./dist/esm/chacha-wasm.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/chacha-wasm.d.ts",
+        "default": "./dist/cjs/chacha-wasm.js"
+      }
+    },
+    "./salsa-js": {
+      "import": {
+        "types": "./dist/esm/salsa-js.d.mts",
+        "default": "./dist/esm/salsa-js.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/salsa-js.d.ts",
+        "default": "./dist/cjs/salsa-js.js"
+      }
+    },
+    "./salsa-wasm": {
+      "import": {
+        "types": "./dist/esm/salsa-wasm.d.mts",
+        "default": "./dist/esm/salsa-wasm.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/salsa-wasm.d.ts",
+        "default": "./dist/cjs/salsa-wasm.js"
+      }
+    }
   },
   "files": [
     "dist",
@@ -111,9 +154,7 @@
     "README.md",
     "LICENSE",
     "NOTICE",
-    "licenses",
-    "bench/README.md",
-    "bench/experiments.md"
+    "licenses"
   ],
   "scripts": {
     "build": "python3 tools/build.py --features=simd128",
@@ -150,6 +191,24 @@
       ],
       "bytes/*": [
         "dist/cjs/bytes/*.d.ts"
+      ],
+      "aes-js": [
+        "dist/cjs/aes-js.d.ts"
+      ],
+      "aes-wasm": [
+        "dist/cjs/aes-wasm.d.ts"
+      ],
+      "chacha-js": [
+        "dist/cjs/chacha-js.d.ts"
+      ],
+      "chacha-wasm": [
+        "dist/cjs/chacha-wasm.d.ts"
+      ],
+      "salsa-js": [
+        "dist/cjs/salsa-js.d.ts"
+      ],
+      "salsa-wasm": [
+        "dist/cjs/salsa-wasm.d.ts"
       ]
     }
   }

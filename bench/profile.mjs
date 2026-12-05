@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector';
-import lib from '../src/index.js';
-import jsAES from '../src/js.js';
-import jsChaCha from '../src/chacha-js.js';
-import jsSalsa from '../src/salsa-js.js';
+import lib from '../test/library.js';
+import { aesJS } from '../src/aes-js.js';
+import { chachaJS } from '../src/chacha-js.js';
+import { salsaJS } from '../src/salsa-js.js';
 import { loadModules, loadChaChaModules, loadSalsaModules } from '../tools/modules.mjs';
 import { fixture } from './cases.mjs';
 
@@ -64,13 +64,14 @@ if (scope === 'public') {
   assert(size % 128 === 0, 'Kernel profiling uses complete scalar/SIMD batches');
   const pages = isAES ? 2 : 1;
   const memory = backend === 'wasm' ? new WebAssembly.Memory({ initial: pages, maximum: pages }) : null;
-  const buffer = memory ? memory.buffer : new ArrayBuffer(pages * 65536), bytes = new Uint8Array(buffer);
+  const javascript = memory ? null : (isAES ? aesJS : isSalsa ? salsaJS : chachaJS)({});
+  const buffer = memory ? memory.buffer : javascript.buffer, bytes = new Uint8Array(buffer);
   const instance = name => new WebAssembly.Instance(new WebAssembly.Module(modules[name]), { e: { m: memory } }).exports;
   const p = isAES ? 11712 : 256, windowSize = isAES ? 53248 : 65280;
   let length = Math.min(size, windowSize);
   bytes.set(f.input.subarray(0, length), p);
   if (isAES) {
-    const core = memory ? instance('aes') : jsAES(buffer), inverse = memory ? instance('inverse') : core;
+    const core = memory ? instance('aes') : javascript.core, inverse = memory ? instance('inverse') : core;
     const hash = memory ? instance('ghash') : core, nr = keyBits / 32 + 6;
     core.t(); if (memory) inverse.t(); bytes.set(f.key, 8704); core.k(keyBits / 32); if (memory) inverse.k(nr);
     core.r(9216, 16, nr, 0, 128); (memory ? hash.k : hash.h)();
@@ -90,7 +91,7 @@ if (scope === 'public') {
       run = memory ? () => inv.r(p, length, nr) : () => core.d(p, length, nr);
     }
   } else {
-    const core = memory ? instance(algorithm) : (isSalsa ? jsSalsa : jsChaCha)(buffer);
+    const core = memory ? instance(algorithm) : javascript.core;
     bytes.set(f.key); bytes.set(f.iv12, 32); bytes.set(f.key, 64); core.k();
     const accelerator = algorithm + 'Simd';
     if (algorithm === 'salsa' && memory && modules[accelerator] && mode === 'xor')

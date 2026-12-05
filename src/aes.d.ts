@@ -1,5 +1,12 @@
 import { WasmBinary } from './prepare.js';
 
+declare const backendBrand: unique symbol;
+
+/** Backend supplied by this release's matching JavaScript or Wasm entry; its internal ABI is private. */
+export interface AESBackend {
+  readonly [backendBrand]: true;
+}
+
 /** Independently capped, freestanding Wasm binaries. Each must be at most 4096 bytes. */
 export interface AESModules {
   /** AES key setup, block encryption and CBC encryption module. */
@@ -27,8 +34,8 @@ export interface AESModules {
 
 /** Options used only during explicit, synchronous context creation. */
 export interface AESOptions {
-  /** Auto uses Wasm when modules and WebAssembly are available; otherwise handwritten JS. Default: auto. */
-  backend?: 'auto' | 'wasm' | 'js';
+  /** Explicitly imported JavaScript or Wasm backend. No backend is loaded implicitly. */
+  backend: AESBackend;
   /** Maximum plaintext/CTR length per operation, independent of memory size. Default: 65536. */
   capacity?: number;
   /** Enable GCM and its second memory page. Default: true. False selects one page and GCM methods throw. */
@@ -130,4 +137,4 @@ export interface AES {
  * Messages larger than the private window use bounded chunks and temporary views, with no new data buffers.
  * There is no automatic I/O, asynchronous initialization, worker, pool or implicit crypto setup.
  */
-export function createAES(key: Uint8Array, options?: AESOptions): AES;
+export function createAES(key: Uint8Array, options: AESOptions): AES;

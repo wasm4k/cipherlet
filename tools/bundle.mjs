@@ -1,4 +1,4 @@
-// Optional browser packaging; dependencies are supplied by the developer.
+// Build the browser test/benchmark harness; this aggregate is not distributed.
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -10,7 +10,7 @@ assert(dir && process.env.TERSER && process.env.ACORN,
   'Set CRYPTO4K_BUILD_DIR, TERSER, and ACORN to the external tool entries');
 const terser = await import(pathToFileURL(resolve(process.env.TERSER)));
 const acorn = await import(pathToFileURL(resolve(process.env.ACORN)));
-const source = 'var crypto4k = ' + runtimeExpression(resolve('src'), acorn) + ';';
+const source = 'var crypto4k = ' + runtimeExpression(resolve('test'), acorn, 'library.js') + ';';
 const minified = await terser.minify(source, { ecma: 5, compress: { passes: 3 }, mangle: true, format: { comments: false } });
 assert(minified.code);
 assert(/['"]use asm['"]/.test(minified.code), 'Preserve the integer backend directive');

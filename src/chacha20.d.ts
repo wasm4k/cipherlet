@@ -1,5 +1,12 @@
 import { WasmBinary } from './prepare.js';
 
+declare const backendBrand: unique symbol;
+
+/** Backend from the matching JavaScript or Wasm entry; its callable ABI is private. */
+export interface ChaCha20Backend {
+  readonly [backendBrand]: true;
+}
+
 /** Independently capped, freestanding ChaCha20/Poly1305 binary. */
 export interface ChaCha20Modules {
   /** Combined scalar ChaCha20 and Poly1305 module; at most 4096 bytes. */
@@ -14,8 +21,8 @@ export interface ChaCha20Modules {
 
 /** Options evaluated only during explicit synchronous setup. */
 export interface ChaCha20Options {
-  /** Auto selects supplied Wasm when available, otherwise handwritten ES5. Default: auto. */
-  backend?: 'auto' | 'wasm' | 'js';
+  /** Explicitly imported JavaScript or Wasm backend. No backend is loaded implicitly. */
+  backend: ChaCha20Backend;
   /** Logical maximum plaintext/stream bytes; minimum 16, default 65536. Memory stays at one 64 KiB page. */
   capacity?: number;
   /** Module bytes loaded by the caller before setup. */
@@ -63,4 +70,4 @@ export interface ChaCha20 {
  * Copy a 32-byte key and prepare synchronous ChaCha20/Poly1305 operations.
  * Allocates one fixed 64 KiB page during setup, independent of capacity. No I/O or implicit initialization.
  */
-export function createChaCha20(key: Uint8Array, options?: ChaCha20Options): ChaCha20;
+export function createChaCha20(key: Uint8Array, options: ChaCha20Options): ChaCha20;

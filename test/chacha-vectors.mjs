@@ -97,12 +97,12 @@ export function chachaVectors(extended = false) {
 }
 
 // This function is serialized unchanged into Chromium, so it has no imports.
-export function checkChaCha(library, modules, vectors, extended = false) {
+export function checkChaCha(library, modules, vectors, extended = false, variants) {
   let checks = 0;
   function ok(condition, message) { if (!condition) throw new Error(message); checks++; }
   function equal(a, b, message) { ok(a.length === b.length && a.every((v, i) => v === b[i]), message); }
   // Cover both exact-capacity output views and shorter outputs in reused contexts.
-  for (const variant of ['js', 'scalar', ...(modules.chachaSimd ? ['simd'] : [])]) for (const v of vectors)
+  for (const variant of variants || ['js', 'scalar', ...(modules.chachaSimd ? ['simd'] : [])]) for (const v of vectors)
     for (const capacity of [Math.max(16, v.input.length), ...([255, 256, 257, 8191, 16383].includes(v.input.length) ? [65536] : [])]) {
     const backend = variant === 'js' ? 'js' : 'wasm';
     const key = new Uint8Array(v.key), nonce = new Uint8Array(v.nonce), aad = new Uint8Array(v.aad);

@@ -5,7 +5,7 @@ import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createCipheriv, createDecipheriv } from 'node:crypto';
 import { cpus } from 'node:os';
-import lib from '../src/index.js';
+import lib from '../test/library.js';
 import { loadModules } from '../tools/modules.mjs';
 import { measureRuns, selectComparisons } from './measure.mjs';
 import { fixture, supports, makeRun, verifyRun } from './cases.mjs';

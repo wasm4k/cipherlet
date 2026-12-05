@@ -1,7 +1,17 @@
 'use strict';
 
+/**
+ * Handwritten JavaScript backend for Salsa20; allocates fixed context memory only at setup.
+ * Pass this backend to the matching cipher factory. It performs no Wasm loading or compilation.
+ * @type {import('./salsa20').Salsa20Backend}
+ */
+exports.salsaJS = function () {
+  var buffer = new ArrayBuffer(65536);
+  return { buffer: buffer, core: jsCore(buffer), backend: 'js', simd: false };
+};
+
 // Handwritten ES5 Salsa20/20. Round words stay in locals, with direct XOR output.
-module.exports = function (buffer) {
+function jsCore(buffer) {
   var w = new Uint32Array(buffer), auth = require('./poly1305-js.js')(buffer);
   function stream(p,n,low,high) {
     var k0=w[0]|0,k1=w[1]|0,k2=w[2]|0,k3=w[3]|0,k4=w[4]|0,k5=w[5]|0,k6=w[6]|0,k7=w[7]|0;
@@ -56,4 +66,4 @@ module.exports = function (buffer) {
     }
   }
   return { r:stream, k:auth.k, u:auth.u, f:auth.f };
-};
+}

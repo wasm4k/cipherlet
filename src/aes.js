@@ -1,8 +1,5 @@
 'use strict';
 
-var wasmCode = require('./wasm.js');
-
-var jsCore = require('./js.js');
 var IV = 9184, HS = 9200, H = 9216, MASK = 9232, SCRATCH = 9248, COUNTER = 9280, CHAIN = 9296, LAST = 9312;
 
 /**
@@ -10,7 +7,7 @@ var IV = 9184, HS = 9200, H = 9216, MASK = 9232, SCRATCH = 9248, COUNTER = 9280,
  * Allocates one 64 KiB page with gcm:false, otherwise two. Operations use an in-place chunk window.
  * Data buffers are allocated only here; successful operations write to caller-owned outputs.
  * @param {Uint8Array} key A 16-, 24-, or 32-byte AES key; copied during setup.
- * @param {import('./aes').AESOptions} [options] Backend, binary modules and fixed capacity.
+ * @param {import('./aes').AESOptions} options Backend, binary modules and fixed capacity.
  * @returns {import('./aes').AES} Prepared AES context; call destroy() after use.
  */
 function createAES(key, options) {
@@ -18,80 +15,19 @@ function createAES(key, options) {
   if (!(key instanceof Uint8Array) || (key.length !== 16 && key.length !== 24 && key.length !== 32)) throw new Error('AES key length');
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
   if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 0x7ffe0000 - 74816) throw new Error('capacity');
-  var backend = options.backend || 'auto', modules = options.modules;
-  if (backend !== 'auto' && backend !== 'wasm' && backend !== 'js') throw new Error('backend');
-  var useWasm = backend !== 'js' && modules && typeof WebAssembly === 'object';
-  function supported(bytes) {
-    if (!useWasm || !bytes) return false;
-    if (!wasmCode.valid(bytes) || bytes.byteLength > 4096) throw new Error('Wasm module size');
-    return wasmCode.supported(bytes);
-  }
-  var useCounterSimd = supported(modules && modules.ctrSimd);
-  var useInverseSimd = supported(modules && modules.inverseSimd);
-  var useSimd = useCounterSimd || useInverseSimd;
-  var gcm = options.gcm !== false, DATA = 11712;
-  var memory, buffer, core, enc, dec, gh, ctr, simd, inverseSimd, counterRun, pages = gcm ? 2 : 1;
+  if (typeof options.backend !== 'function') throw new Error('backend required');
+  var state = options.backend(options, false), buffer = state.buffer, core = state.core;
+  var backend = state.backend, useSimd = state.simd, gcm = options.gcm !== false, DATA = 11712;
   var nr = key.length / 4 + 6, dead = false;
-  function instance(bytes) {
-    if (!wasmCode.valid(bytes) || bytes.byteLength > 4096) throw new Error('Wasm module size');
-    return new WebAssembly.Instance(wasmCode.module(bytes), { e: { m: memory } }).exports;
-  }
-  if (useWasm) {
-    // Exact initial/maximum limits: the backing store can never grow.
-    memory = new WebAssembly.Memory({ initial: pages, maximum: pages });
-    enc = instance(modules.aes); dec = instance(modules.inverse); if (gcm) gh = instance(modules.ghash);
-    ctr = instance(modules.ctr);
-    counterRun = ctr.r;
-    if (useCounterSimd) { simd = instance(modules.ctrSimd); counterRun = runCounter; }
-    if (useInverseSimd) inverseSimd = instance(modules.inverseSimd);
-    core = { a: enc.a, t: enc.t, k: enc.k, w: enc.w, v: dec.w, r: run, d: inverseSimd ? runInverse : dec.r, h: gh && gh.k, u: gcm && (simd ? simd.u : gh.u) };
-    backend = 'wasm'; buffer = memory.buffer;
-  } else {
-    if (backend === 'wasm') throw new Error('Wasm modules required');
-    backend = 'js';
-    buffer = new ArrayBuffer(pages * 65536); core = jsCore(buffer);
-  }
   var b = new Uint8Array(buffer), words = new Uint32Array(buffer);
   var io = require('./buffer.js')(buffer, capacity, DATA, 53248), windowSize = io.size, copyOut = io.copy;
-  function run(p, n, rounds, mode, bits) {
-    if (mode === 1) counterRun(p, n, rounds, bits);
-    else if (mode === 3) enc.m(p, n, rounds);
-    else enc.r(p, n, rounds, mode);
-  }
-  function runInverse(p, n, rounds) {
-    if (n < 256) { dec.r(p, n, rounds); return; }
-    var body = n & ~127;
-    inverseSimd.r(p, body, rounds);
-    // The accelerator preserves the last ciphertext block in IV for chaining.
-    if (body < n) dec.r(p + body, n - body, rounds);
-  }
-  function counterLow(low) {
-    words[IV / 4 + 3] = (low >>> 24) | ((low >>> 8) & 65280) | ((low << 8) & 16711680) | (low << 24);
-  }
-  function runCounter(p, n, rounds, bits) {
-    // Small inputs and batches crossing a counter-field boundary use scalar AES.
-    // The SIMD loop handles only complete batches of eight aligned counters.
-    if (n < 256) { ctr.r(p, n, rounds, bits); return; }
-    var low = b[IV + 12] * 16777216 + (b[IV + 13] << 16) + (b[IV + 14] << 8) + b[IV + 15];
-    var limit = bits < 32 ? Math.pow(2, bits) : 4294967296;
-    if (low % limit + Math.ceil(n / 16) > limit) { ctr.r(p, n, rounds, bits); return; }
-    var first = ((8 - (low & 7)) & 7) * 16, body = (n - first) & ~127;
-    if (first) ctr.r(p, first, rounds, bits);
-    low += first / 16; counterLow(low);
-    simd.r(p + first, body, rounds);
-    low += body / 16; counterLow(low);
-    if (first + body < n) ctr.r(p + first + body, n - first - body, rounds, bits);
-  }
   // Wasm and this fixed-buffer JS backend use little-endian words.
   words[SCRATCH / 4] = 1;
   if (b[SCRATCH] !== 1) throw new Error('little-endian host required');
   words[SCRATCH / 4] = 0;
   core.t();
-  if (dec) dec.t();
   b.set(key, 8704); core.k(key.length / 4);
-  if (simd) simd.k(nr);
-  else if (inverseSimd) inverseSimd.k(nr);
-  if (dec) dec.k(nr);
+  if (state.finishKey) state.finishKey(nr);
   if (gcm) { core.r(H, 16, nr, 0, 128); core.h(); }
 
   function ready(n, out, needed) {

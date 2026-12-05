@@ -7,7 +7,7 @@ import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
-import lib from '../src/index.js';
+import lib from '../test/library.js';
 import { fixture } from './cases.mjs';
 import { runChaCha } from './chacha-cases.mjs';
 import { loadChaChaModules, loadSalsaModules } from '../tools/modules.mjs';

@@ -8,7 +8,7 @@ import { esmSource } from './runtime-esm.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 if (process.argv.includes('--check-staged')) {
-  assert(existsSync(join(root, 'dist/cjs/index.js')) && existsSync(join(root, 'wasm/chacha.wasm')),
+  assert(existsSync(join(root, 'dist/cjs/aes.js')) && existsSync(join(root, 'wasm/chacha.wasm')),
     'Use npm run package to build and pack the complete release in CRYPTO4K_BUILD_DIR');
   process.exit(0);
 }
@@ -18,7 +18,6 @@ const build = resolve(process.env.CRYPTO4K_BUILD_DIR);
 assert(build !== root && !build.startsWith(root + '/'), 'Package output must be outside the source tree');
 mkdirSync(build, { recursive: true });
 execFileSync(process.env.PYTHON || 'python3', ['tools/build.py', '--features=simd128'], { cwd: root, stdio: 'inherit' });
-execFileSync(process.execPath, ['tools/bundle.mjs'], { cwd: root, stdio: 'inherit' });
 
 const acorn = await import(pathToFileURL(resolve(process.env.ACORN)));
 const stage = mkdtempSync(join(build, 'package-'));
@@ -73,12 +72,7 @@ for (const name of names) {
   write('dist/cjs/bytes/' + name + '.d.ts', comment + 'declare var bytes: Uint8Array;\nexport = bytes;\n');
   write('dist/esm/bytes/' + name + '.d.mts', comment + 'declare var bytes: Uint8Array;\nexport default bytes;\n');
 }
-javascript('dist/browser/crypto4k.js', readFileSync(join(build, 'crypto4k.js'), 'utf8'));
-write('dist/browser/crypto4k.d.ts', "declare var crypto4k: typeof import('../cjs/index.js');\n");
-// Keep declaration links useful both in the source checkout and the package.
-write('README.md', readFileSync(join(root, 'README.md'), 'utf8')
-  .replaceAll('](src/index.d.ts)', '](dist/cjs/index.d.ts)'));
-for (const file of ['LICENSE', 'NOTICE', 'bench/README.md', 'bench/experiments.md']) copy(file);
+for (const file of ['README.md', 'LICENSE', 'NOTICE']) copy(file);
 for (const file of readdirSync(join(root, 'licenses'))) copy('licenses/' + file);
 // Consumers receive only ready-to-use artifacts and no development/install hooks.
 delete metadata.scripts;

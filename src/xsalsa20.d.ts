@@ -34,4 +34,4 @@ export interface XSalsa20 {
   destroy(): void;
 }
 /** Prepare XSalsa20/secretbox synchronously in one fixed 64 KiB page, independent of capacity. */
-export function createXSalsa20(key: Uint8Array, options?: Salsa20Options): XSalsa20;
+export function createXSalsa20(key: Uint8Array, options: Salsa20Options): XSalsa20;

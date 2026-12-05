@@ -57,11 +57,11 @@ export function salsaVectors() {
   return vectors;
 }
 // Self-contained so the exact same public API checks run in Chromium.
-export function checkSalsa(lib, modules, vectors) {
+export function checkSalsa(lib, modules, vectors, variants) {
   let checks=0;
   function equal(a,b,label) { if(a.length!==b.length||!a.every((v,i)=>v===b[i])) throw new Error(label); checks++; }
   // Repeat boundary vectors in a larger context to exercise bounded output views.
-  for(const variant of ['js','scalar',...(modules.salsaSimd?['simd']:[])]) for(const v of vectors)
+  for(const variant of variants || ['js','scalar',...(modules.salsaSimd?['simd']:[])]) for(const v of vectors)
     for(const capacity of [Math.max(16,v.input.length),...([255,256,257,8191,16383].includes(v.input.length)?[65536]:[])]) {
     const backend=variant==='js'?'js':'wasm';
     const selected=variant==='scalar'?{salsa:modules.salsa}:modules;

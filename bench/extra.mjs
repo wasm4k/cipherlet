@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
-import lib from '../src/index.js';
+import lib from '../test/library.js';
 import { loadModules } from '../tools/modules.mjs';
 import { fixture } from './cases.mjs';
 import { runExtra } from './extra-cases.mjs';

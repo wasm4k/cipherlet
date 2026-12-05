@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { dirname, resolve } from 'node:path';
 import { loadModules, loadChaChaModules, loadSalsaModules } from '../tools/modules.mjs';
 const dir = process.env.CRYPTO4K_BUILD_DIR;
 assert(dir, 'Set CRYPTO4K_BUILD_DIR');
@@ -56,18 +57,19 @@ const wasm = {
 const sandbox = vm.createContext({
   Uint8Array: tracked(Uint8Array), Uint16Array: tracked(Uint16Array), Uint32Array: tracked(Uint32Array),
   ArrayBuffer: tracked(ArrayBuffer), WebAssembly: wasm,
-  Promise: function () { throw new Error('Promise in runtime'); },
-  require(name) { assert(name in runtimeModules); return runtimeModules[name]; },
-  module: { exports: {} }
+  Promise: function () { throw new Error('Promise in runtime'); }
 });
-for (const name of ['wasm.js', 'buffer.js', 'js.js', 'poly1305-js.js', 'chacha-js.js', 'chacha.js', 'salsa-js.js', 'salsa.js', 'aes-modes.js', 'xts.js',
-  'aes.js', 'aes-xts.js', 'chacha20.js', 'xchacha20.js', 'salsa20.js', 'xsalsa20.js', 'prepare.js', 'index.js']) {
-  sandbox.module = { exports: {} };
-  vm.runInContext('(function (module, exports, require) {\n' + readFileSync('src/' + name, 'utf8') +
-    '\n}(module, module.exports, require));', sandbox);
-  runtimeModules['./' + name] = sandbox.module.exports;
+function loadRuntime(file) {
+  file = resolve(file);
+  if (runtimeModules[file]) return runtimeModules[file];
+  const execute = vm.runInContext('(function (module, exports, require) {\n' +
+    readFileSync(file, 'utf8') + '\n})', sandbox);
+  const module = { exports: {} };
+  execute(module, module.exports, name => loadRuntime(resolve(dirname(file), name)));
+  runtimeModules[file] = module.exports;
+  return module.exports;
 }
-sandbox.exports = runtimeModules['./index.js'];
+sandbox.exports = loadRuntime('test/library.js');
 assert.equal(allocations, 0, 'importing code must not allocate crypto state');
 // Compiled code may be reused, while every context owns independently erasable memory.
 const allModules = { ...modules, ...chachaModules, ...salsaModules };

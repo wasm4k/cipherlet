@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createCipheriv, webcrypto } from 'node:crypto';
-import lib from '../src/index.js';
+import lib from './library.js';
 import { loadModules } from '../tools/modules.mjs';
 
 const directory = process.env.CRYPTO4K_BUILD_DIR;
