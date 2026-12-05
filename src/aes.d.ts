@@ -121,9 +121,10 @@ export interface AES {
    */
   ccmEncrypt(nonce: Uint8Array, input: Uint8Array, output: Uint8Array, aad?: Uint8Array, tagLength?: number): number;
   /**
-   * AES-CCM decrypts into output while computing the authentication tag, using fixed working memory.
+   * One-shot AES-CCM decryption writes output while computing the tag, using fixed working memory.
    * Nonce, AAD and tagLength must match encryption. Output needs input.length - tagLength/8 bytes.
    * Returns authenticated plaintext length. Use output only after this call succeeds.
+   * Authentication failure does not restore or clear output, including aliased input.
    * @throws {Error} On authentication failure or a truncated tag. Discard output; it may contain unauthenticated plaintext.
    */
   ccmDecrypt(nonce: Uint8Array, input: Uint8Array, output: Uint8Array, aad?: Uint8Array, tagLength?: number): number;

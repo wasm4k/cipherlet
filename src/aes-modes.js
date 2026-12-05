@@ -140,7 +140,8 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear,
     return n + t;
   };
   /**
-   * Decrypt AES-CCM into output while computing its authentication tag.
+   * Decrypt a complete AES-CCM message into output while computing its authentication tag.
+   * Authentication failure does not restore or clear output, including aliased input.
    * @param {Uint8Array} nonce The encryption nonce, 7..13 bytes.
    * @param {Uint8Array} input Ciphertext followed by the authentication tag.
    * @param {Uint8Array} output Destination of at least input.length - tagLength/8 bytes. Use only after success.

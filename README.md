@@ -114,10 +114,14 @@ ciphertext length for decryption. GCM appends its tag, 16 bytes by default.
 GCM authentication and CBC padding are checked before writing plaintext;
 failures return `-1` with output untouched. KW/KWP have the same failure rule.
 
-CCM accepts 7–13-byte nonces and 32–128-bit tags in steps of 16. **CCM decryption
-throws on authentication failure, and its output may contain unauthenticated
+CCM accepts 7–13-byte nonces and 32–128-bit tags in steps of 16. The one-shot
+`ccmDecrypt` call writes output while verifying authentication. **It throws
+on authentication failure, and its output may contain unauthenticated
 plaintext.** Use that output only after a successful return; discard it on
-failure. KW/KWP input is bounded by `context.wrapCapacity`, at most 53240 bytes.
+failure, following [OpenSSL EVP's authentication rule](https://docs.openssl.org/3.0/man3/EVP_EncryptInit/#aead-interface).
+This API does not restore or clear caller output on failure, including aliased
+input; it does not reproduce OpenSSL's CCM output-clearing behavior.
+KW/KWP input is bounded by `context.wrapCapacity`, at most 53240 bytes.
 XTS accepts distinct key pairs of 32 or 64 bytes total, a 16-byte tweak and
 16 bytes through 16 MiB per data unit, with ciphertext stealing.
 
