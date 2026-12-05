@@ -1,6 +1,6 @@
 {
   "name": "crypto-4k",
-  "version": "0.0.1-alpha.3",
+  "version": "0.1.0",
   "description": "Small freestanding synchronous WebAssembly ciphers with an ES5 fallback",
   "type": "commonjs",
   "sideEffects": false,
@@ -152,6 +152,9 @@
     "dist",
     "wasm/*.wasm",
     "README.md",
+    "docs/usage.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
     "LICENSE",
     "NOTICE",
     "licenses"
@@ -165,7 +168,6 @@
     "bench": "node bench/aes.mjs"
   },
   "license": "(MIT AND Apache-2.0 AND BSD-2-Clause)",
-  "private": true,
   "typesVersions": {
     "*": {
       "aes": [
@@ -211,5 +213,28 @@
         "dist/cjs/salsa-wasm.d.ts"
       ]
     }
+  },
+  "keywords": [
+    "wasm",
+    "webassembly",
+    "cryptography",
+    "aes",
+    "chacha20",
+    "poly1305",
+    "salsa20",
+    "simd"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "latest",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wasm4k/crypto-4k.git"
+  },
+  "homepage": "https://github.com/wasm4k/crypto-4k#readme",
+  "bugs": {
+    "url": "https://github.com/wasm4k/crypto-4k/issues"
   }
 }

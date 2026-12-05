@@ -5,26 +5,46 @@ modes, freestanding Wasm kernels and optional handwritten ES5 JavaScript
 backends. Each Wasm binary is at most 4096 bytes. The package has no runtime
 dependencies or installation hooks.
 
-Install the review tarball with `npm install ./crypto-4k-0.0.1-alpha.3.tgz`.
+The first public release is `0.1.0`, using the `latest` distribution tag.
+Pin the release you deploy:
+
+```sh
+npm install --save-exact crypto-4k@0.1.0
+```
+
+For local review before publication, install `./crypto-4k-0.1.0.tgz` instead.
 Import the algorithm, backend and binary payloads you use. Each entry has
 separate CommonJS and native, tree-shakable ESM files with TypeScript declarations.
 There is no aggregate package-root entry.
+
+This ESM example uses the browser's random-number generator for a fresh example
+key and nonce. The cipher operations themselves do not use WebCrypto.
 
 ```js
 import { createChaCha20 } from 'crypto-4k/chacha20';
 import { chachaWasm } from 'crypto-4k/chacha-wasm';
 import chacha from 'crypto-4k/bytes/chacha';
 
+var keyBytes = crypto.getRandomValues(new Uint8Array(32));
+var nonceBytes = crypto.getRandomValues(new Uint8Array(12));
+var plaintextBytes = new Uint8Array([1, 2, 3]);
+var aadBytes = new Uint8Array([4, 5]);
+var ciphertextOutput = new Uint8Array(plaintextBytes.length + 16);
+var plaintextOutput = new Uint8Array(plaintextBytes.length);
 var cipher = createChaCha20(keyBytes, {
   backend: chachaWasm,
   modules: { chacha: chacha },
   capacity: 65536
 });
-var written = cipher.encrypt(nonceBytes, plaintextBytes, ciphertextOutput, aadBytes);
-// ciphertextOutput needs plaintextBytes.length + 16 bytes; the tag is appended.
-var opened = cipher.decrypt(nonceBytes, ciphertextOutput.subarray(0, written), plaintextOutput, aadBytes);
-// opened === -1 means authentication failed; plaintextOutput is untouched.
-cipher.destroy();
+try {
+  var written = cipher.encrypt(nonceBytes, plaintextBytes, ciphertextOutput, aadBytes);
+  // The 16-byte authentication tag follows the ciphertext.
+  var opened = cipher.decrypt(nonceBytes, ciphertextOutput.subarray(0, written), plaintextOutput, aadBytes);
+  if (opened === -1) throw new Error('Authentication failed');
+  // Use plaintextOutput only after a successful return.
+} finally {
+  cipher.destroy();
+}
 ```
 
 This imports no JavaScript cipher core, AES or Salsa. For JavaScript execution,
@@ -36,10 +56,19 @@ during setup; no backend is selected or loaded implicitly.
 CommonJS exposes the same names:
 
 ```js
+var randomFillSync = require('node:crypto').randomFillSync;
 var createChaCha20 = require('crypto-4k/chacha20').createChaCha20;
 var chachaJS = require('crypto-4k/chacha-js').chachaJS;
+var keyBytes = randomFillSync(new Uint8Array(32));
 var cipher = createChaCha20(keyBytes, { backend: chachaJS });
+// Call encrypt/decrypt with the same arguments as in the ESM example.
+cipher.destroy();
 ```
+
+See the [usage examples](docs/usage.md) for AES-GCM, SIMD, shared compiled
+modules, raw Wasm files and browser loading under CSP. The [release notes](CHANGELOG.md)
+describe this release. Public JavaScript APIs may change during the 0.x series;
+review the release notes when upgrading.
 
 | Algorithm entry | Factory | Backend entries and exports |
 | --- | --- | --- |
@@ -103,6 +132,7 @@ All inputs and outputs are `Uint8Array`. Callers encode strings, generate keys
 and nonces, and allocate outputs. Setup copies the key. Operations return the
 number of bytes written and support overlapping input/output arrays. Call
 `destroy()` to erase private context memory and disable further operations.
+It does not erase caller-owned key, input or output arrays.
 The default `capacity` is 65536 bytes; larger capacities reuse bounded windows.
 Every context uses one fixed 64 KiB page, except AES with GCM enabled (the
 default), which uses two. `gcm: false` selects one page and disables GCM.
@@ -138,8 +168,9 @@ Use unique nonces/counters under each key and unpredictable CBC IVs. Do not
 reuse a key/nonce pair between raw stream and authenticated operations. Raw
 CTR, CBC, XTS and stream XOR provide no authentication. AES uses
 secret-dependent lookup tables and makes no constant-time guarantee. This
-pre-release has automated cross-checks but has not had an independent
-cryptographic review. The declarations supplied with each entry document
+release has automated cross-checks but has not had an independent
+cryptographic review. See the [security policy](SECURITY.md) for reporting.
+The declarations supplied with each entry document
 output sizes and error behavior in detail.
 
 Compatibility depends on both the runtime and the module loader:
@@ -165,3 +196,7 @@ can impose a newer browser requirement than the scalar Wasm engine itself.
 The JavaScript AES core preserves its `"use asm"` directive; further bundling may rewrite it.
 See [LICENSE](LICENSE), [NOTICE](NOTICE) and the included license texts for
 licensing and attribution.
+
+Source and ordinary bug reports are hosted at
+[wasm4k/crypto-4k](https://github.com/wasm4k/crypto-4k) and its
+[issue tracker](https://github.com/wasm4k/crypto-4k/issues).

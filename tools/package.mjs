@@ -72,7 +72,7 @@ for (const name of names) {
   write('dist/cjs/bytes/' + name + '.d.ts', comment + 'declare var bytes: Uint8Array;\nexport = bytes;\n');
   write('dist/esm/bytes/' + name + '.d.mts', comment + 'declare var bytes: Uint8Array;\nexport default bytes;\n');
 }
-for (const file of ['README.md', 'LICENSE', 'NOTICE']) copy(file);
+for (const file of ['README.md', 'docs/usage.md', 'CHANGELOG.md', 'SECURITY.md', 'LICENSE', 'NOTICE']) copy(file);
 for (const file of readdirSync(join(root, 'licenses'))) copy('licenses/' + file);
 // Consumers receive only ready-to-use artifacts and no development/install hooks.
 delete metadata.scripts;

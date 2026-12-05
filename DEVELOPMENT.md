@@ -15,6 +15,23 @@ unused algorithms and payloads contribute no output. It also uses `TSC`,
 selection described below. Direct `npm pack` from the source checkout rejects
 missing generated artifacts. Generated package files and reports remain untracked.
 
+Publication metadata targets the unscoped `crypto-4k` package and
+`https://github.com/wasm4k/crypto-4k`. `publishConfig` selects the public npm
+registry, public access and the `latest` tag. The intended npm owner is
+`myfreeer`; the GitHub organization does not determine npm ownership.
+Before publication, check that `npm whoami` returns `myfreeer`. Keep the
+version in `package.json`, the README, usage examples and
+release notes in sync. New tarball contents require a new published version.
+
+Build and test the complete tarball from a clean checkout using the configured
+toolchain, then inspect it with `npm publish --dry-run --ignore-scripts` followed
+by the tarball path. When publication is authorized, publish that exact tested
+tarball with `npm publish --ignore-scripts --access public --tag latest` followed
+by its path. Record its checksum outside the tracked source. Verify the public
+repository links and private vulnerability-reporting option when the repository
+becomes public. These are manual release steps; publication is separate from
+building and reviewing the package.
+
 Algorithm modules own validation, bounded windows and cipher operations. They
 import neither backend: callers pass an implementation from the matching
 `*-js` or `*-wasm` entry. Keep each public entry's implementation in that source

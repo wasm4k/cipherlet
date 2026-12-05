@@ -41,7 +41,7 @@ const acorn = await import(pathToFileURL(resolve(process.env.ACORN)));
 const localDirectories = [root, build, ...['ACORN', 'ESBUILD', 'TSC', 'TERSER', 'PLAYWRIGHT', 'CHROMIUM', 'BROWSER_EXECUTABLE']
   .filter(name => process.env[name]).map(name => dirname(resolve(process.env[name])))];
 for (const file of inventory) {
-  assert(/^(?:dist\/|wasm\/[^/]+\.wasm$|licenses\/|README\.md$|LICENSE$|NOTICE$|package\.json$)/.test(file), file);
+  assert(/^(?:dist\/|wasm\/[^/]+\.wasm$|licenses\/|docs\/usage\.md$|README\.md$|CHANGELOG\.md$|SECURITY\.md$|LICENSE$|NOTICE$|package\.json$)/.test(file), file);
   assert(!/(?:manifest|sizes|toolchain)\.json$|\.(?:map|log|wat)$/.test(file), file);
   const bytes = readFileSync(join(installed, file));
   assert(!/\/mnt\/|\/home\/|\/Users\/|sourceMappingURL|sourceURL=/.test(bytes.toString()), file);
