@@ -203,3 +203,24 @@ remain inconclusive even when paired confidence intervals look favorable.
 The retained signed view passed Node, Chromium and WebKit correctness checks,
 ES5/package/type checks, fixed-memory/erasure checks and differential fuzzing.
 All eleven rebuilt Wasm binaries match the released baseline byte for byte.
+
+The subsequent Wasm trials use `86a427f` as their baseline. The three candidate
+changes are preserved at `3885b18` on `experiments/aes-wasm-masks-and-ctr-cache`;
+none is adopted on `main`. On the tested Linux host, child processes could reset
+CPU affinity. Later comparisons explicitly pinned and checked the benchmark
+process tree. Earlier timings remain diagnostic.
+
+| Candidate | Follow-up decision |
+| --- | --- |
+| Forward SIMD masks | Deferred. Isolated Node GCM cases pass the load and spread checks with 17–20% gains. Complete CTR/XTS and browser confirmation runs still encounter host interference. |
+| Inverse SIMD masks | Deferred. One entirely quiet, explicitly pinned Node run improves AES-256 CBC/XTS decryption by 23–25% at 4 KiB and 1 MiB. Later repeats lack complete load qualification. The earlier XTS slowdown does not recur in those repeats; WebKit diagnostics remain near parity. |
+| Scalar two-round CTR cache | Deferred. Some isolated Chromium/WebKit bulk cases pass the load and spread checks with 7–10% gains. The 16-byte AES-256 control and remaining key-length comparisons remain inconclusive. |
+
+The combined candidate passes Node, Chromium and WebKit correctness, fixed-memory
+and erasure checks, 32,413 differential fuzz checks, ES5 validation, package/CSP
+checks and all three TypeScript resolution modes. Rebuilding the checkpoint
+reproduces all eleven tested binaries exactly. Total Wasm falls from 36,780 to
+35,742 bytes; the largest module remains 3982 bytes. Three final scheduling
+attempts never met the existing idle limits. Small-call controls, combined
+performance and fresh reference comparisons therefore remain unqualified;
+these trials establish no repeatable production gain or new reference lead.
