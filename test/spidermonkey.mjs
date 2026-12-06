@@ -56,9 +56,9 @@ try {
     writeFileSync(join(scratch, 'vectors.json'), JSON.stringify(generate()));
     const script = [fixture, makeRun, verifyRun, check].map(fn => fn.toString()).join('\n') + `
       const modules = Object.fromEntries(Object.entries(JSON.parse(read('modules.json'))).map(([k,b]) => [k, new Uint8Array(b)]));
-      print(${check.name}(crypto4k, modules, JSON.parse(read('vectors.json')), ${name === 'xchacha'}));`;
+      print(${check.name}(cipherlet, modules, JSON.parse(read('vectors.json')), ${name === 'xchacha'}));`;
     writeFileSync(join(scratch, 'check.js'), script);
-    checks[name] = Number(execFileSync(shell, ['-f', join(dir, 'crypto4k.js'), '-f', 'check.js'], { cwd: scratch, encoding: 'utf8' }).trim());
+    checks[name] = Number(execFileSync(shell, ['-f', join(dir, 'cipherlet.js'), '-f', 'check.js'], { cwd: scratch, encoding: 'utf8' }).trim());
     assert(Number.isSafeInteger(checks[name]) && checks[name] > 0);
   }
   const report = { engine, checks };

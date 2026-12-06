@@ -64,11 +64,11 @@ jobs:
         with:
           name: ci-results
           path: |
-            ${{ runner.temp }}/crypto4k-ci/build/ci-result.json
-            ${{ runner.temp }}/crypto4k-ci/build/sizes.json
-            ${{ runner.temp }}/crypto4k-ci/build/*result.json
-            ${{ runner.temp }}/crypto4k-ci/build/fuzz-failure.json
-            ${{ runner.temp }}/crypto4k-ci/build/measurements/
-            ${{ runner.temp }}/crypto4k-ci/build/package-test-*/result.json
+            ${{ runner.temp }}/cipherlet-ci/build/ci-result.json
+            ${{ runner.temp }}/cipherlet-ci/build/sizes.json
+            ${{ runner.temp }}/cipherlet-ci/build/*result.json
+            ${{ runner.temp }}/cipherlet-ci/build/fuzz-failure.json
+            ${{ runner.temp }}/cipherlet-ci/build/measurements/
+            ${{ runner.temp }}/cipherlet-ci/build/package-test-*/result.json
           if-no-files-found: ignore
           retention-days: 7

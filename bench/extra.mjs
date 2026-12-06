@@ -53,7 +53,7 @@ let results,engine;
 if(!browserMode){const libraries={lib,native};for(const [name,e] of Object.entries(entries))libraries[name]=await import(pathToFileURL(e.entry));results=runExtra(libraries,modules,vectors,options);engine=process.version;}
 else {
   const esbuild=await import(pathToFileURL(process.env.ESBUILD));
-  const resources={'/lib.js':readFileSync(join(dir,'crypto4k.js'))};
+  const resources={'/lib.js':readFileSync(join(dir,'cipherlet.js'))};
   for(const [name,e] of Object.entries({...entries,helpers:{entry:resolve('bench/extra-cases.mjs')}}))resources['/'+name+'.js']=(await esbuild.build({entryPoints:[e.entry],bundle:true,format:'iife',globalName:name,write:false,tsconfigRaw:{}})).outputFiles[0].text;
   const html='<!doctype html>'+Object.keys(resources).map(p=>'<script src="'+p+'"></script>').join('');
   const server=createServer((req,res)=>{res.setHeader('Content-Type',resources[req.url]?'text/javascript':'text/html');res.end(resources[req.url]||html);});
@@ -61,12 +61,12 @@ else {
   const browser=await launchBrowser(tmp);
   try{const page=await browser.newPage();page.on('console',m=>console.log(m.text()));await page.goto('http://127.0.0.1:'+server.address().port);
     const report=await page.evaluate(({bytes,vs,options})=>{const modules=Object.fromEntries(Object.entries(bytes).map(([k,v])=>[k,new Uint8Array(v)])),vectors=Object.fromEntries(Object.entries(vs).map(([k,v])=>[k,new Uint8Array(v)]));
-      return {engine:navigator.userAgent,results:helpers.runExtra({lib:crypto4k,noble:globalThis.noble,awasm:globalThis.awasm},modules,vectors,options)};
+      return {engine:navigator.userAgent,results:helpers.runExtra({lib:cipherlet,noble:globalThis.noble,awasm:globalThis.awasm},modules,vectors,options)};
     },{bytes:Object.fromEntries(Object.entries(modules).map(([k,v])=>[k,[...v]])),vs:Object.fromEntries(Object.entries(vectors).map(([k,v])=>[k,[...v]])),options});results=report.results;engine=report.engine;
   }finally{await browser.close();server.close();}
 }
 writeFileSync(join(dir,'extra-'+(browserMode?'browser-':'')+'benchmark.json'),JSON.stringify({engine,openssl:names.includes('native')?process.versions.openssl:undefined,options,references,
-  policy:'warm complete public operations; crypto-4k retains keys and reuses outputs; references/native include per-message setup and output allocation',results},null,2)+'\n');
+  policy:'warm complete public operations; cipherlet retains keys and reuses outputs; references/native include per-message setup and output allocation',results},null,2)+'\n');
 if(process.env.BENCH_GATE==='1'&&results.some(r=>Object.values(r.comparisons).some(c=>!c.stable||c.lower95<=1)))process.exitCode=1;
 if(process.env.BENCH_VARIANT_GATE==='1') {
   assert(select.includes('wasmVsScalar'),'Variant gate requires wasmVsScalar');

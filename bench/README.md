@@ -72,7 +72,7 @@ Node-generated expected bytes before and after timing. Fixed benchmark nonces
 must never be copied into application code.
 
 These are public-call measurements with different key and memory lifetimes,
-not isolated AES-round measurements. Initialization of crypto-4k is excluded;
+not isolated AES-round measurements. Initialization of cipherlet is excluded;
 noble and one-shot awasm expand and clear keys per message. The clone comparison
 also retains the fixed benchmark IV and AAD. Streaming decryption is
 timed through authentication/padding completion before the result is consumed.

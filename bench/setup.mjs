@@ -74,7 +74,7 @@ if (!process.argv.includes('--browser')) {
     write: false
   });
   const resources = {
-    '/library.js': readFileSync(join(dir, 'crypto4k.js')),
+    '/library.js': readFileSync(join(dir, 'cipherlet.js')),
     '/helper.js': helper.outputFiles[0].text
   };
   const html = '<!doctype html><script src="/library.js"></script><script src="/helper.js"></script>';
@@ -93,7 +93,7 @@ if (!process.argv.includes('--browser')) {
       const bytes = Object.fromEntries(Object.entries(modules).map(([name, data]) =>
         [name, new Uint8Array(data)]));
       return {
-        results: setupBench.measureSetup(crypto4k, bytes, vectors, options),
+        results: setupBench.measureSetup(cipherlet, bytes, vectors, options),
         engine: navigator.userAgent
       };
     }, {

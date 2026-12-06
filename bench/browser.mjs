@@ -24,10 +24,10 @@ const entries = referenceEntries(names), references = referenceMetadata(entries)
 const pattern = process.env.BENCH_PATTERN || 'random';
 const esbuild = await import(pathToFileURL(resolve(process.env.ESBUILD)));
 const tmp = join(dir, 'browser'); mkdirSync(tmp, { recursive: true }); process.env.TMPDIR = tmp;
-const resources = { '/crypto4k.js': readFileSync(join(dir, 'crypto4k.js')) };
-const measurementBundle = await esbuild.build({ entryPoints: ['bench/measure.mjs'], bundle: true, format: 'iife', globalName: 'crypto4kBench', target: 'es2022', write: false });
+const resources = { '/cipherlet.js': readFileSync(join(dir, 'cipherlet.js')) };
+const measurementBundle = await esbuild.build({ entryPoints: ['bench/measure.mjs'], bundle: true, format: 'iife', globalName: 'cipherletBench', target: 'es2022', write: false });
 resources['/measure.js'] = measurementBundle.outputFiles[0].text;
-const casesBundle = await esbuild.build({ entryPoints: ['bench/cases.mjs'], bundle: true, format: 'iife', globalName: 'crypto4kCases', target: 'es2022', write: false });
+const casesBundle = await esbuild.build({ entryPoints: ['bench/cases.mjs'], bundle: true, format: 'iife', globalName: 'cipherletCases', target: 'es2022', write: false });
 resources['/cases.js'] = casesBundle.outputFiles[0].text;
 const grouped = {};
 for (const [name, config] of Object.entries(entries))
@@ -73,10 +73,10 @@ try {
     if (capacity < Math.max(...sizes)) throw new Error('BENCH_CAPACITY must cover every input');
     const modules = Object.fromEntries(Object.entries(binaries).map(([k, v]) => [k, new Uint8Array(v)]));
     const scalarModules = { ...modules }; delete scalarModules.ctrSimd; delete scalarModules.inverseSimd; delete scalarModules.forwardSimd;
-    const { fixture, supports, makeRun, verifyRun } = crypto4kCases;
+    const { fixture, supports, makeRun, verifyRun } = cipherletCases;
     const { key, iv16, iv12, aad } = fixture(keyBits, 0, pattern);
     const libraries = Object.fromEntries(libraryNames.map(name => [name, globalThis[name]]));
-    const contexts = Object.fromEntries(names.filter(name => ['js', 'scalar', 'wasm'].includes(name)).map(name => [name, crypto4k.createAES(key, {
+    const contexts = Object.fromEntries(names.filter(name => ['js', 'scalar', 'wasm'].includes(name)).map(name => [name, cipherlet.createAES(key, {
       backend: name === 'js' ? 'js' : 'wasm', modules: name === 'scalar' ? scalarModules : modules, capacity
     })]));
     const rows = [];
@@ -92,7 +92,7 @@ try {
           const source = direction === 'encrypt' ? input : ciphertext, expected = direction === 'encrypt' ? ciphertext : input;
           const runs = activeNames.map(name => makeRun(name, contexts, libraries, { mode, direction, key, iv, aad, source, expected }));
           for (const run of runs) verifyRun(run, expected);
-          const measurement = crypto4kBench.measureRuns(runs, { samples, duration, comparisons: active }), stats = measurement.comparisons;
+          const measurement = cipherletBench.measureRuns(runs, { samples, duration, comparisons: active }), stats = measurement.comparisons;
           for (const run of runs) { verifyRun(run, expected); run.dispose?.(); }
           const row = { size, mode, direction, ...measurement };
           const summary = Object.entries(stats).map(([name, c]) => `${name} ${c.median.toFixed(2)}x (95% lower ${c.lower95.toFixed(2)}x, ${c.stable ? 'stable' : 'noisy'})`).join('; ');
@@ -102,7 +102,7 @@ try {
     }
     for (const ctx of Object.values(contexts)) ctx.destroy();
     return { engine: navigator.userAgent, samples, sampleMilliseconds: duration, keyBits, capacity, pattern, references, simd: !!contexts.wasm?.simd,
-      policy: 'warm public APIs; crypto-4k and StableLib retain keys; awasm clone retains key/IV/AAD; caller outputs where supported; complete streaming calls; no workers', results: rows };
+      policy: 'warm public APIs; cipherlet and StableLib retain keys; awasm clone retains key/IV/AAD; caller outputs where supported; complete streaming calls; no workers', results: rows };
   }, { binaries: modules, keyBits, capacity: Number(process.env.BENCH_CAPACITY || 0), duration: Number(process.env.BENCH_MS || 100), samples: Number(process.env.BENCH_SAMPLES || 15), sizes, modes, directions: (process.env.BENCH_DIRECTIONS || 'encrypt,decrypt').split(','), comparisons, names, vectors, pattern, references, libraryNames: Object.keys(grouped) });
   assert(report.results.length, 'No supported benchmark cases selected');
   writeFileSync(resolve(dir, 'browser-benchmark.json'), JSON.stringify(report, null, 2) + '\n');

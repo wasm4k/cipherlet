@@ -15,8 +15,8 @@ unused algorithms and payloads contribute no output. It also uses `TSC`,
 selection described below. Direct `npm pack` from the source checkout rejects
 missing generated artifacts. Generated package files and reports remain untracked.
 
-Publication metadata targets the unscoped `crypto-4k` package and
-`https://github.com/wasm4k/crypto-4k`. `publishConfig` selects the public npm
+Publication metadata targets the unscoped `cipherlet` package and
+`https://github.com/wasm4k/cipherlet`. `publishConfig` selects the public npm
 registry, public access and the `latest` tag. The intended npm owner is
 `myfreeer`; the GitHub organization does not determine npm ownership.
 Before publication, check that `npm whoami` returns `myfreeer`. Keep the
@@ -54,7 +54,7 @@ upstream `main`. It always runs the full suite, with eight minutes for verificat
 and two for publication: at most ten runner minutes total. Leave `publish` off
 to inspect artifacts without publishing. Enable it to publish the exact tested
 tarball, including its generated `PERFORMANCE.md`; publication never rebuilds.
-Packaging re-audits the existing binaries and rejects measurements whose version,
+Packaging re-audits the existing binaries and rejects measurements whose package, version,
 runtime source hash or Wasm hashes no longer match. `SHA256SUMS` accompanies the
 artifact. The report includes medians, paired confidence intervals, noise status,
 reference versions and the CI run link; raw samples remain separate CI artifacts.
@@ -62,7 +62,7 @@ reference versions and the CI run link; raw samples remain separate CI artifacts
 For the first publication, select `token` and set the `npm` environment's
 `NPM_TOKEN` to a publishing token owned by `myfreeer`; CI verifies that account.
 For later releases, configure npm's [trusted publisher](https://docs.npmjs.com/trusted-publishers/)
-for organization `wasm4k`, repository `crypto-4k`, workflow `release.yml` and
+for organization `wasm4k`, repository `cipherlet`, workflow `release.yml` and
 environment `npm`, then select `oidc`. The workflow has no push or tag publication
 trigger and changes neither source versions nor Git tags. Verify the repository
 links and private vulnerability-reporting option before the first public release.
@@ -102,7 +102,7 @@ The build rejects oversized modules, function imports, start functions, stack-po
 
 Feature tuning remains open. `tools/build.py --features=simd128,bulk-memory,sign-ext` explicitly enables those extensions in Clang and Binaryen; `--help` lists the supported switches. Selecting `simd128` also builds `ctr-simd.wasm`, `forward-simd.wasm`, `inverse-simd.wasm`, `chacha-simd.wasm` and `salsa-simd.wasm`; all scalar binaries are built with SIMD disabled and audited for scalar instructions. Omit that feature for a scalar-only build. The final validator disables every unselected extension, including compiler defaults. The package build therefore enforces MVP for scalar kernels and MVP plus fixed-width SIMD for accelerators. Use a separate `--out` directory on the RAM disk for each variant. Auto-vectorization stays disabled: SIMD uses explicit `wasm_simd128.h` intrinsics. Feature flags alone are not evidence of a speedup.
 
-For benchmarks, set `AWASM_NOBLE` to the compiled reference's `wasm.js` and optionally `NOBLE_CIPHERS` to its AES entry. The default noble source is in `references/`. Results stay in the build directory. Benchmarks compare warmed public APIs, reuse caller outputs where supported, and state that crypto-4k retains expanded keys. Set `BENCH_GATE=1` to require a stable win for every selected comparison. `BENCH_VARIANT_GATE=1` requires a SIMD build and at least a 20% gain over scalar Wasm for measured CTR/GCM and SIMD CBC decryption inputs of 4 KiB or more. Do not generalize results across CPUs, engines, sizes or key reuse patterns. SIMD retention is supported by repeated bulk Chromium measurements; some sizes and engines still produce inconclusive samples. The overall performance gate remains open, particularly CBC encryption and JavaScript CTR cases near parity with references. See [the experiment notes](bench/experiments.md) for retained and rejected candidates.
+For benchmarks, set `AWASM_NOBLE` to the compiled reference's `wasm.js` and optionally `NOBLE_CIPHERS` to its AES entry. The default noble source is in `references/`. Results stay in the build directory. Benchmarks compare warmed public APIs, reuse caller outputs where supported, and state that cipherlet retains expanded keys. Set `BENCH_GATE=1` to require a stable win for every selected comparison. `BENCH_VARIANT_GATE=1` requires a SIMD build and at least a 20% gain over scalar Wasm for measured CTR/GCM and SIMD CBC decryption inputs of 4 KiB or more. Do not generalize results across CPUs, engines, sizes or key reuse patterns. SIMD retention is supported by repeated bulk Chromium measurements; some sizes and engines still produce inconclusive samples. The overall performance gate remains open, particularly CBC encryption and JavaScript CTR cases near parity with references. See [the experiment notes](bench/experiments.md) for retained and rejected candidates.
 
 Run benchmarks serially on an idle host; CPU affinity can reduce migration but cannot eliminate host interference. Each comparison uses adjacent samples with alternating order, after warmup. Gates use the lower bound of a bootstrap 95% interval for the median paired speed ratio. They reject fewer than nine pairs, ratio interquartile spread above 10%, or either timing spread above 15%. Stable samples alone cannot rule out systematic host interference. Noisy results are inconclusive: retain them in scratch, lengthen samples and repeat in fresh processes. Require repeatable gains before keeping a variant. `BENCH_SAMPLES` (default 15) and `BENCH_MS` (default 100) control sampling; raw pairs and uncertainty are saved with each report.
 

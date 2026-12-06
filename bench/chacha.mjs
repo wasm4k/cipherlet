@@ -118,7 +118,7 @@ if (!browserMode) {
 } else {
   assert(process.env.ESBUILD && process.env.PLAYWRIGHT, 'Set browser/bundler tool paths');
   const esbuild = await import(pathToFileURL(resolve(process.env.ESBUILD)));
-  const resources = { '/library.js': readFileSync(join(dir, 'crypto4k.js')) };
+  const resources = { '/library.js': readFileSync(join(dir, 'cipherlet.js')) };
   for (const [name, config] of Object.entries({ ...entries, helpers: { entry: resolve('bench/chacha-cases.mjs') } })) {
     const result = await esbuild.build({ entryPoints: [config.entry], bundle: true, format: 'iife', globalName: name, tsconfigRaw: {}, write: false });
     resources['/' + name + '.js'] = result.outputFiles[0].text;
@@ -140,7 +140,7 @@ if (!browserMode) {
         const text = atob(vectors[key]), bytes = new Uint8Array(text.length);
         for (let i = 0; i < bytes.length; i++) bytes[i] = text.charCodeAt(i); vectors[key] = bytes;
       }
-      return { engine: navigator.userAgent, ...helpers.runChaCha({ lib: crypto4k,
+      return { engine: navigator.userAgent, ...helpers.runChaCha({ lib: cipherlet,
         noble: globalThis.noble, awasm: globalThis.awasm }, decode(bytes), decode(candidate), vectors, options) };
     }, { options, bytes: serialize(modules), candidate: serialize(candidateModules),
       vectors: Object.fromEntries(Object.entries(vectors).map(([k, b]) => [k, Buffer.from(b).toString('base64')])) });
@@ -148,7 +148,7 @@ if (!browserMode) {
   } finally { await browser.close(); server.close(); }
 }
 writeFileSync(join(dir, algorithm + (browserMode ? '-browser-benchmark.json' : '-benchmark.json')), JSON.stringify({ engine, openssl: names.includes('native') ? process.versions.openssl : undefined, options, references, selectedSimd, moduleHashes,
-  policy: 'warm public APIs; crypto-4k retains its key; awasm clone retains key/nonce/AAD but allocates stream scratch; caller outputs where supported; awasm one-shot AEAD and OpenSSL allocate; libsodium reuses outputs; no workers', results }, null, 2) + '\n');
+  policy: 'warm public APIs; cipherlet retains its key; awasm clone retains key/nonce/AAD but allocates stream scratch; caller outputs where supported; awasm one-shot AEAD and OpenSSL allocate; libsodium reuses outputs; no workers', results }, null, 2) + '\n');
 if (process.env.BENCH_GATE === '1' && results.some(row => Object.values(row.comparisons).some(c => !c.stable || c.lower95 <= 1))) process.exitCode = 1;
 if (process.env.BENCH_VARIANT_GATE === '1' && (!selectedSimd.wasm || results.filter(row => row.size >= 4096)
   .some(row => !row.comparisons.wasmVsScalar.stable || row.comparisons.wasmVsScalar.lower95 < 1.2))) process.exitCode = 1;

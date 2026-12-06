@@ -4,7 +4,7 @@ Install the exact release shown in the [README](../README.md). Each example
 selects its algorithm and backend explicitly. ESM examples use browser
 `crypto.getRandomValues` to create fresh example keys; applications supply
 their own keys and unique nonces. Run them through a bundler or an import map
-that resolves the `crypto-4k/` package paths. Caller-provided inputs and outputs
+that resolves the `cipherlet/` package paths. Caller-provided inputs and outputs
 are `Uint8Array` values.
 
 AES-GCM with scalar Wasm uses the AES, inverse, CTR and GHASH binaries. This
@@ -12,12 +12,12 @@ example appends the default 16-byte tag and checks the result before using
 decrypted bytes:
 
 ```js
-import { createAES } from 'crypto-4k/aes';
-import { aesWasm } from 'crypto-4k/aes-wasm';
-import aes from 'crypto-4k/bytes/aes';
-import inverse from 'crypto-4k/bytes/inverse';
-import ctr from 'crypto-4k/bytes/ctr';
-import ghash from 'crypto-4k/bytes/ghash';
+import { createAES } from 'cipherlet/aes';
+import { aesWasm } from 'cipherlet/aes-wasm';
+import aes from 'cipherlet/bytes/aes';
+import inverse from 'cipherlet/bytes/inverse';
+import ctr from 'cipherlet/bytes/ctr';
+import ghash from 'cipherlet/bytes/ghash';
 
 var key = crypto.getRandomValues(new Uint8Array(32));
 var nonce = crypto.getRandomValues(new Uint8Array(12));
@@ -48,8 +48,8 @@ in Node and imports only the JavaScript implementation:
 
 ```js
 var randomFillSync = require('node:crypto').randomFillSync;
-var createChaCha20 = require('crypto-4k/chacha20').createChaCha20;
-var chachaJS = require('crypto-4k/chacha-js').chachaJS;
+var createChaCha20 = require('cipherlet/chacha20').createChaCha20;
+var chachaJS = require('cipherlet/chacha-js').chachaJS;
 
 var key = randomFillSync(new Uint8Array(32));
 var nonce = randomFillSync(new Uint8Array(12));
@@ -72,11 +72,11 @@ code without retaining keys or context memory. Each context still owns its
 state. Unsupported SIMD selects the scalar kernel during setup:
 
 ```js
-import { createChaCha20 } from 'crypto-4k/chacha20';
-import { chachaWasm } from 'crypto-4k/chacha-wasm';
-import { prepareModules } from 'crypto-4k/prepare';
-import chacha from 'crypto-4k/bytes/chacha';
-import chachaSimd from 'crypto-4k/bytes/chacha-simd';
+import { createChaCha20 } from 'cipherlet/chacha20';
+import { chachaWasm } from 'cipherlet/chacha-wasm';
+import { prepareModules } from 'cipherlet/prepare';
+import chacha from 'cipherlet/bytes/chacha';
+import chachaSimd from 'cipherlet/bytes/chacha-simd';
 
 var modules = prepareModules({ chacha: chacha, chachaSimd: chachaSimd });
 var keyA = crypto.getRandomValues(new Uint8Array(32));
@@ -105,10 +105,10 @@ application I/O before synchronous context creation:
 ```js
 var readFileSync = require('node:fs').readFileSync;
 var randomFillSync = require('node:crypto').randomFillSync;
-var createChaCha20 = require('crypto-4k/chacha20').createChaCha20;
-var chachaWasm = require('crypto-4k/chacha-wasm').chachaWasm;
+var createChaCha20 = require('cipherlet/chacha20').createChaCha20;
+var chachaWasm = require('cipherlet/chacha-wasm').chachaWasm;
 
-var bytes = new Uint8Array(readFileSync(require.resolve('crypto-4k/wasm/chacha.wasm')));
+var bytes = new Uint8Array(readFileSync(require.resolve('cipherlet/wasm/chacha.wasm')));
 var key = randomFillSync(new Uint8Array(32));
 var cipher = createChaCha20(key, { backend: chachaWasm, modules: { chacha: bytes } });
 try {
@@ -124,13 +124,13 @@ try {
 For direct browser ESM loading, serve `dist/esm/` and `wasm/` from the same
 release under a versioned directory. Relative imports inside `dist/esm/` must
 keep their directory structure. For example, serve the package at
-`/vendor/crypto-4k/0.1.0/`, and put this code in an external module script:
+`/vendor/cipherlet/0.1.0/`, and put this code in an external module script:
 
 ```js
-import { createChaCha20 } from '/vendor/crypto-4k/0.1.0/dist/esm/chacha20.mjs';
-import { chachaWasm } from '/vendor/crypto-4k/0.1.0/dist/esm/chacha-wasm.mjs';
+import { createChaCha20 } from '/vendor/cipherlet/0.1.0/dist/esm/chacha20.mjs';
+import { chachaWasm } from '/vendor/cipherlet/0.1.0/dist/esm/chacha-wasm.mjs';
 
-fetch('/vendor/crypto-4k/0.1.0/wasm/chacha.wasm').then(function (response) {
+fetch('/vendor/cipherlet/0.1.0/wasm/chacha.wasm').then(function (response) {
   if (!response.ok) throw new Error('Wasm download failed');
   return response.arrayBuffer();
 }).then(function (buffer) {

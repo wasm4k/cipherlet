@@ -63,7 +63,7 @@ for (const file of inventory) {
 if (process.env.CRYPTO4K_REQUIRE_MEASUREMENTS === '1') {
   const report = readFileSync(join(installed, 'PERFORMANCE.md'), 'utf8');
   assert.equal(report, readFileSync(join(build, 'measurements/PERFORMANCE.md'), 'utf8'));
-  assert(report.includes('`crypto-4k@' + metadata.version + '`'));
+  assert(report.includes('`cipherlet@' + metadata.version + '`'));
   for (const name of readdirSync(join(installed, 'wasm'))) {
     assert(report.includes(createHash('sha256').update(readFileSync(join(installed, 'wasm', name))).digest('hex')),
       'Measurements identify the shipped binary: ' + name);
@@ -79,9 +79,9 @@ const publicEntries = {
 };
 const cjsAPI = {}, esmAPI = {};
 for (const [entry, name] of Object.entries(publicEntries)) {
-  cjsAPI[name] = require('crypto-4k/' + entry)[name];
+  cjsAPI[name] = require('cipherlet/' + entry)[name];
   const probe = join(scratch, 'entry-' + entry + '.mjs');
-  writeFileSync(probe, "export { " + name + " } from 'crypto-4k/" + entry + "';\n");
+  writeFileSync(probe, "export { " + name + " } from 'cipherlet/" + entry + "';\n");
   esmAPI[name] = (await import(pathToFileURL(probe)))[name];
   assert.equal(typeof cjsAPI[name], 'function');
   assert.equal(typeof esmAPI[name], 'function');
@@ -103,8 +103,8 @@ const library = fixtureAPI(cjsAPI), esm = fixtureAPI(esmAPI);
 for (const [entry, { factory, family }] of Object.entries(algorithmEntries)) for (const backend of ['js', 'wasm']) {
   const backendName = family + (backend === 'js' ? 'JS' : 'Wasm');
   const cache = JSON.parse(execFileSync(process.execPath, ['-e',
-    "const api = require('crypto-4k/" + entry + "');\n" +
-    "const backend = require('crypto-4k/" + family + '-' + backend + "')." + backendName + ";\n" +
+    "const api = require('cipherlet/" + entry + "');\n" +
+    "const backend = require('cipherlet/" + family + '-' + backend + "')." + backendName + ";\n" +
     "if (typeof backend !== 'function') throw new Error('backend export');\n" +
     'console.log(JSON.stringify(Object.keys(require.cache)));'], { cwd: scratch, encoding: 'utf8' }));
   const allowed = new Set(entryCode(entry, backend));
@@ -115,11 +115,11 @@ for (const [entry, { factory, family }] of Object.entries(algorithmEntries)) for
   key[0] = 1;
   assert.throws(() => cjsAPI[factory](key, {}), /backend required/);
 }
-assert.throws(() => require('crypto-4k'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
-assert.throws(() => require('crypto-4k/dist/cjs/base64.js'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
-assert.throws(() => require('crypto-4k/manifest.json'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
-assert.throws(() => require('crypto-4k/browser/crypto4k.js'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
-assert.equal(require('crypto-4k/package.json').version, metadata.version);
+assert.throws(() => require('cipherlet'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
+assert.throws(() => require('cipherlet/dist/cjs/base64.js'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
+assert.throws(() => require('cipherlet/manifest.json'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
+assert.throws(() => require('cipherlet/browser/cipherlet.js'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
+assert.equal(require('cipherlet/package.json').version, metadata.version);
 
 const moduleNames = ['aes', 'inverse', 'ctr', 'ghash', 'chacha', 'salsa',
   'ctr-simd', 'forward-simd', 'inverse-simd', 'chacha-simd', 'salsa-simd'];
@@ -127,11 +127,11 @@ const importProbe = "import { createRequire } from 'node:module';\n" +
   "const require = createRequire(import.meta.url);\n" +
   "Object.defineProperty(globalThis, 'WebAssembly', { get() { throw new Error('Wasm accessed during import'); } });\n" +
   'for (const entry of ' + JSON.stringify(Object.keys(publicEntries)) + ") {\n" +
-  "  await import('crypto-4k/' + entry);\n" +
+  "  await import('cipherlet/' + entry);\n" +
   "  if (Object.keys(require.cache).length) throw new Error('ESM loaded CommonJS');\n}\n" +
-  'for (const entry of ' + JSON.stringify(Object.keys(publicEntries)) + ") require('crypto-4k/' + entry);\n" +
+  'for (const entry of ' + JSON.stringify(Object.keys(publicEntries)) + ") require('cipherlet/' + entry);\n" +
   'for (const name of ' + JSON.stringify(moduleNames) + ") {\n" +
-  "  require('crypto-4k/bytes/' + name);\n  await import('crypto-4k/bytes/' + name);\n}\n";
+  "  require('cipherlet/bytes/' + name);\n  await import('cipherlet/bytes/' + name);\n}\n";
 writeFileSync(join(scratch, 'import-probe.mjs'), importProbe);
 execFileSync(process.execPath, ['import-probe.mjs'], { cwd: scratch, stdio: 'inherit' });
 for (const file of ['dist/cjs/aes-js.js', 'dist/esm/aes-js.mjs']) {
@@ -162,16 +162,16 @@ for (let length = 0; length <= 257; length++) {
 }
 assert.equal(nativeDecodes, 258, 'Native decoding is used when available');
 for (const name of moduleNames) {
-  const raw = readFileSync(require.resolve('crypto-4k/wasm/' + name + '.wasm'));
+  const raw = readFileSync(require.resolve('cipherlet/wasm/' + name + '.wasm'));
   assert(raw.length <= 4096 && WebAssembly.validate(raw));
   assert.deepEqual(WebAssembly.Module.customSections(new WebAssembly.Module(raw), 'producers'), []);
-  const bytes = require('crypto-4k/bytes/' + name);
+  const bytes = require('cipherlet/bytes/' + name);
   assert(bytes instanceof Uint8Array && !Buffer.isBuffer(bytes));
-  assert.equal(require('crypto-4k/bytes/' + name), bytes);
+  assert.equal(require('cipherlet/bytes/' + name), bytes);
   assert.deepEqual(Buffer.from(bytes), raw);
   assert.deepEqual(raw, readFileSync(join(build, name + '.wasm')));
   const probe = join(scratch, name + '.mjs');
-  writeFileSync(probe, "export { default } from 'crypto-4k/bytes/" + name + "';\n");
+  writeFileSync(probe, "export { default } from 'cipherlet/bytes/" + name + "';\n");
   const esmBytes = (await import(pathToFileURL(probe))).default;
   assert.notEqual(esmBytes, bytes, 'Independent format payload: ' + name);
   assert.deepEqual(esmBytes, bytes);
@@ -239,12 +239,12 @@ for (const [format, api] of Object.entries({ cjs: library, esm })) {
 }
 console.log('Installed independent Node builds:', nodeChecks);
 
-const typeBody = readFileSync(join(root, 'test/types.ts'), 'utf8').replace(/'\.\.\/src\/([^']+)\.js'/g, "'crypto-4k/$1'");
-writeFileSync(join(scratch, 'types.mts'), typeBody + "\nimport chachaBytes from 'crypto-4k/bytes/chacha';\nprepareModules({ chacha: chachaBytes });\n");
-writeFileSync(join(scratch, 'types.cts'), typeBody + "\nimport chachaBytes = require('crypto-4k/bytes/chacha');\nprepareModules({ chacha: chachaBytes });\n");
-writeFileSync(join(scratch, 'mixed.mts'), "import { prepareModules } from 'crypto-4k/prepare';\n" +
-  "import cjs = require('crypto-4k/chacha20');\nimport wasm = require('crypto-4k/chacha-wasm');\n" +
-  "import chacha from 'crypto-4k/bytes/chacha';\n" +
+const typeBody = readFileSync(join(root, 'test/types.ts'), 'utf8').replace(/'\.\.\/src\/([^']+)\.js'/g, "'cipherlet/$1'");
+writeFileSync(join(scratch, 'types.mts'), typeBody + "\nimport chachaBytes from 'cipherlet/bytes/chacha';\nprepareModules({ chacha: chachaBytes });\n");
+writeFileSync(join(scratch, 'types.cts'), typeBody + "\nimport chachaBytes = require('cipherlet/bytes/chacha');\nprepareModules({ chacha: chachaBytes });\n");
+writeFileSync(join(scratch, 'mixed.mts'), "import { prepareModules } from 'cipherlet/prepare';\n" +
+  "import cjs = require('cipherlet/chacha20');\nimport wasm = require('cipherlet/chacha-wasm');\n" +
+  "import chacha from 'cipherlet/bytes/chacha';\n" +
   "cjs.createChaCha20(new Uint8Array(32), { backend: wasm.chachaWasm, modules: { chacha } });\n" +
   "// @ts-expect-error compiled handles belong to their format's runtime\n" +
   "cjs.createChaCha20(new Uint8Array(32), { backend: wasm.chachaWasm, modules: prepareModules({ chacha }) });\n");

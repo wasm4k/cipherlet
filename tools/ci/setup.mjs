@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
 assert(process.env.RUNNER_TEMP && process.env.GITHUB_ENV, 'Requires runner scratch and environment files');
-const directory = join(resolve(process.env.RUNNER_TEMP), 'crypto4k-ci');
+const directory = join(resolve(process.env.RUNNER_TEMP), 'cipherlet-ci');
 const modules = join(directory, 'node_modules'), build = join(directory, 'build');
 mkdirSync(build, { recursive: true });
 const environment = {

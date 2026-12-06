@@ -1,4 +1,4 @@
-# crypto-4k
+# Cipherlet
 
 Synchronous AES, ChaCha20/XChaCha20 and Salsa20/XSalsa20 with authenticated
 modes, freestanding Wasm kernels and optional handwritten ES5 JavaScript
@@ -9,10 +9,10 @@ The first public release is `0.1.0`, using the `latest` distribution tag.
 Pin the release you deploy:
 
 ```sh
-npm install --save-exact crypto-4k@0.1.0
+npm install --save-exact cipherlet@0.1.0
 ```
 
-For local review before publication, install `./crypto-4k-0.1.0.tgz` instead.
+For local review before publication, install `./cipherlet-0.1.0.tgz` instead.
 Import the algorithm, backend and binary payloads you use. Each entry has
 separate CommonJS and native, tree-shakable ESM files with TypeScript declarations.
 There is no aggregate package-root entry.
@@ -21,9 +21,9 @@ This ESM example uses the browser's random-number generator for a fresh example
 key and nonce. The cipher operations themselves do not use WebCrypto.
 
 ```js
-import { createChaCha20 } from 'crypto-4k/chacha20';
-import { chachaWasm } from 'crypto-4k/chacha-wasm';
-import chacha from 'crypto-4k/bytes/chacha';
+import { createChaCha20 } from 'cipherlet/chacha20';
+import { chachaWasm } from 'cipherlet/chacha-wasm';
+import chacha from 'cipherlet/bytes/chacha';
 
 var keyBytes = crypto.getRandomValues(new Uint8Array(32));
 var nonceBytes = crypto.getRandomValues(new Uint8Array(12));
@@ -48,7 +48,7 @@ try {
 ```
 
 This imports no JavaScript cipher core, AES or Salsa. For JavaScript execution,
-import `chachaJS` from `crypto-4k/chacha-js` and pass `backend: chachaJS` with no
+import `chachaJS` from `cipherlet/chacha-js` and pass `backend: chachaJS` with no
 modules. JavaScript execution imports no Wasm adapter or binary. Applications
 that want automatic selection explicitly import both backends and choose one
 during setup; no backend is selected or loaded implicitly.
@@ -57,8 +57,8 @@ CommonJS exposes the same names:
 
 ```js
 var randomFillSync = require('node:crypto').randomFillSync;
-var createChaCha20 = require('crypto-4k/chacha20').createChaCha20;
-var chachaJS = require('crypto-4k/chacha-js').chachaJS;
+var createChaCha20 = require('cipherlet/chacha20').createChaCha20;
+var chachaJS = require('cipherlet/chacha-js').chachaJS;
 var keyBytes = randomFillSync(new Uint8Array(32));
 var cipher = createChaCha20(keyBytes, { backend: chachaJS });
 // Call encrypt/decrypt with the same arguments as in the ESM example.
@@ -76,19 +76,19 @@ results where samples are noisy. These timings are specific to that environment.
 
 | Algorithm entry | Factory | Backend entries and exports |
 | --- | --- | --- |
-| `crypto-4k/aes` | `createAES` | `aes-wasm`: `aesWasm`; `aes-js`: `aesJS` |
-| `crypto-4k/aes-xts` | `createAESXTS` | `aes-wasm`: `aesWasm`; `aes-js`: `aesJS` |
-| `crypto-4k/chacha20` | `createChaCha20` | `chacha-wasm`: `chachaWasm`; `chacha-js`: `chachaJS` |
-| `crypto-4k/xchacha20` | `createXChaCha20` | `chacha-wasm`: `chachaWasm`; `chacha-js`: `chachaJS` |
-| `crypto-4k/salsa20` | `createSalsa20` | `salsa-wasm`: `salsaWasm`; `salsa-js`: `salsaJS` |
-| `crypto-4k/xsalsa20` | `createXSalsa20` | `salsa-wasm`: `salsaWasm`; `salsa-js`: `salsaJS` |
+| `cipherlet/aes` | `createAES` | `aes-wasm`: `aesWasm`; `aes-js`: `aesJS` |
+| `cipherlet/aes-xts` | `createAESXTS` | `aes-wasm`: `aesWasm`; `aes-js`: `aesJS` |
+| `cipherlet/chacha20` | `createChaCha20` | `chacha-wasm`: `chachaWasm`; `chacha-js`: `chachaJS` |
+| `cipherlet/xchacha20` | `createXChaCha20` | `chacha-wasm`: `chachaWasm`; `chacha-js`: `chachaJS` |
+| `cipherlet/salsa20` | `createSalsa20` | `salsa-wasm`: `salsaWasm`; `salsa-js`: `salsaJS` |
+| `cipherlet/xsalsa20` | `createXSalsa20` | `salsa-wasm`: `salsaWasm`; `salsa-js`: `salsaJS` |
 
-Backend entries also use the `crypto-4k/` prefix. Shared cipher operations are
+Backend entries also use the `cipherlet/` prefix. Shared cipher operations are
 reused across backends. The `aes` context includes CTR, CBC, GCM, CCM, KW and KWP;
 XTS has a separate context. Backend objects are supplied by this exact package
 release; their callable implementation is private.
 
-Every `crypto-4k/bytes/<name>` entry decodes embedded base64 synchronously and
+Every `cipherlet/bytes/<name>` entry decodes embedded base64 synchronously and
 exports a `Uint8Array`: a default export in ESM, the array itself in CommonJS.
 Decoding requires neither `Buffer` nor `atob`. Treat the shared arrays as
 read-only. Importing code or bytes does not compile Wasm, allocate context
@@ -103,20 +103,20 @@ bundlers.
 | Salsa20/XSalsa20 | `salsa` | `salsaSimd` |
 
 Binary entry names match fields, using hyphens for SIMD, for example
-`crypto-4k/bytes/chacha-simd`. Optional SIMD is checked synchronously during
+`cipherlet/bytes/chacha-simd`. Optional SIMD is checked synchronously during
 setup and falls back to the required scalar Wasm when unsupported. Small
 inputs and incomplete batches also use scalar code. `context.simd` reports
 whether an accelerator was selected.
 
 For multiple independent key contexts, import `prepareModules` from
-`crypto-4k/prepare`, call it once with the binary set, and pass the returned
+`cipherlet/prepare`, call it once with the binary set, and pass the returned
 set as `options.modules`. It retains checked compiled code, not memory or
 keys. Keep prepared handles and their consuming backends in the same module
 format and package instance. ESM and CommonJS have independent runtimes;
 raw byte arrays work with either.
 
-Raw assets are available as `crypto-4k/wasm/<name>.wasm`. Node applications can
-resolve them with `require.resolve('crypto-4k/wasm/chacha.wasm')` and read them
+Raw assets are available as `cipherlet/wasm/<name>.wasm`. Node applications can
+resolve them with `require.resolve('cipherlet/wasm/chacha.wasm')` and read them
 with their own loader. Browser applications can serve the files and load bytes
 before synchronous setup. Without a bundler, import `dist/esm/<entry>.mjs` by
 URL. The library performs no I/O and uses no promises, workers or pools.
@@ -202,5 +202,5 @@ See [LICENSE](LICENSE), [NOTICE](NOTICE) and the included license texts for
 licensing and attribution.
 
 Source and ordinary bug reports are hosted at
-[wasm4k/crypto-4k](https://github.com/wasm4k/crypto-4k) and its
-[issue tracker](https://github.com/wasm4k/crypto-4k/issues).
+[wasm4k/cipherlet](https://github.com/wasm4k/cipherlet) and its
+[issue tracker](https://github.com/wasm4k/cipherlet/issues).

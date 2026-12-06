@@ -23,8 +23,8 @@ const aes192 = Object.fromEntries(['ctr', 'cbc', 'gcm'].map(mode => {
 const tmp = join(dir, 'browser'); mkdirSync(tmp, { recursive: true });
 process.env.TMPDIR = tmp;
 const server = createServer((req, res) => {
-  res.setHeader('Content-Type', req.url === '/crypto4k.js' ? 'text/javascript' : 'text/html');
-  res.end(req.url === '/crypto4k.js' ? readFileSync(resolve(dir, 'crypto4k.js')) : '<!doctype html><script src="/crypto4k.js"></script>');
+  res.setHeader('Content-Type', req.url === '/cipherlet.js' ? 'text/javascript' : 'text/html');
+  res.end(req.url === '/cipherlet.js' ? readFileSync(resolve(dir, 'cipherlet.js')) : '<!doctype html><script src="/cipherlet.js"></script>');
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const browser = await launchBrowser(tmp);
@@ -47,10 +47,10 @@ try {
     for (const variant of ['scalar', 'js', ...(modules.ctrSimd ? ['simd'] : []),
       ...(modules.inverseSimd ? ['inverse-only'] : []), 'prepared']) {
       const backend = variant === 'js' ? 'js' : 'wasm', selectedModules = variant === 'simd' ? modules :
-        variant === 'prepared' ? crypto4k.prepareModules(modules) :
+        variant === 'prepared' ? cipherlet.prepareModules(modules) :
           variant === 'inverse-only' ? { ...scalarModules, inverseSimd: modules.inverseSimd } : scalarModules;
       // Chromium SubtleCrypto omits AES-192; check it against Node-generated vectors.
-      const ctx192 = crypto4k.createAES(new Uint8Array(24), { backend, modules: selectedModules });
+      const ctx192 = cipherlet.createAES(new Uint8Array(24), { backend, modules: selectedModules });
       for (const mode of ['ctr', 'cbc', 'gcm']) {
         const out = new Uint8Array(aes192[mode].length), iv = new Uint8Array(mode === 'gcm' ? 12 : 16), input = new Uint8Array(17);
         if (mode === 'ctr') ctx192.ctr(iv, input, out);
@@ -62,7 +62,7 @@ try {
       for (const keySize of [16, 32]) {
         const key = crypto.getRandomValues(new Uint8Array(keySize));
         window.Promise = forbidden; WebAssembly.compile = forbidden; WebAssembly.instantiate = forbidden;
-        const ctx = crypto4k.createAES(key, { backend, modules: selectedModules, capacity: 65536 });
+        const ctx = cipherlet.createAES(key, { backend, modules: selectedModules, capacity: 65536 });
         window.Promise = savedPromise; WebAssembly.compile = savedCompile; WebAssembly.instantiate = savedInstantiate;
         if (ctx.backend !== backend) throw new Error('unexpected backend');
         if (ctx.simd !== (variant === 'simd' || variant === 'inverse-only' || (variant === 'prepared' && !!(modules.ctrSimd || modules.inverseSimd)))) throw new Error('unexpected SIMD selection');
@@ -89,7 +89,7 @@ try {
     if (modules.ctrSimd) {
       const savedValidate = WebAssembly.validate;
       WebAssembly.validate = () => false;
-      const fallback = crypto4k.createAES(new Uint8Array(16), { backend: 'wasm', modules });
+      const fallback = cipherlet.createAES(new Uint8Array(16), { backend: 'wasm', modules });
       WebAssembly.validate = savedValidate;
       if (fallback.simd || fallback.backend !== 'wasm') throw new Error('missing scalar fallback');
       const plain = new Uint8Array(4097), counter = new Uint8Array(16), output = new Uint8Array(plain.length);
@@ -99,16 +99,16 @@ try {
       fallback.destroy(); checks++;
     }
     window.Promise = forbidden; WebAssembly.compile = forbidden; WebAssembly.instantiate = forbidden;
-    const chachaChecks = window.checkChaCha(crypto4k, { chacha: modules.chacha, chachaSimd: modules.chachaSimd }, chacha);
-    const xchachaChecks = window.checkChaCha(crypto4k, { chacha: modules.chacha, chachaSimd: modules.chachaSimd }, xchacha, true);
+    const chachaChecks = window.checkChaCha(cipherlet, { chacha: modules.chacha, chachaSimd: modules.chachaSimd }, chacha);
+    const xchachaChecks = window.checkChaCha(cipherlet, { chacha: modules.chacha, chachaSimd: modules.chachaSimd }, xchacha, true);
     window.Promise = savedPromise; WebAssembly.compile = savedCompile; WebAssembly.instantiate = savedInstantiate;
     window.Promise = forbidden; WebAssembly.compile = forbidden; WebAssembly.instantiate = forbidden;
-    const salsaChecks = window.checkSalsa(crypto4k, modules, salsa);
-    const aesModeChecks = window.checkAESModes(crypto4k, modules, aesModes);
-    const prepared = crypto4k.prepareModules(modules);
-    const preparedChecks = window.checkChaCha(crypto4k, prepared, chacha) +
-      window.checkChaCha(crypto4k, prepared, xchacha, true) +
-      window.checkSalsa(crypto4k, prepared, salsa) + window.checkAESModes(crypto4k, prepared, aesModes);
+    const salsaChecks = window.checkSalsa(cipherlet, modules, salsa);
+    const aesModeChecks = window.checkAESModes(cipherlet, modules, aesModes);
+    const prepared = cipherlet.prepareModules(modules);
+    const preparedChecks = window.checkChaCha(cipherlet, prepared, chacha) +
+      window.checkChaCha(cipherlet, prepared, xchacha, true) +
+      window.checkSalsa(cipherlet, prepared, salsa) + window.checkAESModes(cipherlet, prepared, aesModes);
     window.Promise = savedPromise; WebAssembly.compile = savedCompile; WebAssembly.instantiate = savedInstantiate;
     let kwChecks = 0;
     for (const keyLength of [16, 32]) for (const backend of ['js', 'wasm']) {
@@ -116,7 +116,7 @@ try {
       const wrapping = await crypto.subtle.importKey('raw', key, 'AES-KW', false, ['wrapKey', 'unwrapKey']);
       const target = await crypto.subtle.importKey('raw', raw, 'AES-GCM', true, ['encrypt']);
       const expected = new Uint8Array(await crypto.subtle.wrapKey('raw', target, wrapping, 'AES-KW'));
-      const context = crypto4k.createAES(key, { backend, modules }), out = new Uint8Array(40), plain = new Uint8Array(32);
+      const context = cipherlet.createAES(key, { backend, modules }), out = new Uint8Array(40), plain = new Uint8Array(32);
       context.kwWrap(raw, out); equal(out, expected);
       const unwrapped = await crypto.subtle.unwrapKey('raw', out, wrapping, 'AES-KW', 'AES-GCM', true, ['encrypt']);
       equal(new Uint8Array(await crypto.subtle.exportKey('raw', unwrapped)), raw);

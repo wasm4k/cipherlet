@@ -29,8 +29,8 @@ export async function checkTreeShaking(esbuild, scratch) {
   });
   for (const [entry, { factory, family, bytes }] of Object.entries(algorithmEntries)) for (const backend of ['wasm', 'js']) {
     const name = entry + '-' + backend, backendName = family + (backend === 'js' ? 'JS' : 'Wasm');
-    const source = 'export { ' + factory + " } from 'crypto-4k/" + entry + "';\n" +
-      'export { ' + backendName + " } from 'crypto-4k/" + family + '-' + backend + "';\n";
+    const source = 'export { ' + factory + " } from 'cipherlet/" + entry + "';\n" +
+      'export { ' + backendName + " } from 'cipherlet/" + family + '-' + backend + "';\n";
     const allowed = new Set(entryCode(entry, backend));
     const graphs = {};
     for (const platform of ['browser', 'node']) {
@@ -48,9 +48,9 @@ export async function checkTreeShaking(esbuild, scratch) {
     assert.deepEqual(graphs.node, graphs.browser);
     const api = await bundle(source, 'browser', true);
     const selectedBytes = backend === 'wasm' ? bytes : [];
-    const imports = selectedBytes.map((name, index) => 'import bytes' + index + " from 'crypto-4k/bytes/" + name + "';\n").join('');
+    const imports = selectedBytes.map((name, index) => 'import bytes' + index + " from 'cipherlet/bytes/" + name + "';\n").join('');
     const withBytes = await bundle(source + imports +
-      "import unusedBytes from 'crypto-4k/bytes/inverse-simd';\nexport var modules = {" +
+      "import unusedBytes from 'cipherlet/bytes/inverse-simd';\nexport var modules = {" +
       selectedBytes.map((name, index) => name + ': bytes' + index).join(', ') + '};\n', 'browser', true);
     assert.deepEqual(retained(withBytes).filter(file => file.includes('/bytes/'))
       .map(file => basename(file, '.mjs')).sort(), selectedBytes.slice().sort());
@@ -59,9 +59,9 @@ export async function checkTreeShaking(esbuild, scratch) {
       apiGzip: gzipSync(api.outputFiles[0].contents).length, wasm: selectedBytes,
       withWasmBytes: withBytes.outputFiles[0].contents.length, withWasmGzip: gzipSync(withBytes.outputFiles[0].contents).length };
   }
-  const unused = await bundle("import { createAES } from 'crypto-4k/aes';\n" +
-    "import { aesJS } from 'crypto-4k/aes-js';\nimport { aesWasm } from 'crypto-4k/aes-wasm';\n" +
-    "import unused from 'crypto-4k/bytes/aes';\nexport var answer = 42;\n");
+  const unused = await bundle("import { createAES } from 'cipherlet/aes';\n" +
+    "import { aesJS } from 'cipherlet/aes-js';\nimport { aesWasm } from 'cipherlet/aes-wasm';\n" +
+    "import unused from 'cipherlet/bytes/aes';\nexport var answer = 42;\n");
   assert.deepEqual(retained(unused), [], 'Unused APIs, backends and payloads disappear completely');
   return reports;
 }

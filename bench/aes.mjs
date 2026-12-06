@@ -1,4 +1,4 @@
-// Warm public-API throughput. Prepared keys are retained by crypto-4k; reference
+// Warm public-API throughput. Prepared keys are retained by cipherlet; reference
 // APIs perform their own documented per-message setup. Binary loading is untimed.
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
@@ -72,7 +72,7 @@ for (const size of sizes) {
 }
 assert(results.length, 'No supported benchmark cases selected');
 const report = { engine: process.version, openssl: names.includes('native') ? process.versions.openssl : undefined, cpu: cpus()[0]?.model, samples, sampleMilliseconds: duration, warmupMilliseconds: warmup ?? Math.max(250, duration * 3), keyBits, capacity, pattern, simd: !!contexts.wasm?.simd,
-  references, policy: 'warm public APIs; crypto-4k and StableLib retain keys; awasm clone retains key/IV/AAD; native includes setup and output allocation; caller outputs where supported; complete streaming calls; no workers', results };
+  references, policy: 'warm public APIs; cipherlet and StableLib retain keys; awasm clone retains key/IV/AAD; native includes setup and output allocation; caller outputs where supported; complete streaming calls; no workers', results };
 writeFileSync(resolve(dir, 'benchmark.json'), JSON.stringify(report, null, 2) + '\n');
 for (const ctx of Object.values(contexts)) ctx.destroy();
 if (process.env.BENCH_GATE === '1' && results.some(r => Object.values(r.comparisons).some(c => !c.stable || c.lower95 <= 1))) process.exitCode = 1;

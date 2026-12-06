@@ -1,5 +1,5 @@
 {
-  "name": "crypto-4k",
+  "name": "cipherlet",
   "version": "0.1.0",
   "description": "Small freestanding synchronous WebAssembly ciphers with an ES5 fallback",
   "type": "commonjs",
@@ -234,10 +234,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/wasm4k/crypto-4k.git"
+    "url": "git+https://github.com/wasm4k/cipherlet.git"
   },
-  "homepage": "https://github.com/wasm4k/crypto-4k#readme",
+  "homepage": "https://github.com/wasm4k/cipherlet#readme",
   "bugs": {
-    "url": "https://github.com/wasm4k/crypto-4k/issues"
+    "url": "https://github.com/wasm4k/cipherlet/issues"
   }
 }

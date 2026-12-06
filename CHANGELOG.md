@@ -1,6 +1,6 @@
 # Release notes
 
-`0.1.0` is prepared for the first public release on the `latest` npm tag.
+`cipherlet@0.1.0` is prepared for the first public release on the `latest` npm tag.
 
 The release provides AES-CTR, CBC, GCM, CCM, KW, KWP and XTS;
 ChaCha20/XChaCha20 with Poly1305; and Salsa20/XSalsa20 with XSalsa20 secretbox.

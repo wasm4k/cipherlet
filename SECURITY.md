@@ -6,9 +6,9 @@ cryptographic review. Fixes target the current release; older 0.x versions have
 no separate maintenance commitment.
 
 For a potential vulnerability, use **Report a vulnerability** in the
-[repository's Security tab](https://github.com/wasm4k/crypto-4k/security) when
+[repository's Security tab](https://github.com/wasm4k/cipherlet/security) when
 private reporting is available. If that option is unavailable, open an
-[issue](https://github.com/wasm4k/crypto-4k/issues) requesting a private contact
+[issue](https://github.com/wasm4k/cipherlet/issues) requesting a private contact
 channel, without vulnerability details. Ordinary bugs and documentation issues
 can be reported directly in the issue tracker.
 
