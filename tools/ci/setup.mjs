@@ -30,14 +30,15 @@ const environment = {
 Object.assign(process.env, environment);
 for (const file of ['package.json', 'package-lock.json']) copyFileSync(join(root, file), join(directory, file));
 execFileSync('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: directory, stdio: 'inherit' });
+// Public release downloads avoid the REST API's shared anonymous request limit.
 const archives = [
-  { name: 'binaryen', asset: 'https://api.github.com/repos/WebAssembly/binaryen/releases/assets/201781305',
+  { name: 'binaryen', url: 'https://github.com/WebAssembly/binaryen/releases/download/version_120/binaryen-version_120-x86_64-linux.tar.gz',
     sha256: 'ddb097af51d1bdb17300d986b0de7d97422f1933dedb4c9eda3510e0bf4076cc' },
-  { name: 'wabt', asset: 'https://api.github.com/repos/WebAssembly/wabt/releases/assets/183052465',
+  { name: 'wabt', url: 'https://github.com/WebAssembly/wabt/releases/download/1.0.36/wabt-1.0.36-ubuntu-20.04.tar.gz',
     sha256: '4aa0929db06c2376cc76f6d9e920dbde2ea6f1fd55bbaed6cd65167e9e39ecd3' }
 ];
 const downloads = await Promise.allSettled(archives.map(async archive => {
-  const response = await fetch(archive.asset, { headers: { Accept: 'application/octet-stream' }, signal: AbortSignal.timeout(60000) });
+  const response = await fetch(archive.url, { signal: AbortSignal.timeout(60000) });
   assert(response.ok, archive.name + ' download failed: ' + response.status);
   const bytes = Buffer.from(await response.arrayBuffer());
   assert.equal(createHash('sha256').update(bytes).digest('hex'), archive.sha256, archive.name + ' checksum');
