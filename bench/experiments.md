@@ -175,4 +175,31 @@ AES candidate also passed Node, Chromium and WebKit correctness, 30 seconds of
 differential fuzzing, ES5/package/type checks, fixed-memory/erasure checks and final
 binary audits; its largest module remained 3982 bytes. These checks establish
 correctness, not performance. Experimental sources, patches and raw measurements
-remain in scratch; production sources and dispatch are unchanged.
+remain in scratch; that round left production sources and dispatch unchanged.
+
+Follow-up profiling retained a signed `Int32Array` view inside the handwritten
+AES integer core. In the tested WebKit build, two fixed runs of 8768 GCM
+operations on empty messages caused 3105 and 1504 AES overflow exits, plus
+GHASH exits, with the original unsigned view. The signed view eliminated these
+core exits in both runs. It also eliminated repeated exits in the deferred CTR
+cache variants. Node 22 generated identical optimized AES instructions for
+both views. This change addresses reproducible JIT instability; host activity
+still prevents a throughput claim. Runtime allocation checks now include signed
+views, and the bulk counter-carry checks also exercise JavaScript.
+
+Execution counts and native-code inspection narrowed the remaining experiments:
+
+| Observation | Implication |
+| --- | --- |
+| Reusable SIMD masks reduce Node/V8's static CTR round-loop instructions from 315 to 278 and inverse AES from 424 to 378, with four extra native stack operands in each loop. WebKit already lowers the original inverse permutations to single byte shuffles. | Continue separate forward/inverse trials; instruction counts do not imply a portable throughput gain. Native register spills are distinct from forbidden Wasm linear-memory stack accesses. |
+| Baseline and inverse-mask XTS use identical export calls and batch sizes. CBC and XTS also execute the same number of changed inverse permutations at 1 MiB. Fresh V8 traces show no wrapper deoptimization. | Extra calls do not explain the earlier XTS slowdown. Isolated timing retries did not reproduce it consistently, but host activity still prevents resolution. |
+| Two-round scalar CTR caching removes 7–10% of executed Wasm loads at 1 MiB across AES key sizes, while increasing branch counts. A 16-byte call needs one extra load. | Preserve the candidate for complete-operation comparisons, including small inputs. |
+| ChaCha two-double-round unrolling executes more vector arithmetic after losing the invariant-column cache. Volatile key reloads add memory loads. Advancing the KW wrapping counter saves only six integer operations per wrap in the tested build. | Keep these changes out of production; the counts provide little support for the earlier favorable timing samples. |
+
+Counted public operations were checked against Node ciphertexts. Instrumented
+Wasm binaries were diagnostic artifacts only. Timing retries retained host logs:
+some passed the initial idle gate, then became busy during measurement. They
+remain inconclusive even when paired confidence intervals look favorable.
+The retained signed view passed Node, Chromium and WebKit correctness checks,
+ES5/package/type checks, fixed-memory/erasure checks and differential fuzzing.
+All eleven rebuilt Wasm binaries match the released baseline byte for byte.

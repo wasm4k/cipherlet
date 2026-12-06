@@ -110,17 +110,15 @@ for (const variant of ['js', 'scalar', ...(modules.ctrSimd ? ['simd'] : [])]) {
         c.ctr(iv, input, out); equal(out, native('ctr', key, iv, input), 'SIMD batch edges');
       }
     }
-    if (variant !== 'js') {
-      // Exercise both the scalar cache refresh and SIMD-to-scalar dispatch.
-      // Exact exhaustion, carry past the low word, and narrow counter fields.
-      for (const bits of [8, 31, 32, 33, 64, 128]) for (const low of [0xfffffeff, 0xffffff00, 0xffffff01, 0xfffffff9]) {
-        const iv = bytes(16), input = bytes(4096), out = bytes(4096);
-        new DataView(iv.buffer, iv.byteOffset, iv.byteLength).setUint32(12, low);
-        c.ctr(iv, input, out, bits); equal(out, nativeCTR(key, iv, input, bits), 'bulk counter wrap');
-        const algo = { name: 'AES-CTR', counter: iv, length: bits };
-        const k = await webcrypto.subtle.importKey('raw', key, 'AES-CTR', false, ['encrypt']);
-        equal(out, new Uint8Array(await webcrypto.subtle.encrypt(algo, k, input)), 'SubtleCrypto bulk counter wrap');
-      }
+    // Exercise signed JS words, scalar cache refresh and SIMD-to-scalar dispatch.
+    // Exact exhaustion, carry past the low word, and narrow counter fields.
+    for (const bits of [8, 31, 32, 33, 64, 128]) for (const low of [0xfffffeff, 0xffffff00, 0xffffff01, 0xfffffff9]) {
+      const iv = bytes(16), input = bytes(4096), out = bytes(4096);
+      new DataView(iv.buffer, iv.byteOffset, iv.byteLength).setUint32(12, low);
+      c.ctr(iv, input, out, bits); equal(out, nativeCTR(key, iv, input, bits), 'bulk counter wrap');
+      const algo = { name: 'AES-CTR', counter: iv, length: bits };
+      const k = await webcrypto.subtle.importKey('raw', key, 'AES-CTR', false, ['encrypt']);
+      equal(out, new Uint8Array(await webcrypto.subtle.encrypt(algo, k, input)), 'SubtleCrypto bulk counter wrap');
     }
     for (const ivSize of [1, 8, 12, 16, 31, 65]) {
       for (const tagLength of [32, 64, 96, 104, 112, 120, 128]) {

@@ -80,7 +80,7 @@ exports.aesJS = function (options, xts) {
     }
   }
 
-  var intCore = integerCore({ Uint8Array: Uint8Array, Uint32Array: Uint32Array }, {}, buffer);
+  var intCore = integerCore({ Uint8Array: Uint8Array, Int32Array: Int32Array }, {}, buffer);
   tables();
   return {
     bytes: b, words: u, backend: 'js', simd: false,
@@ -93,11 +93,12 @@ exports.aesJS = function (options, xts) {
 // This is handwritten JavaScript and also runs as ordinary ES5 when asm.js is
 // unavailable. Keep the function intact through bundling: optimizers that drop
 // its directive can disable integer compilation. The heap is fixed at setup.
+// Signed word loads avoid speculative uint32 overflow exits in ordinary JS JITs.
 // ABI: S=0, inverse S=256, TE=512, TD=4608, EK=8704, DK=8944, IV=9184,
 // GHASH accumulator=9200, position-specific GHASH tables=65536.
 function integerCore(stdlib, foreign, buffer) {
   "use asm";
-  var B = new stdlib.Uint8Array(buffer), U = new stdlib.Uint32Array(buffer);
+  var B = new stdlib.Uint8Array(buffer), U = new stdlib.Int32Array(buffer);
   function run(p, n, nr, mode, bits) {
     p = p | 0;
     n = n | 0;

@@ -27,7 +27,8 @@ function windowSubarray(start, end) {
 function tracked(Constructor) {
   return new Proxy(Constructor, {
     construct(target, args) {
-      if (blocked && (target === Uint8Array || target === Uint16Array || target === Uint32Array) && args[0] instanceof ArrayBuffer)
+      if (blocked && (target === Uint8Array || target === Uint16Array || target === Uint32Array ||
+          target === Int32Array) && args[0] instanceof ArrayBuffer)
         return checkWindowView({ buffer: args[0] }, new target(...args));
       allocations++;
       if (target === WebAssembly.Module) moduleCompilations++;
@@ -36,7 +37,8 @@ function tracked(Constructor) {
           (args[0] === modules.ctrSimd || args[0] === modules.inverseSimd || args[0] === modules.forwardSimd || args[0] === chachaModules.chachaSimd || args[0] === salsaModules.salsaSimd)) throw new Error('compiled unsupported SIMD');
       const result = new target(...args);
       if (result instanceof ArrayBuffer) buffers.push(result);
-      if ((target === Uint8Array || target === Uint32Array) && args.length === 1 && args[0] instanceof ArrayBuffer)
+      if ((target === Uint8Array || target === Uint32Array || target === Int32Array) &&
+          args.length === 1 && args[0] instanceof ArrayBuffer)
         fullBufferViews.push(result);
       return result;
     }
@@ -59,6 +61,7 @@ const wasm = {
 };
 const sandbox = vm.createContext({
   Uint8Array: tracked(Uint8Array), Uint16Array: tracked(Uint16Array), Uint32Array: tracked(Uint32Array),
+  Int32Array: tracked(Int32Array),
   ArrayBuffer: tracked(ArrayBuffer), WebAssembly: wasm,
   Promise: function () { throw new Error('Promise in runtime'); }
 });
