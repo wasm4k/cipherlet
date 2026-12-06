@@ -150,3 +150,29 @@ are substantially faster in bulk complete-call workloads. Favorable Node
 ChaCha comparisons include context/output allocation; libsodium's reused-output
 adapter exposes a larger native advantage. These are public API measurements,
 not isolated kernel timings; reports record the adapter policy and native version.
+
+The first post-release round tested thirteen candidates against the unchanged
+0.1.0 sources on x86-64. None was retained. Other host workloads invalidated
+screening timings, and repeated attempts could not obtain the required quiet
+confirmation runs. Favorable ratios below identify experiments to repeat, not
+established gains. The release's WebKit CTR SIMD/scalar diagnostic still included
+slower SIMD samples; it does not justify a dispatch change by itself.
+Raw ChaCha comparisons at 4 KiB, 64 KiB and 1 MiB used both ordinary awasm
+calls and prepared clones in Node, Chromium and WebKit. Host activity and clone
+allocation variance keep these results diagnostic; they do not establish a new
+reference lead or a kernel bottleneck.
+
+| Candidate | Post-release decision |
+| --- | --- |
+| Immediate ShiftRows shuffle instead of the retained reusable mask | Not retained. Adds 124 bytes to each forward SIMD module; diagnostic WebKit calls remain near parity and Chromium calls trend slower. |
+| Reusable MixColumns masks in forward and inverse SIMD AES | Deferred. Saves 220 bytes each in CTR/forward AES and 348 in inverse AES. Chromium screening favors several CTR/GCM/CBC cases by roughly 20%; WebKit mostly measures near parity. A bulk XTS decryption slowdown remains unresolved because isolated confirmation attempts missed the idle gate. Repeat forward and inverse changes separately, including XTS and all key lengths. |
+| Two- or three-round scalar AES loops and incrementing wrapping counters | Not retained. The AES module falls to 2822 or 3386 bytes; wrapping counters save 11 forward/13 inverse bytes. CBC, CCM and KW/KWP screening does not establish a repeatable general throughput gain. |
+| ChaCha scalar batch tails, two-double-round SIMD unrolling, interleaved quarter rounds and volatile key reloads | Not retained. Interleaving compiles to identical Wasm. Other variants fit at 3311–3913 bytes but show parity, regression signals or noisy results across raw and authenticated public calls. Removing the invariant-column cache to accommodate wider unrolling does not establish a better implementation. |
+| Two-round CTR caching in scalar Wasm and handwritten JS | Deferred. Cache first/second-round terms while the high 120 counter bits stay fixed, refreshing at byte carries. The Wasm candidate saves 250 bytes and trends faster in both browsers. Nested and flat JS loops pass correctness, but WebKit bulk/warmup behavior varies substantially; isolated longer-warmup results are insufficient for retention. Recheck small calls, counter boundaries, GCM/CCM and all key lengths before accepting either path. |
+
+All fitting candidates passed their applicable Node correctness checks. A combined
+AES candidate also passed Node, Chromium and WebKit correctness, 30 seconds of
+differential fuzzing, ES5/package/type checks, fixed-memory/erasure checks and final
+binary audits; its largest module remained 3982 bytes. These checks establish
+correctness, not performance. Experimental sources, patches and raw measurements
+remain in scratch; production sources and dispatch are unchanged.
