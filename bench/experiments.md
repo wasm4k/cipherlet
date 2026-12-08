@@ -216,7 +216,7 @@ provisional, including runs previously described as explicitly pinned.
 | Candidate | Follow-up decision |
 | --- | --- |
 | Forward SIMD masks | Deferred. Isolated Node GCM cases pass the load and spread checks with 17–20% gains. Complete CTR/XTS and browser confirmation runs still encounter host interference. |
-| Inverse SIMD masks | Deferred pending the remaining controls. Two native Windows Node 22 repeats with verified affinity and quiet measurement windows improve AES-256 CBC decryption by 24–26% and XTS by about 23% at 4 KiB and 1 MiB. Applicable AES-128/192 cases improve 21–24% in one quiet run, except 4 KiB AES-128 CBC, which encounters host activity. Chromium screening also improves; WebKit diagnostics remain near parity. Small-call and browser confirmation remain incomplete. |
+| Inverse SIMD masks | Deferred pending the remaining controls. Two native Windows Node 22 repeats with verified affinity and quiet measurement windows improve AES-256 CBC decryption by 24–26% and XTS by about 23% at 4 KiB and 1 MiB. Applicable AES-128/192 cases improve 21–24%; a separate quiet retry confirms about 24% for 4 KiB AES-128 CBC. Quiet small-call controls stay close to parity below SIMD dispatch and improve near its cutoff. Some small-call repeats still encounter host activity. Chromium screening improves; WebKit diagnostics remain near parity, with browser confirmation incomplete. |
 | Scalar two-round CTR cache | Deferred. Some isolated Chromium/WebKit bulk cases pass the load and spread checks with 7–10% gains. The 16-byte AES-256 control and remaining key-length comparisons remain inconclusive. |
 
 The combined candidate passes Node, Chromium and WebKit correctness, fixed-memory
@@ -253,3 +253,22 @@ each run. Accepted measurement windows keep total CPU activity at most 25% and
 the sibling at most 20%; loaded cases remain diagnostic. This confirms the
 inverse-mask gain in Node without establishing browser portability. Later
 retries encounter host activity, so production sources remain unchanged.
+
+GHASH setup experiments are preserved at `5813ff9` on
+`experiments/ghash-key-setup`, based on `ee90f95`. They change table generation
+within the existing scalar module; the hashing function, other modules and
+memory limits remain unchanged.
+
+| Candidate | Setup investigation |
+| --- | --- |
+| Keep each GHASH basis value in locals and shift in the table's stored byte order | Deferred. Locals remove 7904 executed Wasm loads per key and reduce the module from 1326 to 1318 bytes. Avoiding repeated byte swaps reduces it further to 1043 bytes; optimized V8 key-setup code falls from 1280 to 836 bytes. The hashing function is identical. Complete create/encrypt/destroy samples become busy and noisy; a retry misses the idle gate. No lifecycle or bulk-throughput gain is established. |
+| Generate basis entries first, then fill adjacent table ranges | Deferred. The first build is 1883 bytes; keeping both setup loops compact reduces it to 1092 bytes. Both produce identical tables and pass the AES suite. Lifecycle attempts miss the idle gate, so adjacent stores do not yet justify this alternative. |
+
+All four variants pass final binary audits and match complete baseline tables
+for every individual key bit, zero/all-one keys and 256 random keys. The
+1043-byte candidate passes 13,568 Node/SubtleCrypto AES comparisons, both browser
+correctness suites, fixed-memory/erasure checks, ES5/package/CSP checks and all
+three TypeScript modes. Separate native Node profiles attribute about 15% of
+sampled create/encrypt/destroy time to GHASH setup; instantiation, allocation,
+erasure and garbage collection account for much more. Profiling does not
+establish a speed gain. Production Wasm remains unchanged.
