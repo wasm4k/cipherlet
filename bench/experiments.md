@@ -224,3 +224,22 @@ reproduces all eleven tested binaries exactly. Total Wasm falls from 36,780 to
 attempts never met the existing idle limits. Small-call controls, combined
 performance and fresh reference comparisons therefore remain unqualified;
 these trials establish no repeatable production gain or new reference lead.
+
+Four follow-on experiments used `3885b18` as their baseline. The three source
+changes are preserved at `2d8840f` on `experiments/aes-wasm-follow-on`;
+none is adopted on `main`.
+
+| Candidate | Follow-on decision |
+| --- | --- |
+| Complete inverse SIMD XTS whitening | Deferred. Fusing input whitening removes the separate scalar pass and fits in 3889 bytes. Wasm export calls for 1 MiB fall from 41 to 21, with about 18% fewer Wasm loads and 78% fewer stores. Public-operation screening suggests roughly 4–8% gains in Node, 4–5% in Chromium and near parity in WebKit, but quiet confirmation runs for all affected operations remain missing. Keep the shared CBC controls in any repeat. |
+| SIMD CTR counter-bitplane cache | Not retained. The module grows from 2742 to 2844 bytes. A fully quiet Node comparison improves CTR/GCM only about 1–2%; Chromium screening is near parity. Fewer executed vector operations come with more integer work and native stack operands. The measured benefit does not justify the added state and code. |
+| AES key-schedule position counter | Deferred. A compact build removes integer division and grows AES from 3864 to 3870 bytes, while keeping V8's instruction count close to the original. Small-call controls that reuse expanded keys show no repeatable gain; they do not measure key expansion. Create/operate/destroy comparisons with prepared modules remain necessary. |
+| Boolean S-box assignment scheduling | Closed. Reordering independent assignments passes all 256 symbolic input checks, but the compiler emits byte-identical binaries. It provides no implementation change to retain. |
+
+The combined checkpoint passes Node, Chromium and WebKit correctness,
+fixed-memory/erasure checks, differential fuzzing, ES5/package/CSP checks and all
+three TypeScript resolution modes. A fresh rebuild passes another 43,188 fuzz
+checks and all binary audits: eleven modules total 36,273
+bytes, with the largest at 3982 bytes. Renewed scheduling attempts still encounter
+host interference. These results validate the experimental implementation;
+they do not establish combined throughput or a new reference-library lead.
