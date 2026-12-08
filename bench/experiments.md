@@ -207,13 +207,16 @@ All eleven rebuilt Wasm binaries match the released baseline byte for byte.
 The subsequent Wasm trials use `86a427f` as their baseline. The three candidate
 changes are preserved at `3885b18` on `experiments/aes-wasm-masks-and-ctr-cache`;
 none is adopted on `main`. On the tested Linux host, child processes could reset
-CPU affinity. Later comparisons explicitly pinned and checked the benchmark
-process tree. Earlier timings remain diagnostic.
+CPU affinity. Later comparisons set and rechecked affinity throughout the
+benchmark process tree. A subsequent busy-loop probe found that this Linux host
+could report the requested mask without executing on the selected CPU. Those
+checks do not establish CPU placement; core-specific load qualification remains
+provisional, including runs previously described as explicitly pinned.
 
 | Candidate | Follow-up decision |
 | --- | --- |
 | Forward SIMD masks | Deferred. Isolated Node GCM cases pass the load and spread checks with 17–20% gains. Complete CTR/XTS and browser confirmation runs still encounter host interference. |
-| Inverse SIMD masks | Deferred. One entirely quiet, explicitly pinned Node run improves AES-256 CBC/XTS decryption by 23–25% at 4 KiB and 1 MiB. Later repeats lack complete load qualification. The earlier XTS slowdown does not recur in those repeats; WebKit diagnostics remain near parity. |
+| Inverse SIMD masks | Deferred pending the remaining controls. Two native Windows Node 22 repeats with verified affinity and quiet measurement windows improve AES-256 CBC decryption by 24–26% and XTS by about 23% at 4 KiB and 1 MiB. Applicable AES-128/192 cases improve 21–24% in one quiet run, except 4 KiB AES-128 CBC, which encounters host activity. Chromium screening also improves; WebKit diagnostics remain near parity. Small-call and browser confirmation remain incomplete. |
 | Scalar two-round CTR cache | Deferred. Some isolated Chromium/WebKit bulk cases pass the load and spread checks with 7–10% gains. The 16-byte AES-256 control and remaining key-length comparisons remain inconclusive. |
 
 The combined candidate passes Node, Chromium and WebKit correctness, fixed-memory
@@ -233,7 +236,7 @@ none is adopted on `main`.
 | --- | --- |
 | Complete inverse SIMD XTS whitening | Deferred. Fusing input whitening removes the separate scalar pass and fits in 3889 bytes. Wasm export calls for 1 MiB fall from 41 to 21, with about 18% fewer Wasm loads and 78% fewer stores. Public-operation screening suggests roughly 4–8% gains in Node, 4–5% in Chromium and near parity in WebKit, but quiet confirmation runs for all affected operations remain missing. Keep the shared CBC controls in any repeat. |
 | SIMD CTR counter-bitplane cache | Not retained. The module grows from 2742 to 2844 bytes. A fully quiet Node comparison improves CTR/GCM only about 1–2%; Chromium screening is near parity. Fewer executed vector operations come with more integer work and native stack operands. The measured benefit does not justify the added state and code. |
-| AES key-schedule position counter | Deferred. A compact build removes integer division and grows AES from 3864 to 3870 bytes, while keeping V8's instruction count close to the original. Small-call controls that reuse expanded keys show no repeatable gain; they do not measure key expansion. Create/operate/destroy comparisons with prepared modules remain necessary. |
+| AES key-schedule position counter | Deferred. A compact build removes integer division and grows AES from 3864 to 3870 bytes, while keeping V8's instruction count close to the original. Small-call controls that reuse expanded keys show no repeatable gain; they do not measure key expansion. Native create/operate/destroy comparisons with prepared modules are noisy under host interference and establish no gain. |
 | Boolean S-box assignment scheduling | Closed. Reordering independent assignments passes all 256 symbolic input checks, but the compiler emits byte-identical binaries. It provides no implementation change to retain. |
 
 The combined checkpoint passes Node, Chromium and WebKit correctness,
@@ -243,3 +246,10 @@ checks and all binary audits: eleven modules total 36,273
 bytes, with the largest at 3982 bytes. Renewed scheduling attempts still encounter
 host interference. These results validate the experimental implementation;
 they do not establish combined throughput or a new reference-library lead.
+
+The native Windows retry uses the same Node version and Wasm binaries. A busy-loop
+probe saturates the requested CPU, and Windows affinity remains checked during
+each run. Accepted measurement windows keep total CPU activity at most 25% and
+the sibling at most 20%; loaded cases remain diagnostic. This confirms the
+inverse-mask gain in Node without establishing browser portability. Later
+retries encounter host activity, so production sources remain unchanged.

@@ -95,6 +95,10 @@ current machine. It records load before and during the command
 without changing other workloads. These polls do not replace timing stability
 gates or guarantee an idle VM host. Keep busy-host diagnostics separate from
 qualifying runs even when their paired timing spreads pass.
+On the tested Linux host, affinity setters and getters reported the requested
+mask while a busy-loop probe did not follow it. Verify actual CPU placement
+before relying on sibling-load qualification; checking affinity masks alone
+is insufficient on that host.
 
 For implementation research, inspect [RustCrypto's fixsliced AES and compact
 variant](https://docs.rs/aes/latest/src/aes/lib.rs.html),
