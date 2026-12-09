@@ -79,7 +79,10 @@ timed through authentication/padding completion before the result is consumed.
 StableLib 2.0.1 GCM needs its reused destination tag cleared; that cost is timed.
 Measure isolated pairs in fresh processes before accepting performance claims;
 allocating references can disturb later measurements through garbage collection.
-Use the sampling, fixed-capacity, and noise rules in the main README.
+For AES, the Node and browser runners both accept `BENCH_WARMUP_MS` per
+implementation and record the duration in the report. The default is the larger
+of 250 ms and three sample durations. See the [development guide](../DEVELOPMENT.md)
+for the sampling, capacity and noise limits.
 
 On Linux, an optional idle gate schedules one pinned command:
 

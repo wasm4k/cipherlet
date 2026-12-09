@@ -4,8 +4,8 @@ Compare complete public operations against the previous implementation with
 fixed capacity, random fixtures and adjacent alternating samples. Require
 repeatable stable gains before keeping a module split or SIMD variant. Raw
 samples and experimental sources belong in scratch; these notes record decisions.
-See the [final AES decisions](#final-decisions-for-the-aes-checkpoints) for
-the outcome of the later CTR, SIMD and GHASH trials.
+See the [AES checkpoint decisions](#final-decisions-for-the-aes-checkpoints)
+and the [follow-up experiments](#aes-follow-up-experiments) for the later trials.
 
 | Candidate | Outcome |
 | --- | --- |
@@ -299,3 +299,35 @@ binary, memory and erasure audits, Node/SubtleCrypto and browser suites,
 differential fuzzing, and the installed-package, CSP and TypeScript checks.
 The reference comparisons verify output against Node; loaded runs do not
 establish a new lead over noble-ciphers or awasm-noble.
+
+### AES follow-up experiments
+
+Each candidate was compared separately with `b7d8b15`. The six runtime
+prototypes are preserved on `experiments/aes-post-pass-candidates` at `7a41759`. Measurements
+use 15 adjacent, alternating pairs in native Node, Chromium and WebKit. The
+timing figures below passed the placement, host-load and spread checks.
+
+| Candidate | Decision and evidence |
+| --- | --- |
+| Group scalar CTR at the next counter-byte carry or narrower field wrap | Keep for size and short calls. Computing the fixed round terms once per group reduces `ctr.wasm` from 2974 to 2544 bytes. Repeated 16-byte AES-256 calls improved in Node and WebKit; 4 KiB was close to parity. One quiet Chromium run at 1 MiB with AES-128 was 11% slower (0.89×, 95% interval 0.88–0.96×). Retries did not meet the load and spread limits, so that bulk regression remains a risk. |
+| Create only reachable output views | Keep. At capacity 64, setup removes 13 unused 4 KiB views per AES context and 15 per ChaCha or Salsa context. These views shared a buffer; the number of memory pages is unchanged. |
+| Keep the forward tweak key active after XTS decryption | Keep. Three consecutive AES-256-XTS decryptions copied 480 bytes of schedule per call before; now they copy 240, 0 and 0. Repeated 16-byte decryptions improved 7.7–8.9% in Node and 2.8–4.3% in WebKit. At 512 bytes the difference was small. |
+| Skip the external CBC overlap copy when the plaintext fits one window | Keep. A destination one byte ahead no longer requires moving 53,248 input bytes before encryption. At 53,249 bytes the copy still protects unread plaintext. The 4 KiB timings did not establish a throughput gain. |
+| Split SIMD CTR calls around a counter wrap | Reject. For 4 KiB with an 8-bit field starting at 0x80, splitting improved throughput to 1.97× in Node and 2.28× in Chromium, but reduced it to 0.82× and 0.83× in two WebKit runs. Keep the scalar fallback for crossing chunks. |
+| Cache the JavaScript GHASH basis in locals | Reject. All 386 complete tables matched Wasm and indexed table reads in the source fell from 31,616 to 15,808 per key. Isolated table generation was 27% faster in one Chromium run, but creating a context, encrypting 16 bytes and destroying it did not show a repeatable gain. The bulk hashing loop is unchanged. |
+
+The benchmark correction is retained: bootstrap resampling now uses the full
+random word. With power-of-two pair counts the previous low-bit index could
+return the same median on every resample. Regression tests cover 16, 32 and 64
+pairs. Rechecking the eight qualifying comparisons from the previous pass did
+not change any decision at 1.0× or 1.2×. The browser AES runner now honors and
+records the same warmup override as Node.
+
+The retained build totals 35,029 Wasm bytes across eleven modules. Ten binaries
+are unchanged, and the largest remains 3982 bytes. Both build configurations
+passed the binary audit. Node, SubtleCrypto, Chromium and WebKit correctness
+checks passed, as did 42,762 differential fuzz checks and the installed-package,
+CSP, tree-shaking and TypeScript checks. At 4 KiB, all 18 CTR/CBC/GCM
+encryption pairs against noble-ciphers 2.4.0 (JS) and awasm-noble 0.1.4 (Wasm)
+verified the expected output. None met the load and spread limits for a
+reference-library speed claim.
