@@ -11,6 +11,8 @@ import { selectComparisons } from './measure.mjs';
 import { fixture, supports } from './cases.mjs';
 import { referenceEntries, referenceMetadata } from './references.mjs';
 const dir = process.env.CRYPTO4K_BUILD_DIR;
+const duration = Number(process.env.BENCH_MS || 100);
+const warmup = process.env.BENCH_WARMUP_MS === undefined ? Math.max(250, duration * 3) : Number(process.env.BENCH_WARMUP_MS);
 const keyBits = Number(process.env.BENCH_KEY_BITS || 256);
 const comparisons = selectComparisons(process.env.BENCH_COMPARE?.split(','));
 const names = [...new Set(comparisons.flatMap(c => [c.baseline, c.candidate]))];
@@ -68,7 +70,7 @@ try {
   const page = await browser.newPage();
   page.on('console', message => console.log(message.text()));
   await page.goto('http://127.0.0.1:' + server.address().port);
-  const report = await page.evaluate(({ binaries, duration, samples, sizes, modes, directions, comparisons, names, vectors, keyBits, capacity, pattern, references, libraryNames }) => {
+  const report = await page.evaluate(({ binaries, duration, warmup, samples, sizes, modes, directions, comparisons, names, vectors, keyBits, capacity, pattern, references, libraryNames }) => {
     capacity = capacity || Math.max(...sizes);
     if (capacity < Math.max(...sizes)) throw new Error('BENCH_CAPACITY must cover every input');
     const modules = Object.fromEntries(Object.entries(binaries).map(([k, v]) => [k, new Uint8Array(v)]));
@@ -92,7 +94,7 @@ try {
           const source = direction === 'encrypt' ? input : ciphertext, expected = direction === 'encrypt' ? ciphertext : input;
           const runs = activeNames.map(name => makeRun(name, contexts, libraries, { mode, direction, key, iv, aad, source, expected }));
           for (const run of runs) verifyRun(run, expected);
-          const measurement = cipherletBench.measureRuns(runs, { samples, duration, comparisons: active }), stats = measurement.comparisons;
+          const measurement = cipherletBench.measureRuns(runs, { samples, duration, warmup, comparisons: active }), stats = measurement.comparisons;
           for (const run of runs) { verifyRun(run, expected); run.dispose?.(); }
           const row = { size, mode, direction, ...measurement };
           const summary = Object.entries(stats).map(([name, c]) => `${name} ${c.median.toFixed(2)}x (95% lower ${c.lower95.toFixed(2)}x, ${c.stable ? 'stable' : 'noisy'})`).join('; ');
@@ -101,9 +103,9 @@ try {
       }
     }
     for (const ctx of Object.values(contexts)) ctx.destroy();
-    return { engine: navigator.userAgent, samples, sampleMilliseconds: duration, keyBits, capacity, pattern, references, simd: !!contexts.wasm?.simd,
+    return { engine: navigator.userAgent, samples, sampleMilliseconds: duration, warmupMilliseconds: warmup, keyBits, capacity, pattern, references, simd: !!contexts.wasm?.simd,
       policy: 'warm public APIs; cipherlet and StableLib retain keys; awasm clone retains key/IV/AAD; caller outputs where supported; complete streaming calls; no workers', results: rows };
-  }, { binaries: modules, keyBits, capacity: Number(process.env.BENCH_CAPACITY || 0), duration: Number(process.env.BENCH_MS || 100), samples: Number(process.env.BENCH_SAMPLES || 15), sizes, modes, directions: (process.env.BENCH_DIRECTIONS || 'encrypt,decrypt').split(','), comparisons, names, vectors, pattern, references, libraryNames: Object.keys(grouped) });
+  }, { binaries: modules, keyBits, capacity: Number(process.env.BENCH_CAPACITY || 0), duration, warmup, samples: Number(process.env.BENCH_SAMPLES || 15), sizes, modes, directions: (process.env.BENCH_DIRECTIONS || 'encrypt,decrypt').split(','), comparisons, names, vectors, pattern, references, libraryNames: Object.keys(grouped) });
   assert(report.results.length, 'No supported benchmark cases selected');
   writeFileSync(resolve(dir, 'browser-benchmark.json'), JSON.stringify(report, null, 2) + '\n');
   if (process.env.BENCH_GATE === '1' && report.results.some(r => Object.values(r.comparisons).some(c => !c.stable || c.lower95 <= 1))) process.exitCode = 1;

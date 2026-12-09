@@ -27,6 +27,7 @@ function run(name, command, args, extra = {}) {
 }
 run('Build and structural audit', process.env.PYTHON || 'python3', ['tools/build.py', '--features=simd128']);
 run('Publication guards (simulated npm)', process.execPath, ['test/ci.mjs']);
+run('Paired benchmark intervals', process.execPath, ['test/measure.mjs']);
 for (const name of full ? ['aes', 'chacha', 'salsa', 'aes-modes', 'runtime'] : ['aes', 'runtime']) {
   run('Correctness: ' + name, process.execPath, ['test/' + name + '.mjs']);
 }

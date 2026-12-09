@@ -21,6 +21,27 @@ export function selectComparisons(include) {
   return include ? all.filter(c => include.includes(c.name)) : all.slice(0, 3);
 }
 
+const sorted = values => values.slice().sort((a, b) => a - b);
+const quantile = (values, p) => values[Math.floor((values.length - 1) * p)];
+const median = values => quantile(sorted(values), 0.5);
+
+export function bootstrapMedianInterval(ratios) {
+  const boot = [];
+  let seed = 0x7351;
+  for (let trial = 0; trial < 2048; trial++) {
+    const sample = [];
+    for (let i = 0; i < ratios.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      // Its low bits cycle; at power-of-two lengths modulo never repeats an
+      // index within a resample. Scale the full 32-bit word instead.
+      sample.push(ratios[Math.floor((seed / 4294967296) * ratios.length)]);
+    }
+    boot.push(median(sample));
+  }
+  boot.sort((a, b) => a - b);
+  return [quantile(boot, 0.025), quantile(boot, 0.975)];
+}
+
 export function measureRuns(runs, options) {
   const { samples, duration } = options;
   const warmup = options.warmup === undefined ? Math.max(250, duration * 3) : options.warmup;
@@ -42,9 +63,6 @@ export function measureRuns(runs, options) {
     } while (elapsed < milliseconds);
     return elapsed * 1e6 / count;
   }
-  const sorted = a => a.slice().sort((a, b) => a - b);
-  const quantile = (a, p) => a[Math.floor((a.length - 1) * p)];
-  const median = a => quantile(sorted(a), 0.5);
   function spread(a) {
     const s = sorted(a);
     return (quantile(s, 0.75) - quantile(s, 0.25)) / quantile(s, 0.5);
@@ -63,20 +81,10 @@ export function measureRuns(runs, options) {
   const stats = {};
   for (const c of comparisons) {
     const ratios = c.baselineSamples.map((value, i) => value / c.candidateSamples[i]);
-    // Bootstrap the median of paired speed ratios, with a reproducible seed.
-    const boot = []; let seed = 0x7351;
-    for (let trial = 0; trial < 2048; trial++) {
-      const sample = [];
-      for (let i = 0; i < ratios.length; i++) {
-        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-        sample.push(ratios[seed % ratios.length]);
-      }
-      boot.push(median(sample));
-    }
-    boot.sort((a, b) => a - b);
+    const [lower95, upper95] = bootstrapMedianInterval(ratios);
     const relativeIqr = spread(ratios), baselineIqr = spread(c.baselineSamples), candidateIqr = spread(c.candidateSamples);
     stats[c.name] = {
-      median: median(ratios), lower95: quantile(boot, 0.025), upper95: quantile(boot, 0.975),
+      median: median(ratios), lower95, upper95,
       relativeIqr, baselineIqr, candidateIqr,
       stable: samples >= 9 && relativeIqr <= 0.10 && baselineIqr <= 0.15 && candidateIqr <= 0.15,
       baselineSamples: c.baselineSamples, candidateSamples: c.candidateSamples

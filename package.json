@@ -163,7 +163,7 @@
     "build": "python3 tools/build.py --features=simd128",
     "package": "node tools/package.mjs",
     "prepack": "node tools/package.mjs --check-staged",
-    "test": "node test/aes.mjs && node test/chacha.mjs && node test/salsa.mjs && node test/aes-modes.mjs && node test/runtime.mjs",
+    "test": "node test/measure.mjs && node test/aes.mjs && node test/chacha.mjs && node test/salsa.mjs && node test/aes-modes.mjs && node test/runtime.mjs",
     "test:package": "node test/package.mjs",
     "test:fuzz": "node test/fuzz.mjs",
     "ci:quick": "node tools/ci/run.mjs quick",
