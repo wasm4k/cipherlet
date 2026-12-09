@@ -6,7 +6,8 @@ module.exports = function (b, w, capacity, DATA, size) {
   var buffer = b.buffer, chunks = [], i;
   var limit = Math.min(size + 16, buffer.byteLength - DATA);
   var span = Math.min(size, capacity), payload = new Uint8Array(buffer, DATA, span);
-  for (i = 0; i + 4096 <= size; i += 4096) chunks.push(new Uint8Array(buffer, DATA + i, 4096));
+  // At span or above, copy() uses payload instead of the chunk views.
+  for (i = 0; i + 4096 < span; i += 4096) chunks.push(new Uint8Array(buffer, DATA + i, 4096));
   function load(input, pos, n) {
     if (pos === 0 && input.length <= limit) { b.set(input, DATA); return; }
     // A temporary view shares the caller's buffer and enables the native bulk copy.
