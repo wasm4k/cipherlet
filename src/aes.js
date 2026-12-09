@@ -140,7 +140,9 @@ function createAES(key, options) {
      */
     cbcEncrypt: function (iv, input, output) {
       var n = input.length, pad = 16 - n % 16, total = n + pad, pos, take, bytes, i;
-      ready(n, output, total); iv16(iv); input = io.source(input, output, n);
+      ready(n, output, total); iv16(iv);
+      // Once all plaintext is in the first window, padding cannot overwrite unread input.
+      if (n > windowSize) input = io.source(input, output, n);
       for (pos = 0; pos < total; pos += take) {
         take = Math.min(windowSize, total - pos); bytes = Math.min(take, n - pos);
         if (bytes > 0) io.load(input, pos, bytes);
