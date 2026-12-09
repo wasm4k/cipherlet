@@ -38,7 +38,8 @@ export function makeChaChaRun(name, contexts, libraries, args) {
   } else if (name === 'native') {
     fn = () => libraries.native(args);
   } else if (name === 'sodium') {
-    fn = () => libraries.sodium(args, output);
+    const operation = mode === 'xor' ? 0 : direction === 'encrypt' ? 1 : 2;
+    fn = () => libraries.sodium(operation, key, iv, source, output, aad);
   } else throw new Error('Unknown ChaCha benchmark backend: ' + name);
   return { name, fn, output, dispose };
 }

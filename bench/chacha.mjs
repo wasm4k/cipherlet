@@ -111,8 +111,7 @@ if (!browserMode) {
   };
   if (sodium) {
     const id = ['chacha', 'xchacha', 'salsa', 'xsalsa'].indexOf(algorithm);
-    libraries.sodium = ({ mode, direction, key, iv, aad, source }, output) =>
-      sodium.run(id, mode === 'xor' ? 0 : direction === 'encrypt' ? 1 : 2, key, iv, source, output, aad);
+    libraries.sodium = sodium.run.bind(sodium, id);
   }
   ({ results, selectedSimd } = runChaCha(libraries, modules, candidateModules, vectors, options)); engine = process.version;
 } else {
