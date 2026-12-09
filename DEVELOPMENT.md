@@ -59,6 +59,17 @@ runtime source hash or Wasm hashes no longer match. `SHA256SUMS` accompanies the
 artifact. The report includes medians, paired confidence intervals, noise status,
 reference versions and the CI run link; raw samples remain separate CI artifacts.
 
+[Current performance](docs/performance.md) is the tracked snapshot of public
+operations against external libraries and native APIs. CI and packaging check
+its fingerprint of runtime, build and benchmark inputs. When it goes stale,
+run `node tools/performance-doc.mjs --reset`: this clears the old results and
+marks the snapshot **not measured**. Documentation-only changes need no reset.
+Replace the snapshot with measurements of that implementation; Git keeps the
+history. Keep compiler settings, measured binaries, engine, API and reference
+versions identifiable. Remeasure if any of those change, even if the sources
+are identical. See the [benchmark guide](bench/README.md#refreshing-the-performance-page)
+for the comparisons and reporting rules.
+
 For the first publication, select `token` and set the `npm` environment's
 `NPM_TOKEN` to a publishing token owned by `myfreeer`; CI verifies that account.
 For later releases, configure npm's [trusted publisher](https://docs.npmjs.com/trusted-publishers/)

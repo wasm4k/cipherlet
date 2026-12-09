@@ -153,6 +153,7 @@
     "wasm/*.wasm",
     "README.md",
     "docs/usage.md",
+    "docs/performance.md",
     "CHANGELOG.md",
     "SECURITY.md",
     "LICENSE",

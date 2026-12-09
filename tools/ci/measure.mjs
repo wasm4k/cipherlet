@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpus } from 'node:os';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runtimeSources } from '../runtime-sources.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 assert(process.env.CRYPTO4K_BUILD_DIR, 'Set CRYPTO4K_BUILD_DIR');
@@ -15,10 +16,7 @@ assert(['quick', 'full', '--check'].includes(mode), 'Use quick, full or --check'
 const metadata = JSON.parse(readFileSync(join(root, 'package.json')));
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const source = createHash('sha256');
-for (const folder of ['src', 'wasm']) for (const file of readdirSync(join(root, folder)).sort()) {
-  if (!/\.(?:js|c|h)$/.test(file)) continue;
-  source.update(folder + '/' + file + '\0').update(readFileSync(join(root, folder, file)));
-}
+for (const name of runtimeSources(root)) source.update(name + '\0').update(readFileSync(join(root, name)));
 source.update(readFileSync(join(root, 'tools/runtime-esm.mjs')));
 const sourceHash = source.digest('hex');
 const audit = JSON.parse(readFileSync(join(build, 'sizes.json')));

@@ -4,6 +4,29 @@ Run `bench/aes.mjs` in Node or `bench/browser.mjs` in Chromium. Keep optional
 references untracked and build output and reports on a RAM disk.
 No benchmark dependency is part of the library runtime.
 
+### Refreshing the performance page
+
+The [tracked performance page](../docs/performance.md) covers external baselines
+only. Run one `BENCH_COMPARE` pair per process: `jsVsNoble`, `wasmVsAwasm`,
+`jsVsNative` or `wasmVsNative`. Use `jsVsSodium` and `wasmVsSodium` for
+XChaCha and Salsa-family native calls. CCM/XTS have no matching noble/awasm
+public API. Use `aes.mjs` for CTR/CBC/GCM, `extra.mjs` for CCM/XTS/KW/KWP,
+and `chacha.mjs` for the stream families. For example, from the repository root:
+
+```sh
+BENCH_MODES=gcm BENCH_DIRECTIONS=encrypt BENCH_SIZES=4096 BENCH_CAPACITY=65536 \
+  BENCH_KEY_BITS=256 BENCH_SAMPLES=15 BENCH_MS=65 BENCH_WARMUP_MS=550 \
+  BENCH_COMPARE=wasmVsNative node bench/aes.mjs
+```
+
+Repeat in independent processes and apply the host-load, sample-spread and
+confidence checks. Record the measured revision, date, build, engine, reference
+versions and key/output lifetimes. Report the median of paired baseline
+time divided by cipherlet time with its 95% interval. Identify any result that
+does not qualify as **inconclusive**, an unrun case as **not measured**, and
+a missing baseline as **unavailable**. Replace old rows; keep raw pairs in
+scratch. Short release CI timings remain in the release report.
+
 Browser benchmarks and `test/browser.mjs` also accept
 `BROWSER_ENGINE=firefox` or `webkit`, with `BROWSER_EXECUTABLE` pointing to the
 matching Playwright-compatible executable. Chromium remains the default.

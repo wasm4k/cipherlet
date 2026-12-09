@@ -18,6 +18,7 @@ assert(options.every(option => ['--from-build', '--with-measurements'].includes(
 assert(process.env.CRYPTO4K_BUILD_DIR && process.env.ACORN, 'Set CRYPTO4K_BUILD_DIR and the external build tool paths');
 const build = resolve(process.env.CRYPTO4K_BUILD_DIR);
 assert(build !== root && !build.startsWith(root + '/'), 'Package output must be outside the source tree');
+execFileSync(process.execPath, ['tools/performance-doc.mjs', '--check'], { cwd: root, stdio: 'inherit' });
 mkdirSync(build, { recursive: true });
 execFileSync(process.env.PYTHON || 'python3', ['tools/build.py', '--features=simd128',
   ...(options.includes('--from-build') ? ['--audit-only'] : [])], { cwd: root, stdio: 'inherit' });
@@ -75,7 +76,7 @@ for (const name of names) {
   write('dist/cjs/bytes/' + name + '.d.ts', comment + 'declare var bytes: Uint8Array;\nexport = bytes;\n');
   write('dist/esm/bytes/' + name + '.d.mts', comment + 'declare var bytes: Uint8Array;\nexport default bytes;\n');
 }
-for (const file of ['README.md', 'docs/usage.md', 'CHANGELOG.md', 'SECURITY.md', 'LICENSE', 'NOTICE']) copy(file);
+for (const file of ['README.md', 'docs/usage.md', 'docs/performance.md', 'CHANGELOG.md', 'SECURITY.md', 'LICENSE', 'NOTICE']) copy(file);
 if (options.includes('--with-measurements')) {
   execFileSync(process.execPath, ['tools/ci/measure.mjs', '--check'], { cwd: root, stdio: 'inherit' });
   copyFileSync(join(build, 'measurements/PERFORMANCE.md'), join(stage, 'PERFORMANCE.md'));
