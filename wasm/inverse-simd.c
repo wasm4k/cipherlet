@@ -9,8 +9,9 @@
 #include <wasm_simd128.h>
 // Eight 16-byte bitplanes for each of at most 15 expanded round keys.
 #define XOR(a,b) wasm_v128_xor(a,b)
-#define ROW1(v) wasm_i8x16_shuffle(v,v,1,2,3,0,5,6,7,4,9,10,11,8,13,14,15,12)
-#define ROW2(v) wasm_i8x16_shuffle(v,v,2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13)
+// A swizzle reuses each MixColumns permutation across rounds and bitplanes.
+#define ROW1(v) wasm_i8x16_swizzle(v, wasm_i8x16_const(1,2,3,0, 5,6,7,4, 9,10,11,8, 13,14,15,12))
+#define ROW2(v) wasm_i8x16_swizzle(v, wasm_i8x16_const(2,3,0,1, 6,7,4,5, 10,11,8,9, 14,15,12,13))
 #define SHIFT(v) wasm_i8x16_shuffle(v,v,0,13,10,7,4,1,14,11,8,5,2,15,12,9,6,3)
 #define SWAP(a,b,s,m) do { \
   v128_t t = wasm_v128_and(XOR(wasm_u32x4_shr(a,s),b),wasm_i8x16_splat(m)); \
