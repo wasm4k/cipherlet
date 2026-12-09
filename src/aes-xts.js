@@ -28,6 +28,7 @@ exports.createAESXTS = function (key, options) {
   b.set(key.subarray(0, half), 8704); core.k(half / 4); dataKey.set(expanded);
   if (core.inverseKey) core.inverseKey(nr);
   if (core.simdKey) core.simdKey(nr);
+  var tweakKeyIsActive = false;
   function clear(p, n) { for (var j = p; j < p + n; j++) b[j] = 0; }
   function move(to, from, n) { for (var j = 0; j < n; j++) b[to + j] = b[from + j]; }
   function block(p, decrypt) {
@@ -49,7 +50,17 @@ exports.createAESXTS = function (key, options) {
     if (dead) throw new Error('destroyed');
     if (n < 16 || n > capacity || output.length < n) throw new Error('XTS length');
     if (tweak.length !== 16) throw new Error('XTS tweak length');
-    b.set(tweak, T); expanded.set(tweakKey); core.r(T, 16, nr, 0, 128); expanded.set(dataKey);
+    b.set(tweak, T);
+    if (!tweakKeyIsActive) {
+      expanded.set(tweakKey);
+      tweakKeyIsActive = true;
+    }
+    core.r(T, 16, nr, 0, 128);
+    // Decryption uses the separate inverse schedule or the prepared bitplanes.
+    if (!decrypt) {
+      expanded.set(dataKey);
+      tweakKeyIsActive = false;
+    }
     input = io.source(input, output, n);
     for (pos = 0; pos < body; pos += take) {
       take = Math.min(io.size, body - pos); io.load(input, pos, take);
