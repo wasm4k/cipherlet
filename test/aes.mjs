@@ -92,8 +92,8 @@ for (const variant of ['js', 'scalar', ...(modules.ctrSimd ? ['simd'] : [])]) {
       }
       equal(input, original, 'input unchanged'); equal(iv, ivCopy, 'IV unchanged');
     }
-    // Cached first-round terms must refresh whenever a higher counter word
-    // changes; narrow counters must preserve every possible prefix width.
+    // Cached round terms must refresh across carries without changing the
+    // fixed prefix when a narrow counter wraps.
     for (let bits = 1; bits <= 128; bits++) {
       const input = bytes(bits === 1 ? 32 : 49), iv = new Uint8Array(16).fill(255), out = bytes(input.length);
       iv[0] = 0xa9;

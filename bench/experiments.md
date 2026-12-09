@@ -4,6 +4,8 @@ Compare complete public operations against the previous implementation with
 fixed capacity, random fixtures and adjacent alternating samples. Require
 repeatable stable gains before keeping a module split or SIMD variant. Raw
 samples and experimental sources belong in scratch; these notes record decisions.
+See the [final AES decisions](#final-decisions-for-the-aes-checkpoints) for
+the outcome of the later CTR, SIMD and GHASH trials.
 
 | Candidate | Outcome |
 | --- | --- |
@@ -204,9 +206,9 @@ The retained signed view passed Node, Chromium and WebKit correctness checks,
 ES5/package/type checks, fixed-memory/erasure checks and differential fuzzing.
 All eleven rebuilt Wasm binaries match the released baseline byte for byte.
 
-The subsequent Wasm trials use `86a427f` as their baseline. The three candidate
+The subsequent Wasm trials used `86a427f` as their baseline. The three candidate
 changes are preserved at `3885b18` on `experiments/aes-wasm-masks-and-ctr-cache`;
-none is adopted on `main`. On the tested Linux host, child processes could reset
+none had been adopted on `main` at that checkpoint. On the tested Linux host, child processes could reset
 CPU affinity. Later comparisons set and rechecked affinity throughout the
 benchmark process tree. A subsequent busy-loop probe found that this Linux host
 could report the requested mask without executing on the selected CPU. Those
@@ -252,7 +254,7 @@ probe saturates the requested CPU, and Windows affinity remains checked during
 each run. Accepted measurement windows keep total CPU activity at most 25% and
 the sibling at most 20%; loaded cases remain diagnostic. This confirms the
 inverse-mask gain in Node without establishing browser portability. Later
-retries encounter host activity, so production sources remain unchanged.
+retries encountered host activity and did not change production sources.
 
 GHASH setup experiments are preserved at `5813ff9` on
 `experiments/ghash-key-setup`, based on `ee90f95`. They change table generation
@@ -271,4 +273,29 @@ correctness suites, fixed-memory/erasure checks, ES5/package/CSP checks and all
 three TypeScript modes. Separate native Node profiles attribute about 15% of
 sampled create/encrypt/destroy time to GHASH setup; instantiation, allocation,
 erasure and garbage collection account for much more. Profiling does not
-establish a speed gain. Production Wasm remains unchanged.
+establish a speed gain. That checkpoint left production Wasm unchanged.
+
+### Final decisions for the AES checkpoints
+
+These decisions supersede the deferrals above. The comparisons use complete
+public calls with the same key, input and capacity on each side. Native Node
+and browser repeats restrict the benchmark process tree to one logical CPU.
+A busy-loop probe checks placement; only stable pairs from quiet measurement
+windows count toward the figures below.
+
+| Change | Decision |
+| --- | --- |
+| Forward and inverse MixColumns masks | Retain in the existing SIMD modules. CTR SIMD and forward XTS each save 220 bytes; inverse AES saves 348. At 4 KiB, AES-256 GCM encryption improved 17% and CBC decryption 23% in Chromium. Native Node repeated the inverse gain, including 22–23% for 1 MiB XTS decryption. WebKit's 4 KiB GCM and CBC results were near parity. |
+| Scalar CTR | Retain the two-round cache. The module falls from 3224 to 2974 bytes. AES-256 CTR at 4 KiB improved 7% in Node and WebKit and 8% in Chromium with SIMD disabled. The cache refreshes when the final counter byte carries; it needs no additional memory. |
+| GHASH key setup | Retain the 1043-byte implementation for size (previously 1326). It computes the basis in the table's byte order and keeps it in locals. The hash loop and its 64 KiB table are unchanged. The other setup variants produce the same table in 1092–1883 bytes, and the lifecycle comparisons do not establish a repeatable setup advantage. |
+| Full inverse XTS whitening | Keep the existing input whitening pass. Fusing it into the masked inverse module costs 423 bytes (3466 to 3889); the measured increment over masks alone was about 1% at 4 KiB and 4% at 1 MiB in Chromium, and 1% at 4 KiB in WebKit. That return does not justify the extra code in the shared CBC/XTS module. |
+| Key-schedule position counter | Keep the smaller AES module. Removing division adds six bytes and does not establish a repeatable improvement in create/encrypt/destroy calls with prepared modules. |
+| JavaScript CTR cache | Keep the existing fallback. The grouped and flat loops (`960b5eb`, `1736a9f`) improved individual quiet bulk cases: WebKit AES-256 GCM decryption at 4 KiB gained 14.5% and 13.2%, respectively. Short-call controls did not settle the tradeoff. Moving the check inside the integer entry (`763e24b`) also passes correctness but adds 427 gzip bytes to the AES-JS consumer bundle. Its fresh complete-call comparisons did not establish a repeatable gain under the load and spread limits. |
+
+Five Wasm binaries match the individually tested changes byte for byte; the
+other six match the starting build. Total Wasm falls from 36,780 to 35,459
+bytes, with the largest module still 3982 bytes. The combined build passes the
+binary, memory and erasure audits, Node/SubtleCrypto and browser suites,
+differential fuzzing, and the installed-package, CSP and TypeScript checks.
+The reference comparisons verify output against Node; loaded runs do not
+establish a new lead over noble-ciphers or awasm-noble.
