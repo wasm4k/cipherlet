@@ -25,7 +25,9 @@ versions and key/output lifetimes. Report the median of paired baseline
 time divided by cipherlet time with its 95% interval. Identify any result that
 does not qualify as **inconclusive**, an unrun case as **not measured**, and
 a missing baseline as **unavailable**. Replace old rows; keep raw pairs in
-scratch. Short release CI timings remain in the release report.
+scratch. Include the `Wasm module set SHA-256:` line printed by
+`node tools/performance-doc.mjs --check "$CRYPTO4K_BUILD_DIR"` for the measured
+build. Short release CI timings remain in the release report.
 
 Browser benchmarks and `test/browser.mjs` also accept
 `BROWSER_ENGINE=firefox` or `webkit`, with `BROWSER_EXECUTABLE` pointing to the

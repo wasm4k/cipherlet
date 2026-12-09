@@ -1,6 +1,6 @@
 # Performance against reference libraries and native APIs
 
-<!-- performance-inputs: b8dec562a43427c8fa004200659c0cdc49b346c932f583a510c91b2626adef42 -->
+<!-- performance-inputs: 11bd0f6be4481abdc875ff41b490e77456a9d5cfc8119c345422e6a49b122694 -->
 
 Measured 2026-12-09 with cipherlet 0.1.0 runtime `a79e395` (libsodium benchmark adapter `9e221be`). Each cell gives the median of paired **baseline time / cipherlet time**, followed by its 95% bootstrap interval. At the same input size, 1.20 means 20% higher throughput for cipherlet; 0.80 means 20% lower.
 
@@ -61,4 +61,6 @@ Host CPU: x86-64 CPU. AES uses 256-bit keys (two for XTS); all contexts have 64 
 
 Node cells show the most recent completed series that verified its output before and after timing. Each series warmed both implementations for 550 ms, then alternated the order of 15 adjacent pairs of at least 65 ms per side. Browsers used 800 ms and 80 ms respectively. A direction qualifies only if repeated with verified CPU placement, at most 25% total activity and 20% on the sibling, ratio IQR at most 10%, each timing IQR at most 15%, and intervals on the same side of 1. A missing measurement is not evidence of equal speed.
 
-Measured Wasm: Clang 19, Binaryen, `simd128`. The SHA-256 of the module set was `b93059ce86d0ccfb302d41adecea7104d9a2c4b92c3f40169aebd7bed44ea94c` (sorted filenames, each followed by a NUL byte and the binary SHA-256 digest).
+Measured Wasm: Clang 19, Binaryen, `simd128`. The module set digest covers the sorted `.wasm` filenames, each followed by a NUL byte and the 32-byte SHA-256 digest of the module.
+
+Wasm module set SHA-256: `b414a3124df954ecdc6f0108bd381ece80652c38543290b4262b8f85c16bc6ca`.

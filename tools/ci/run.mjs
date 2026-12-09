@@ -25,8 +25,8 @@ function run(name, command, args, extra = {}) {
     env: { ...process.env, ...extra } });
   steps.push({ name, seconds: (Date.now() - start) / 1000 });
 }
-run('Current performance documentation', process.execPath, ['tools/performance-doc.mjs', '--check']);
 run('Build and structural audit', process.env.PYTHON || 'python3', ['tools/build.py', '--features=simd128']);
+run('Current performance documentation', process.execPath, ['tools/performance-doc.mjs', '--check', build]);
 run('Publication guards (simulated npm)', process.execPath, ['test/ci.mjs']);
 run('Paired benchmark intervals', process.execPath, ['test/measure.mjs']);
 for (const name of full ? ['aes', 'chacha', 'salsa', 'aes-modes', 'runtime'] : ['aes', 'runtime']) {
