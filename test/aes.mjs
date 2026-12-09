@@ -150,8 +150,9 @@ for (const variant of ['js', 'scalar', ...(modules.ctrSimd ? ['simd'] : [])]) {
       assert.equal(c.gcmDecrypt(nonce, out, plain, aad), input.length);
       equal(plain, input, 'GCM all window tail widths decrypt');
     }
-    // Include overlaps that would overwrite input in the next private window.
-    for (const mode of ['ctr', 'cbc', 'gcm']) for (const length of [37, 4137, 53249, 65536]) {
+    // A full plaintext window leaves only CBC padding for the next window;
+    // one byte more leaves unread input that forward overlap could overwrite.
+    for (const mode of ['ctr', 'cbc', 'gcm']) for (const length of [37, 4137, 53248, 53249, 65536]) {
       for (const shift of [-3, 0, 5]) {
         const storage = bytes(length + 64), input = storage.subarray(8, 8 + length), original = input.slice(), iv = bytes(16);
         const needed = mode === 'cbc' ? (Math.floor(length / 16) + 1) * 16 : mode === 'gcm' ? length + 16 : length;

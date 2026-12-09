@@ -11,6 +11,7 @@ const modules = loadModules(dir), scalarModules = { ...modules }, chachaModules 
 delete scalarModules.ctrSimd; delete scalarModules.inverseSimd; delete scalarModules.forwardSimd;
 let blocked = false, allocations = 0, windowViews = 0, simdAllowed = true;
 let moduleCompilations = 0, featureChecks = 0;
+let setupChunkViews = 0;
 const buffers = [], memories = [];
 const fullBufferViews = [];
 const runtimeModules = {};
@@ -37,6 +38,8 @@ function tracked(Constructor) {
           (args[0] === modules.ctrSimd || args[0] === modules.inverseSimd || args[0] === modules.forwardSimd || args[0] === chachaModules.chachaSimd || args[0] === salsaModules.salsaSimd)) throw new Error('compiled unsupported SIMD');
       const result = new target(...args);
       if (result instanceof ArrayBuffer) buffers.push(result);
+      if (target === Uint8Array && args[0] instanceof ArrayBuffer && result.byteLength === 4096)
+        setupChunkViews++;
       if ((target === Uint8Array || target === Uint32Array || target === Int32Array) &&
           args.length === 1 && args[0] instanceof ArrayBuffer)
         fullBufferViews.push(result);
@@ -89,10 +92,11 @@ assert(Object.isFrozen(prepared) && Object.isFrozen(prepared.aes));
 for (const backend of ['js', 'wasm']) {
   for (const factory of ['createAES', 'createAESXTS', 'createChaCha20', 'createXChaCha20', 'createSalsa20', 'createXSalsa20']) {
     const key = new Uint8Array(factory === 'createAESXTS' ? 64 : 32); key[0] = 1;
-    const before = fullBufferViews.length;
-    const context = sandbox.exports[factory](key, { backend, modules: prepared });
+    const before = fullBufferViews.length, chunksBefore = setupChunkViews;
+    const context = sandbox.exports[factory](key, { backend, modules: prepared, capacity: 64 });
     const expected = backend === 'js' && factory.startsWith('createAES') ? 4 : 2;
     assert.equal(fullBufferViews.length - before, expected, factory + ' shares backend memory views');
+    assert.equal(setupChunkViews, chunksBefore, factory + ' needs no 4 KiB transfer views at 64-byte capacity');
     context.destroy();
   }
 }

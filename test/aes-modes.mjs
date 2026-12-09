@@ -67,9 +67,24 @@ for(const backend of ['js','wasm']) {
     assert.throws(()=>bounded[mode+'Unwrap'](new Uint8Array(53256),new Uint8Array(53248)),/length/);
   }
   bounded.destroy();
-  const xts=lib.createAESXTS(randomBytes(64),{backend,modules,capacity:33});
+  const xtsKey=randomBytes(64),xts=lib.createAESXTS(xtsKey,{backend,modules,capacity:33});
   for(const n of [0,1,15,34])assert.throws(()=>xts.encrypt(new Uint8Array(16),new Uint8Array(n),out),/length/);
-  assert.throws(()=>xts.decrypt(new Uint8Array(15),new Uint8Array(16),out),/tweak/);xts.destroy();
+  assert.throws(()=>xts.decrypt(new Uint8Array(15),new Uint8Array(16),out),/tweak/);
+  // Consecutive reads use different tweaks on the same key schedule. A
+  // subsequent write still needs the forward data key for ciphertext stealing.
+  for (const sector of [1, 2]) {
+    const tweak = new Uint8Array(16), plaintext = randomBytes(33);
+    tweak[0] = sector;
+    const native = createCipheriv('aes-256-xts', xtsKey, tweak);
+    const ciphertext = Buffer.concat([native.update(plaintext), native.final()]);
+    assert.equal(xts.decrypt(tweak, ciphertext, out), plaintext.length);
+    assert.deepEqual(out.subarray(0, plaintext.length), new Uint8Array(plaintext));
+    if (sector === 2) {
+      assert.equal(xts.encrypt(tweak, plaintext, out), ciphertext.length);
+      assert.deepEqual(out.subarray(0, ciphertext.length), new Uint8Array(ciphertext));
+    }
+  }
+  xts.destroy();
 }
 assert.throws(()=>lib.createAESXTS(new Uint8Array(32)),/differ/);
 assert.throws(()=>lib.createAESXTS(new Uint8Array(48)),/key/);
