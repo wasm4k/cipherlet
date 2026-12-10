@@ -32,7 +32,12 @@ const modules = backend === 'wasm' ? (isAES ? loadModules : isSalsa ? loadSalsaM
 if (modules && process.env.PROFILE_SCALAR === '1') {
   delete modules.ctrSimd; delete modules.forwardSimd; delete modules.inverseSimd; delete modules.chachaSimd; delete modules.salsaSimd;
 }
-let run, destroy;
+let run, destroy, verify;
+function checkGCM() {
+  const oracle = createCipheriv('aes-' + keyBits + '-gcm', f.key, f.iv12);
+  oracle.setAAD(f.aad);
+  assert.deepEqual(output, new Uint8Array(Buffer.concat([oracle.update(f.input), oracle.final(), oracle.getAuthTag()])));
+}
 if (scope === 'lifetime') {
   assert(algorithm === 'aes' && mode === 'gcm' && direction === 'encrypt', 'Lifetime profiles cover AES-GCM encryption');
   const options = { backend: backend === 'js' ? aesJS : aesWasm, capacity: Math.max(65536, size),
@@ -49,10 +54,9 @@ if (scope === 'lifetime') {
       context.destroy();
     }
   };
-  const length = run();
-  const oracle = createCipheriv('aes-' + keyBits + '-gcm', f.key, f.iv12);
-  oracle.setAAD(f.aad);
-  assert.deepEqual(output.subarray(0, length), new Uint8Array(Buffer.concat([oracle.update(f.input), oracle.final(), oracle.getAuthTag()])));
+  assert.equal(run(), output.length);
+  checkGCM();
+  verify = checkGCM;
 } else if (scope === 'public') {
   assert((algorithm === 'aes' ? ['ctr', 'cbc', 'gcm', 'ccm', 'kw', 'kwp'] : algorithm === 'xts' ? ['xts'] : algorithm === 'salsa' ? ['xor'] : ['xor', 'aead']).includes(mode));
   const factory = { aes: 'createAES', chacha: 'createChaCha20', xchacha: 'createXChaCha20', salsa: 'createSalsa20', xsalsa: 'createXSalsa20', xts: 'createAESXTS' }[algorithm];
@@ -74,11 +78,23 @@ if (scope === 'lifetime') {
     if (mode === 'kw' || mode === 'kwp') return context[mode + (decrypt ? 'Unwrap' : 'Wrap')](input, out);
     return context[mode + (decrypt ? 'Decrypt' : 'Encrypt')](mode === 'cbc' ? f.iv16 : f.iv12, input, out, f.aad);
   };
-  const n = operation(false, f.input, sealed);
-  const source = direction === 'decrypt' ? sealed.subarray(0, n) : f.input;
-  run = () => operation(direction === 'decrypt', source, output);
-  const length = run();
-  assert.deepEqual(output.subarray(0, length), direction === 'decrypt' ? f.input : sealed.subarray(0, n));
+  if (algorithm === 'aes' && mode === 'gcm' && direction === 'encrypt') {
+    const nonceCounter = new DataView(f.iv12.buffer, f.iv12.byteOffset + 8, 4);
+    let sequence = 0;
+    run = () => {
+      nonceCounter.setUint32(0, ++sequence);
+      return context.gcmEncrypt(f.iv12, f.input, output, f.aad);
+    };
+    assert.equal(run(), output.length);
+    checkGCM();
+    verify = checkGCM;
+  } else {
+    const n = operation(false, f.input, sealed);
+    const source = direction === 'decrypt' ? sealed.subarray(0, n) : f.input;
+    run = () => operation(direction === 'decrypt', source, output);
+    const length = run();
+    assert.deepEqual(output.subarray(0, length), direction === 'decrypt' ? f.input : sealed.subarray(0, n));
+  }
   destroy = () => context.destroy();
 } else {
   // Direct core calls exclude public input/output copies and mode framing.
@@ -162,5 +178,6 @@ if (allocationFile) {
     direction, keyBits, size, operations, samplingInterval: 4096, includesCollected: true, profile }));
 }
 if (session) session.disconnect();
+verify?.();
 destroy?.();
 console.log('Profile workload completed:', scope, algorithm, mode, direction, backend, size);

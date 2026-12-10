@@ -272,6 +272,10 @@ from the paired reference measurements. Run
 attribute samples to creation, encryption and destruction by call stack. GC
 samples are counted separately.
 
+For retained-key AES-GCM encryption, use `PROFILE_SCOPE=public`. The fixture
+reuses the context and caller buffers, advances the nonce for each message and
+checks the ciphertext and tag against Node/OpenSSL before and after sampling.
+
 `PROFILE_CPU="$RUN_DIR/cpu.cpuprofile"` starts inspector CPU sampling after
 setup and a 500 ms warmup. Use `PROFILE_ALLOC="$RUN_DIR/alloc.json"` in a
 separate run to sample allocations, including objects collected during the run.
@@ -312,12 +316,18 @@ linear-memory stack. Distinguish warmup deoptimizations from recurring cipher
 deoptimizations. Keep code dumps and CPU profiles in scratch; confirm changes
 with tracing disabled and paired public-operation comparisons in both engines.
 
-`node bench/profile-report.mjs profile.cpuprofile` summarizes exclusive,
-time-weighted samples by function and separates Wasm, JavaScript transfers,
-boundary calls, GC and other engine samples. Transfer grouping uses the original
-`buffer.js` URL; bundled browser profiles need their function names/source
-locations inspected instead. Unattributed engine samples remain separate.
-Sample percentages locate costs; they do not establish a throughput gain.
+`node bench/profile-report.mjs profile.cpuprofile` reports exclusive,
+time-weighted samples by function. It separates Wasm kernels, JS/Wasm boundary
+calls, native memory/instance constructors, GC and harness/Node frames. The
+transfer group covers work attributed to `load`, `copy`, `source` and `shift` in
+the original `src/buffer.js`; it includes their checks, and native or inlined
+work can be charged to a caller. Bundled profiles need source locations
+inspected separately.
+
+Pass `--wasm-dir "$CRYPTO4K_BUILD_DIR"` with the same build and V8 version to
+label anonymous Wasm functions with their module and export (for example,
+`ctr-simd.r` for AES-CTR and `ctr-simd.u` for GHASH). This runs after profiling;
+unmatched frames remain unnamed. Sample percentages do not measure speedups.
 
 `bench/kernels.mjs` separately compares scalar stream or Poly1305 cores with an
 audited scalar reference. Select `BENCH_CIPHER=chacha` or `salsa`,

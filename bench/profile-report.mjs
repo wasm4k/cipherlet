@@ -1,10 +1,62 @@
 // Exclusive, time-weighted V8 CPU samples. Profiles are not throughput benchmarks.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { Session } from 'node:inspector/promises';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
 
-const lifetime = process.argv[2] === '--aes-lifetime';
-const files = process.argv.slice(lifetime ? 3 : 2);
+// Run only in the report process. Map V8's anonymous Wasm frames to exports
+// of the exact audited build, without enabling the debugger during sampling.
+async function wasmExports(directory) {
+  const manifest = JSON.parse(readFileSync(join(directory, 'sizes.json'), 'utf8'));
+  const labels = new Map(), debuggerSession = new Session();
+  let script;
+  debuggerSession.connect();
+  debuggerSession.on('Debugger.scriptParsed', ({ params }) => {
+    if (params.scriptLanguage === 'WebAssembly') script = params;
+  });
+  try {
+    await debuggerSession.post('Debugger.enable');
+    for (const [name, { memoryMinPages: pages }] of Object.entries(manifest)) {
+      const bytes = readFileSync(join(directory, name + '.wasm'));
+      if (!WebAssembly.validate(bytes)) continue;
+      script = undefined;
+      const module = new WebAssembly.Module(bytes);
+      if (!script) continue;
+      const { scriptId, url } = script;
+      const { bytecode } = await debuggerSession.post('Debugger.getScriptSource', { scriptId });
+      if (!bytecode || !bytes.equals(Buffer.from(bytecode, 'base64'))) continue;
+      const memory = new WebAssembly.Memory({ initial: pages, maximum: pages });
+      const instance = new WebAssembly.Instance(module, { e: { m: memory } });
+      const functions = new Map();
+      for (const [symbol, value] of Object.entries(instance.exports)) {
+        if (typeof value === 'function' && /^\d+$/.test(value.name))
+          functions.set('wasm-function[' + value.name + ']', name + '.' + symbol);
+      }
+      labels.set(url, functions);
+    }
+  } finally { debuggerSession.disconnect(); }
+  return labels;
+}
+
+function sampleGroup(name, url) {
+  if (name === '(garbage collector)') return 'gc';
+  if (/^(?:js-to-wasm|wasm-to-js)(?::|$)/.test(name)) return 'boundary';
+  if (url.startsWith('wasm://')) return 'wasm';
+  if (!url && (name === 'Instance' || name === 'Memory')) return 'nativeConstruction';
+  if (!url) return 'engineOrUnknown';
+  if (url.endsWith('/src/buffer.js'))
+    return ['load', 'copy', 'shift', 'source'].includes(name) ? 'jsTransfers' : 'bufferSetup';
+  if (url.endsWith('/bench/profile.mjs') || url.startsWith('node:')) return 'harnessOrNode';
+  return 'otherJS';
+}
+
+const { values, positionals: files } = parseArgs({
+  options: { 'aes-lifetime': { type: 'boolean' }, 'wasm-dir': { type: 'string' } }, allowPositionals: true
+});
+const lifetime = values['aes-lifetime'];
 assert(files.length, 'Pass one or more .cpuprofile files');
+const labels = values['wasm-dir'] ? await wasmExports(values['wasm-dir']) : new Map();
 for (const file of files) {
   const profile = JSON.parse(readFileSync(file, 'utf8'));
   const nodes = new Map(profile.nodes.map(node => [node.id, node]));
@@ -32,11 +84,10 @@ for (const file of files) {
     }
     const name = frame.functionName || '(anonymous)', url = frame.url || '';
     const key = JSON.stringify([name, url, frame.lineNumber, frame.columnNumber]);
-    const record = functions.get(key) || { name, url, line: frame.lineNumber + 1, microseconds: 0 };
+    const record = functions.get(key) || { name, url, line: frame.lineNumber + 1,
+      wasmExport: labels.get(url)?.get(name), microseconds: 0 };
     record.microseconds += time; functions.set(key, record); total += time;
-    const group = url.startsWith('wasm://') ? 'wasm' : name === 'js-to-wasm' ? 'boundary' :
-      name === '(garbage collector)' ? 'gc' :
-      name[0] === '(' && !url ? 'engine' : /(?:^|\/)buffer\.js$/.test(url) ? 'jsTransfers' : 'otherJS';
+    const group = sampleGroup(name, url);
     groups.set(group, (groups.get(group) || 0) + time);
   }
   assert(total > 0, 'Empty CPU profile');

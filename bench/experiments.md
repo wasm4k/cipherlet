@@ -397,3 +397,41 @@ creation, one encryption and destruction measured 0.995× and 1.005×.
 Of 112 paired series across 56 comparisons, 36 met the spread limits; none
 stayed within both CPU-load limits throughout measurement. These estimates do
 not establish a speed gain or identify view allocation as the setup bottleneck.
+
+### Where AES-256-GCM spends CPU time (2026-12-10)
+
+Two independent Windows Node 22 profiles per case sampled public
+encryption for five seconds after warmup. Each reused the key, input and
+output, with a distinct 12-byte nonce and 32 bytes of AAD. Percentages are
+exclusive shares of the whole sampled loop. AES includes the counter and
+tag-mask kernels; GHASH authenticates the AAD, ciphertext and lengths.
+
+| Backend | Payload | AES | GHASH | Input/output helpers | GC |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| JS | 64 B | 56–59% | 22–24% | 6.8–8.0% | <0.1% |
+| JS | 1500 B | 74–75% | 22–23% | 1.0% | <0.1% |
+| JS | 4 KiB | 76% | 22–23% | 0.5–0.6% | No samples |
+| Wasm | 64 B | 54–55% | 9–10% | 12.8–14.6% | <0.1% |
+| Wasm | 1500 B | 74% | 18% | 2.5–2.6% | 0.15–0.22% |
+| Wasm | 4 KiB | 73–77% | 18–23% | 1.9–2.0% | No samples |
+
+Ranges are the two repeat estimates. The JS fallback spends its compute time
+in `run` and `hash`; the Wasm backend uses `ctr-simd.r`, scalar `ctr.r` and
+`aes.r` for AES, and `ctr-simd.u` for GHASH. The transfer column covers
+`load` and `copy`, including their checks; the sampler cannot isolate native
+memcpy from inlined caller work. The remaining time includes GCM framing,
+dispatch and the harness. At 64 B the GCM and backend wrappers alone accounted
+for about 10% on JS and 20% on Wasm.
+
+Separate heap profiles at 1500 B attributed about 95 bytes per call to the
+temporary output view on either backend. At 4 KiB the encryption path had
+no sampled heap allocation on JS and less than 0.03 byte per call on Wasm;
+the constructor audit found no new views or backing buffers in either case.
+
+For the fresh-key profiles above, Wasm instance construction took 16% of
+sampled time, memory construction 8–11%, GC 30–35%, and wiping both pages
+at destruction about 8%. In JS, the backend factory alone took 30–31%; 65–66%
+of its source-line hits landed on the 128 KiB buffer constructor and 28–29%
+on integer-core initialization. These line counts are unweighted hits within
+one function, not additional shares of the whole profile. GC samples do not
+identify which allocation triggered collection.
