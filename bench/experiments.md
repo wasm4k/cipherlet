@@ -331,3 +331,19 @@ CSP, tree-shaking and TypeScript checks. At 4 KiB, all 18 CTR/CBC/GCM
 encryption pairs against noble-ciphers 2.4.0 (JS) and awasm-noble 0.1.4 (Wasm)
 verified the expected output. None met the load and spread limits for a
 reference-library speed claim.
+
+### Chromium scalar CTR retest (2026-12-10)
+
+Chromium 159 on Windows ran the current JavaScript wrapper with SIMD
+disabled. Only `ctr.wasm` changed between the two audited builds: 2974 bytes
+before grouping (`5eb44df`) and 2544 bytes after (`de8dae0`). Both versions
+matched the Node ciphertext before and after timing. Each process warmed each
+version for 1550 ms, then alternated 15 adjacent pairs of at least 100 ms per
+side. The second process reversed the starting order.
+
+At 1 MiB with AES-128, the two scheduled current/previous throughput estimates
+were 0.94× and 1.01×. The focused repeats measured 1.02× and 0.98×. The 16-byte
+and 4 KiB controls covered both AES-128 and AES-256 in two independent
+processes. None of the bulk runs met the placement, load and spread requirements
+together. Keep the 2544-byte module. The earlier 0.89× observation remains an
+unconfirmed risk.

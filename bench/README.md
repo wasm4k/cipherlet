@@ -102,9 +102,10 @@ builder checks the rebuilt GCM against Node/OpenSSL, including partial blocks,
 nonstandard IVs and tampering, before publishing the audit manifest. Preserve
 separate results against the shipped library.
 
-`BENCH_COMPARE=wasmVsNative,jsVsNative` compares AES CTR/CBC/GCM with Node's
-OpenSSL backend, including native per-message setup and output allocation.
-Native comparisons are Node-only; reports record the OpenSSL version.
+In Node, `wasmVsNative` and `jsVsNative` compare AES CTR/CBC/GCM with
+OpenSSL, including per-message setup and output allocation. Reports record
+the OpenSSL version. In browsers the same selections use SubtleCrypto for
+GCM encryption, as described above.
 
 Fixtures use deterministic pseudorandom keys, IVs, AAD, and messages.
 `BENCH_PATTERN=repeat` reproduces the former repeated-byte fixture for comparison.

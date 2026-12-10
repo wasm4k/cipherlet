@@ -71,8 +71,8 @@ describe this release. Public JavaScript APIs may change during the 0.x series;
 review the release notes when upgrading.
 
 See [current performance](docs/performance.md) for comparisons with noble-ciphers,
-awasm-noble and native APIs. Publication builds also include `PERFORMANCE.md`
-with measurements and binary hashes from that release's CI run.
+awasm-noble, Node/OpenSSL, libsodium and browser SubtleCrypto. Publication builds
+also include `PERFORMANCE.md` with measurements and binary hashes from that release's CI run.
 
 | Algorithm entry | Factory | Backend entries and exports |
 | --- | --- | --- |
