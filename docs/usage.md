@@ -8,8 +8,8 @@ that resolves the `cipherlet/` package paths. Caller-provided inputs and outputs
 are `Uint8Array` values.
 
 AES-GCM with scalar Wasm uses the AES, inverse, CTR and GHASH binaries. This
-example appends the default 16-byte tag and checks the result before using
-decrypted bytes:
+example encrypts and decrypts in the same caller-owned packet. The plaintext
+view leaves room for the default 16-byte tag at the end of the packet:
 
 ```js
 import { createAES } from 'cipherlet/aes';
@@ -21,23 +21,28 @@ import ghash from 'cipherlet/bytes/ghash';
 
 var key = crypto.getRandomValues(new Uint8Array(32));
 var nonce = crypto.getRandomValues(new Uint8Array(12));
-var input = new Uint8Array([1, 2, 3]);
+var packet = new Uint8Array(3 + 16);
+var plaintext = packet.subarray(0, 3);
+plaintext.set([1, 2, 3]);
 var aad = new Uint8Array([4, 5]);
-var sealed = new Uint8Array(input.length + 16);
-var opened = new Uint8Array(input.length);
 var cipher = createAES(key, {
   backend: aesWasm,
   modules: { aes: aes, inverse: inverse, ctr: ctr, ghash: ghash }
 });
 try {
-  var length = cipher.gcmEncrypt(nonce, input, sealed, aad);
-  var plainLength = cipher.gcmDecrypt(nonce, sealed.subarray(0, length), opened, aad);
+  cipher.gcmEncrypt(nonce, plaintext, packet, aad);
+  // packet now holds the ciphertext followed by its tag.
+  var plainLength = cipher.gcmDecrypt(nonce, packet, plaintext, aad);
   if (plainLength === -1) throw new Error('Authentication failed');
-  // opened.subarray(0, plainLength) is authenticated plaintext.
+  // plaintext now holds the authenticated message.
 } finally {
   cipher.destroy();
 }
 ```
+
+Once the context is ready, operations allocate no new data buffers. Both
+backends still copy the payload into and out of a private work window.
+Some lengths use temporary typed-array views over existing buffers.
 
 For AES without GCM, pass `gcm: false` and omit `ghash`; the context then uses
 one fixed 64 KiB page. Its GCM methods throw. A GCM-enabled context uses two
