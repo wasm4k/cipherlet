@@ -42,7 +42,9 @@ try {
 
 Once the context is ready, operations allocate no new data buffers. Both
 backends still copy the payload into and out of a private work window.
-Some lengths use temporary typed-array views over existing buffers.
+Some lengths use temporary typed-array views over existing buffers. For
+fixed-size packets, reuse the caller’s packet and plaintext view with a fresh
+nonce for each encryption.
 
 For AES without GCM, pass `gcm: false` and omit `ghash`; the context then uses
 one fixed 64 KiB page. Its GCM methods throw. A GCM-enabled context uses two

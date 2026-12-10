@@ -367,3 +367,33 @@ these profiles point to backend creation and allocation as better targets than
 the bulk encryption loop. Keep the current runtime: the
 [fresh-key comparisons](../docs/performance.md#fresh-aes-256-gcm-keys) did not
 establish a break-even count against noble, awasm or Node/OpenSSL.
+
+### AES-GCM offsets and borrowed packet storage (2026-12-10)
+
+Keep the caller-owned output API. The prototype on
+`experiments/aes-packet-io` (measured at `58c6e9d`) compared complete
+AES-256-GCM encryptions at 64, 1500, 4096 and 53,248 bytes with a 12-byte
+nonce and 32 bytes of AAD. At 4 KiB the current API constructed no views
+during the call with cached caller views;
+at 1500 bytes it constructed one. Both copied the payload in and out.
+Passing external arrays, byte offsets and length removed two caller subarrays
+but still needed one input view at 4 KiB for a native bulk copy. Indexed
+copies avoided that view and still moved the same bytes.
+
+Borrowing the output removed the copy back when the consumer read it before
+the next call. Retaining it required copying the ciphertext and tag to
+independent storage. A producer that wrote directly into the workspace avoided
+both payload copies. The prototype only exposed a view when the caller supplied
+the entire context memory. Anyone receiving that view could read or modify
+key and authentication state through its backing buffer.
+
+At 4 KiB, borrowed output delivered 0.934× and 1.022× the throughput of
+ordinary output in Node Wasm, and 1.005× and 0.980× in Chromium Wasm.
+Producing directly in the workspace measured 1.071× and 1.019× in Node and
+1.017× and 1.033× in Chromium, including the producer in both timings.
+Reducing ordinary context capacity from 64 KiB to 4 KiB removed 12 setup
+views on both backends without changing page count; throughput for Wasm
+creation, one encryption and destruction measured 0.995× and 1.005×.
+Of 112 paired series across 56 comparisons, 36 met the spread limits; none
+stayed within both CPU-load limits throughout measurement. These estimates do
+not establish a speed gain or identify view allocation as the setup bottleneck.
