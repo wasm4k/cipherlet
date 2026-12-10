@@ -106,6 +106,59 @@ runtime, or vice versa. Raw byte arrays work with either format. Importing
 optional SIMD is the caller's choice; omit its entry and field for scalar-only
 execution. No JavaScript fallback is imported by a Wasm backend.
 
+### Caller-owned Wasm instances
+
+The development version accepts `instances` instead of `modules` on all six
+factories. Supply the actual `WebAssembly.Instance` objects under the same names
+as their binaries. This lets the application choose which slot to use and when
+to return it. Opening a key context this way constructs no Wasm module, instance
+or memory. JS context setup, key initialization and erasure still run.
+
+```js
+import { createChaCha20 } from 'cipherlet/chacha20';
+import { chachaWasm } from 'cipherlet/chacha-wasm';
+import bytes from 'cipherlet/bytes/chacha';
+
+var code = new WebAssembly.Module(bytes); // share compiled code across slots
+var memory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
+var instance = new WebAssembly.Instance(code, { e: { m: memory } });
+var available = [{ chacha: instance, memory: memory }];
+
+function seal(key, nonce, input, output) {
+  var slot = available.pop();
+  if (!slot) throw new Error('No free ChaCha20 instance');
+  var ctx;
+  try {
+    ctx = createChaCha20(key, { backend: chachaWasm, instances: slot });
+    return ctx.encrypt(nonce, input, output);
+  } finally {
+    if (ctx) ctx.destroy(); // wipes the entire memory before handing it back
+    available.push(slot);
+  }
+}
+```
+
+Use a dedicated unshared memory with equal initial and maximum page counts:
+two for AES with GCM, one otherwise. Instantiate all kernels in a slot with that
+same `e.m` import. Current kernels re-export it as `memory`, so the factory can
+check their identity and you can omit the `memory` field from the slot.
+For a compatible kernel that only imports memory, this field is required;
+the caller must ensure it is the actual import. Supply the scalar kernels even
+when adding SIMD instances; omit any accelerator the host cannot instantiate.
+
+Anyone holding the memory or an instance that exports it can read or modify the
+key. Keep both inside trusted code. Supply keys, nonces, messages and outputs in
+separate buffers from the workspace. The entire workspace is cleared on open and
+on destruction. Do not grow it (even by zero pages), instantiate another kernel
+into it while in use, or share it between live contexts. The same package runtime
+rejects a second checkout; the application owns exclusivity across package copies,
+module formats and direct kernel calls. A destroyed context stays unusable.
+
+An instance does not expose its original binary. When you instantiate kernels
+yourself, use the matching release's audited artifacts; the factory can check
+exports and visible memory identity but cannot verify the original size or code.
+Passing bytes or prepared handles through `modules` retains the normal size checks.
+
 Node can read raw Wasm files through package exports. This uses synchronous
 application I/O before synchronous context creation:
 

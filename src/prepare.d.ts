@@ -10,6 +10,16 @@ export interface PreparedWasmModule {
 /** Raw Wasm bytes or code synchronously compiled by prepareModules. */
 export type WasmBinary = Uint8Array | PreparedWasmModule;
 
+/**
+ * Exact, caller-owned scalar and optional SIMD instances, under the same names
+ * as the binaries. They must all import the same fixed, unshared memory.
+ * Use kernels from the matching release; an Instance does not expose its source bytes.
+ */
+export type WasmInstances<T> = { readonly [K in keyof T]: WebAssembly.Instance } & {
+  /** Optional for kernels that export their imported memory; otherwise required. */
+  readonly memory?: WebAssembly.Memory;
+};
+
 /** Preserve module names and optional entries while replacing bytes with compiled code. */
 export type PreparedModules<T> = {
   readonly [K in keyof T]: T[K] extends WasmBinary ? PreparedWasmModule : PreparedWasmModule | undefined;

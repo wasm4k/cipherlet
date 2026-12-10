@@ -1,5 +1,7 @@
 'use strict';
 
+var openContext = require('./context.js');
+
 /**
  * Prepare Salsa20/20 with a 32-byte key and 8-byte nonces in one fixed 64 KiB page.
  * @param {Uint8Array} key Key copied during synchronous setup.
@@ -11,8 +13,11 @@ exports.createSalsa20 = function (key, options, nonceFactory) {
   if (!(key instanceof Uint8Array) || key.length !== 32) throw new Error('Salsa20 key length');
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
   if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 0x7ffe0000 - 352) throw new Error('capacity');
-  if (typeof options.backend !== 'function') throw new Error('backend required');
-  var core = options.backend(options), b = core.bytes, w = core.words;
+  return openContext(initializeSalsa, key, options, capacity, nonceFactory);
+};
+
+function initializeSalsa(key, options, capacity, nonceFactory, core) {
+  var b = core.bytes, w = core.words;
   var backend = core.backend, useSimd = core.simd, dead = false, extended = !!nonceFactory;
   var stream = core.r;
   var io = require('./buffer.js')(b, w, capacity, 288, 65216);
@@ -148,4 +153,4 @@ exports.createSalsa20 = function (key, options, nonceFactory) {
     };
   }
   return context;
-};
+}

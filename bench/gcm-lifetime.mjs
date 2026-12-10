@@ -16,8 +16,12 @@ import { referenceEntries, referenceMetadata, loadReferences } from './reference
 const dir = process.env.CRYPTO4K_BUILD_DIR;
 assert(dir, 'Set CRYPTO4K_BUILD_DIR');
 const pair = process.env.BENCH_COMPARE || 'jsVsNoble';
-assert(['jsVsNoble', 'jsVsNative', 'wasmVsAwasm', 'wasmVsNative'].includes(pair), 'Select one GCM lifetime comparison');
-const [comparison] = selectComparisons([pair]);
+const control = pair === 'wasmInstancesVsPrepared' || pair === 'wasmVsPriorModules';
+assert(control || ['jsVsNoble', 'jsVsNative', 'wasmVsAwasm', 'wasmVsNative'].includes(pair), 'Select one GCM lifetime comparison');
+const comparison = control ? { name: pair, candidate: 'wasm', baseline: 'prepared' } : selectComparisons([pair])[0];
+const reuse = pair === 'wasmInstancesVsPrepared' || process.env.BENCH_WASM_INSTANCES === '1';
+const reverse = process.env.BENCH_REVERSE === '1';
+assert(!reuse || (comparison.candidate === 'wasm' && pair !== 'wasmVsPriorModules'), 'Choose one Wasm setup policy');
 const messages = Number(process.env.BENCH_MESSAGES_PER_KEY || 1);
 assert(Number.isInteger(messages) && messages >= 1 && messages <= 256, 'Use 1–256 messages per key');
 const samples = Number(process.env.BENCH_SAMPLES || 15);
@@ -33,8 +37,17 @@ const nonces = Array.from({ length: messages }, (_, index) => {
 const entries = referenceEntries([comparison.baseline]);
 const references = referenceMetadata(entries);
 const libraries = await loadReferences(entries);
-const options = comparison.candidate === 'js' ? { backend: aesJS, capacity } :
-  { backend: aesWasm, capacity, modules: prepareModules(loadModules(dir)) };
+function wasmOptions(directory, reuseInstances) {
+  const modules = loadModules(directory);
+  if (!reuseInstances) return { backend: aesWasm, capacity, modules: prepareModules(modules) };
+  const memory = new WebAssembly.Memory({ initial: 2, maximum: 2 }), instances = { memory };
+  for (const [name, bytes] of Object.entries(modules)) {
+    if (name === 'forwardSimd' || (name.endsWith('Simd') && !WebAssembly.validate(bytes))) continue;
+    instances[name] = new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { m: memory } });
+  }
+  return { backend: aesWasm, capacity, instances };
+}
+if (pair === 'wasmVsPriorModules') assert(process.env.BENCH_PRIOR_BUILD, 'Set BENCH_PRIOR_BUILD to the other audited build');
 let simd;
 
 function nativeEncrypt(key, nonce) {
@@ -48,7 +61,9 @@ function makeLifetime(name) {
   const counter = new DataView(material.buffer);
   const outputs = new Array(messages);
   let encryptBatch;
-  if (name === comparison.candidate) {
+  if (name === comparison.candidate || (control && name === 'prepared')) {
+    const options = name === 'js' ? { backend: aesJS, capacity } : wasmOptions(
+      name === 'prepared' && pair === 'wasmVsPriorModules' ? process.env.BENCH_PRIOR_BUILD : dir, name === 'wasm' && reuse);
     for (let i = 0; i < messages; i++) outputs[i] = new Uint8Array(size + 16);
     encryptBatch = () => {
       const context = createAES(material, options);
@@ -108,13 +123,14 @@ async function verify(id) {
 
 await verify(0);
 const startedAt = Date.now();
-const measurement = measureRuns(runs, { samples, duration, warmup, comparisons: [comparison] });
+const measurement = measureRuns(runs, { samples, duration, warmup, reverse, comparisons: [comparison] });
 const finishedAt = Date.now();
 await verify(0xffffffff);
 const report = {
   engine: process.version, platform: process.platform, arch: process.arch, cpu: cpus()[0]?.model,
   openssl: process.versions.openssl, references, size, keyBits: 256, capacity, simd,
   messagesPerKey: messages, samples, sampleMilliseconds: duration, warmupMilliseconds: warmup,
+  reusedInstances: reuse, reverse,
   startedAt, finishedAt, policy: 'ns per fresh key, including all messages and public cleanup; prepared Wasm code; ' +
     'cipherlet reuses caller outputs; references allocate complete ciphertext and tag per message; no forced GC',
   ...measurement

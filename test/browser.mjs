@@ -41,6 +41,22 @@ try {
     const scalarModules = { ...modules }; delete scalarModules.ctrSimd; delete scalarModules.inverseSimd; delete scalarModules.forwardSimd;
     const equal = (a, b) => { if (a.length !== b.length || !a.every((x, i) => x === b[i])) throw new Error('ciphertext mismatch'); };
     let checks = 0;
+    const memory = new WebAssembly.Memory({ initial: 2, maximum: 2 }), instances = {};
+    for (const name of ['aes', 'inverse', 'ctr', 'ghash']) {
+      instances[name] = new WebAssembly.Instance(new WebAssembly.Module(modules[name]), { e: { m: memory } });
+    }
+    let prior;
+    for (const length of [16, 32]) {
+      const key = crypto.getRandomValues(new Uint8Array(length)), iv = new Uint8Array(12), data = new Uint8Array(65);
+      const ctx = cipherlet.createAES(key, { backend: 'wasm', instances }), out = new Uint8Array(81);
+      if (prior) prior.destroy();
+      ctx.gcmEncrypt(iv, data, out);
+      const imported = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);
+      equal(out, new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, imported, data)));
+      ctx.destroy(); prior = ctx;
+      if (!new Uint8Array(memory.buffer).every(value => value === 0)) throw new Error('instance memory not erased');
+      checks++;
+    }
     // Fail if crypto setup or cipher calls touch any asynchronous API.
     const savedPromise = window.Promise, savedCompile = WebAssembly.compile, savedInstantiate = WebAssembly.instantiate;
     const forbidden = () => { throw new Error('asynchronous library initialization'); };

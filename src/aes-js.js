@@ -1,5 +1,7 @@
 'use strict';
 
+var seedSbox = require('./aes-sbox.js');
+
 /**
  * Handwritten JavaScript backend for AES; allocates fixed context memory only at setup.
  * Pass this backend to the matching cipher factory. It performs no Wasm loading or compilation.
@@ -18,15 +20,8 @@ exports.aesJS = function (options, xts) {
   function sub(x) { return b[x & 255] | (b[(x >>> 8) & 255] << 8) | (b[(x >>> 16) & 255] << 16) | (b[x >>> 24] << 24); }
 
   function tables() {
-    var p = 1, q = 1, s, i, d, v;
-    b[0] = 99;
-    do {
-      p = (p ^ xt(p)) & 255;
-      q ^= q << 1; q ^= q << 2; q ^= q << 4;
-      q = (q ^ ((q & 128) ? 9 : 0)) & 255;
-      s = q | (q << 8);
-      b[p] = (s ^ (s >>> 4) ^ (s >>> 5) ^ (s >>> 6) ^ (s >>> 7) ^ 99) & 255;
-    } while (p !== 1);
+    var p, q, s, i, d, v;
+    seedSbox(b);
     for (i = 0; i < 256; i++) {
       s = b[i]; d = xt(s); v = d | (s << 8) | (s << 16) | ((d ^ s) << 24);
       b[256 + s] = i;

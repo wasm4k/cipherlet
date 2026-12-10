@@ -1,8 +1,10 @@
 'use strict';
 
+var openContext = require('./context.js');
+
 /**
  * Prepare an IETF ChaCha20 key and its ChaCha20-Poly1305 AEAD operations.
- * Setup allocates one fixed 64 KiB page; calls use a bounded window and caller-owned outputs.
+ * Uses one fixed 64 KiB page. Pass options.instances to use caller-owned Wasm instances and memory.
  * @param {Uint8Array} key A 32-byte key, copied during setup.
  * @param {import('./chacha20').ChaCha20Options} options Backend, modules and capacity.
  * @returns {import('./chacha20').ChaCha20} Reusable context; destroy after use.
@@ -12,8 +14,11 @@ exports.createChaCha20 = function createChaCha20(key, options, nonceFactory) {
   if (!(key instanceof Uint8Array) || key.length !== 32) throw new Error('ChaCha20 key length');
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
   if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 0x7ffe0000 - 256) throw new Error('capacity');
-  if (typeof options.backend !== 'function') throw new Error('backend required');
-  var core = options.backend(options), b = core.bytes, w = core.words;
+  return openContext(initializeChaCha, key, options, capacity, nonceFactory);
+};
+
+function initializeChaCha(key, options, capacity, nonceFactory, core) {
+  var b = core.bytes, w = core.words;
   var backend = core.backend, useSimd = core.simd, dead = false, extended = !!nonceFactory;
   var io = require('./buffer.js')(b, w, capacity, 256, 65280), copyOut = io.copy;
   w[48] = 1;
@@ -127,4 +132,4 @@ exports.createChaCha20 = function createChaCha20(key, options, nonceFactory) {
       dead = true;
     }
   };
-};
+}

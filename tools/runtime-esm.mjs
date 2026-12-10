@@ -84,7 +84,8 @@ export function esmSource(source, acorn, defaultModules) {
     boundary = edit.start;
   }
   result = (extraImports.length ? extraImports.join('\n') + '\n\n' : '') + result;
-  assert(!/\brequire\s*\(|\bmodule\.exports\b|\bexports\./.test(result), 'Unconverted CommonJS boundary');
+  // A Wasm instance's .exports.memory is an ordinary property access.
+  assert(!/\brequire\s*\(|\bmodule\.exports\b|(?:^|[^\w$.])exports\./.test(result), 'Unconverted CommonJS boundary');
   acorn.parse(result, { ecmaVersion: 2015, sourceType: 'module' });
   return result;
 }

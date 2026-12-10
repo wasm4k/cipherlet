@@ -49,7 +49,7 @@ for (const file of inventory) {
   if (/\.(?:mjs|js)$/.test(file)) {
     acorn.parse(bytes.toString(), { ecmaVersion: file.endsWith('.mjs') ? 2015 : 5,
       sourceType: file.endsWith('.mjs') ? 'module' : 'script' });
-    if (file.endsWith('.mjs')) assert(!/require\s*\(|module\.exports|\bexports\.|\/cjs\//.test(bytes.toString()), file);
+    if (file.endsWith('.mjs')) assert(!/require\s*\(|module\.exports|(?:^|[^\w$.])exports\.|\/cjs\//.test(bytes.toString()), file);
   }
   if (file.endsWith('.md')) {
     for (const match of bytes.toString().matchAll(/\]\(([^)]+)\)/g)) {
@@ -233,11 +233,26 @@ function checkAlgorithm(entry, api, modules, vectors, backend) {
   return checkSalsa(api, modules, vectors.salsa.filter(row => row.extended), variants);
 }
 const nodeChecks = {};
+const ownedMemory = new WebAssembly.Memory({ initial: 2, maximum: 2 });
+const ownedInstances = {};
+for (const name of ['aes', 'inverse', 'ctr', 'ghash'])
+  ownedInstances[name] = new WebAssembly.Instance(new WebAssembly.Module(modules[name]), { e: { m: ownedMemory } });
+const ownedVector = vectors.aes.find(row => row.mode === 'gcm');
 for (const [format, api] of Object.entries({ cjs: library, esm })) {
   const compiled = api.prepareModules(modules);
   nodeChecks[format] = checkAES(api, compiled, vectors.aes) +
     checkChaCha(api, compiled, vectors.chacha) + checkChaCha(api, compiled, vectors.xchacha, true) +
     checkSalsa(api, compiled, vectors.salsa) + checkAESModes(api, compiled, vectors.aesModes);
+  const ctx = api.createAES(new Uint8Array(ownedVector.key), { backend: 'wasm', instances: ownedInstances });
+  const output = new Uint8Array(ownedVector.expected.length);
+  try {
+    ctx.gcmEncrypt(new Uint8Array(ownedVector.iv), new Uint8Array(ownedVector.input), output);
+    assert.deepEqual([...output], ownedVector.expected, format + ' uses caller-owned instances');
+  } finally {
+    ctx.destroy();
+  }
+  assert(new Uint8Array(ownedMemory.buffer).every(byte => byte === 0));
+  nodeChecks[format]++;
 }
 console.log('Installed independent Node builds:', nodeChecks);
 

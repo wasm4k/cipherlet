@@ -15,8 +15,9 @@ export const algorithmEntries = {
 
 export function entryCode(entry, backend) {
   const { family, code } = algorithmEntries[entry];
-  return [...code, 'buffer', family + '-' + backend,
-    ...(backend === 'wasm' ? ['prepare'] : family === 'aes' ? [] : ['poly1305-js'])];
+  return [...code, 'buffer', 'context', family + '-' + backend,
+    ...(family === 'aes' ? ['aes-sbox'] : []),
+    ...(backend === 'wasm' ? ['prepare', 'wasm-instances'] : family === 'aes' ? [] : ['poly1305-js'])];
 }
 
 export async function checkTreeShaking(esbuild, scratch) {

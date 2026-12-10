@@ -435,3 +435,27 @@ of its source-line hits landed on the 128 KiB buffer constructor and 28–29%
 on integer-core initialization. These line counts are unweighted hits within
 one function, not additional shares of the whole profile. GC samples do not
 identify which allocation triggered collection.
+
+### Supplying exact Wasm instances for fresh keys (2026-12-10)
+
+With prepared modules, opening a SIMD AES-GCM key still constructs six Wasm
+instances and a 128 KiB memory. Supplying the application's instances eliminates
+all seven constructions. The context still clears the workspace, initializes the
+key, builds the GHASH table and erases both pages on destruction. The ordinary
+retained-key encryption loop is unchanged.
+
+For a fresh AES-256-GCM key and one 4 KiB encryption, reusing the instances
+measured 5.94× [5.90–6.00] and 5.76× [5.54–6.17] the throughput of creating
+instances from prepared modules. At eight encryptions per key the shorter runs
+measured 2.13× and 2.27×. These are diagnostic results: none of the 26 series,
+including controls and external comparisons, met all load and spread limits.
+The longer runs used Windows Node 22, 15 adjacent pairs of at least
+250 ms per side, 1 s warmup and opposite starting orders.
+
+Re-exporting the imported memory added nine bytes to each of the eleven Wasm
+files. Only the export section changed; the largest file is 3,991 bytes. With
+ordinary context creation, swapping just the old and new binaries measured
+1.02× and 0.98× for a fresh key and 1.00× in both retained-key runs. We kept the
+export so the caller can omit the memory argument and the backend can verify
+the binding. [Usage and ownership](../docs/usage.md#caller-owned-wasm-instances)
+and [external comparisons](../docs/performance.md#fresh-aes-256-gcm-keys).

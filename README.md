@@ -115,6 +115,12 @@ keys. Keep prepared handles and their consuming backends in the same module
 format and package instance. ESM and CommonJS have independent runtimes;
 raw byte arrays work with either.
 
+In this checkout, Wasm factories also accept `options.instances` in place of
+`modules`. The application can choose an exact set of live kernels from its
+own pool, use it for one key context, and return it after `destroy()`. See
+[caller-owned Wasm instances](docs/usage.md#caller-owned-wasm-instances)
+for the memory and ownership contract. This option is not in the published 0.1.0 package.
+
 Raw assets are available as `cipherlet/wasm/<name>.wasm`. Node applications can
 resolve them with `require.resolve('cipherlet/wasm/chacha.wasm')` and read them
 with their own loader. Browser applications can serve the files and load bytes

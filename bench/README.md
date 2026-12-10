@@ -248,6 +248,13 @@ Apply the same placement, load and spread checks to each count independently.
 Nearby counts can help locate a possible crossover; report one only when
 the opposite directions repeat in qualifying runs.
 
+For a Wasm reference comparison, set `BENCH_WASM_INSTANCES=1` to open every
+fresh key on the same caller-owned instance set. `BENCH_COMPARE=wasmInstancesVsPrepared`
+compares that complete lifetime with fresh instances of already compiled modules.
+`wasmVsPriorModules` compares two audited binary sets on the ordinary path;
+set `BENCH_PRIOR_BUILD` to the other build. `BENCH_REVERSE=1` reverses warmup
+and starting order for an independent repeat.
+
 Profile separately from throughput measurement. For example:
 
 ```sh

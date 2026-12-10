@@ -1,34 +1,28 @@
 'use strict';
 
-var wasmCode = require('./prepare.js');
+var wasm = require('./wasm-instances.js');
+var seedSbox = require('./aes-sbox.js');
 
 /**
  * Wasm backend for AES and AES-XTS. Requires the selected scalar modules;
  * optional SIMD modules fall back to scalar during synchronous setup.
  * @type {import('./aes').AESBackend}
  */
-exports.aesWasm = function (options, xts) {
-  var modules = options.modules;
-  if (!modules || typeof WebAssembly !== 'object') throw new Error('Wasm modules required');
+function aesWasm(options, xts, owner) {
   var gcm = !xts && options.gcm !== false, pages = gcm ? 2 : 1;
-  var memory = new WebAssembly.Memory({ initial: pages, maximum: pages });
-  var buffer = memory.buffer, b = new Uint8Array(buffer), words = new Uint32Array(buffer), IV = 9184;
-  function instance(bytes) {
-    if (!wasmCode.valid(bytes) || bytes.byteLength > 4096) throw new Error('Wasm module size');
-    return new WebAssembly.Instance(wasmCode.module(bytes), { e: { m: memory } }).exports;
-  }
-  function optional(bytes) {
-    if (!bytes) return null;
-    if (!wasmCode.valid(bytes) || bytes.byteLength > 4096) throw new Error('Wasm module size');
-    return wasmCode.supported(bytes) ? instance(bytes) : null;
-  }
-  var enc = instance(modules.aes), dec = instance(modules.inverse);
-  var gh = gcm ? instance(modules.ghash) : null;
-  var ctr = xts ? null : instance(modules.ctr);
-  var simd = xts ? null : optional(modules.ctrSimd);
-  var inverseSimd = optional(modules.inverseSimd);
-  var forwardSimd = xts ? optional(modules.forwardSimd) : null;
+  var kernels = wasm.kernels(options, pages, owner);
+  var b = new Uint8Array(kernels.buffer), words = new Uint32Array(kernels.buffer), IV = 9184;
+  var enc = kernels.get('aes', 'tkrwmxa'), dec = kernels.get('inverse', 'tkrw');
+  var gh = gcm ? kernels.get('ghash', 'ku') : null;
+  var ctr = xts ? null : kernels.get('ctr', 'r');
+  var simd = xts ? null : kernels.get('ctrSimd', 'kru', true);
+  var inverseSimd = kernels.get('inverseSimd', 'kr', true);
+  var forwardSimd = xts ? kernels.get('forwardSimd', 'kr', true) : null;
   var counterRun = simd ? runCounter : ctr && ctr.r;
+  if (owner) {
+    owner.clear(b);
+    seedSbox(b);
+  }
   enc.t(); dec.t();
   function run(p, n, rounds, mode, bits) {
     if (mode === 1) counterRun(p, n, rounds, bits);
@@ -67,4 +61,7 @@ exports.aesWasm = function (options, xts) {
     inverseKey: dec.k,
     simdKey: simd ? simd.k : inverseSimd ? inverseSimd.k : forwardSimd && forwardSimd.k
   };
-};
+}
+aesWasm.withInstances = wasm.withInstances;
+aesWasm.instanceName = 'aes';
+exports.aesWasm = aesWasm;

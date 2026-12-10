@@ -1,4 +1,4 @@
-import { WasmBinary } from './prepare.js';
+import { WasmBinary, WasmInstances } from './prepare.js';
 
 declare const backendBrand: unique symbol;
 
@@ -27,6 +27,8 @@ export interface ChaCha20Options {
   capacity?: number;
   /** Module bytes loaded by the caller before setup. */
   modules?: ChaCha20Modules;
+  /** Exact Wasm instances sharing one dedicated page, instead of modules. Reusable after destroy(). */
+  instances?: WasmInstances<ChaCha20Modules>;
 }
 
 /**
@@ -68,6 +70,6 @@ export interface ChaCha20 {
 
 /**
  * Copy a 32-byte key and prepare synchronous ChaCha20/Poly1305 operations.
- * Allocates one fixed 64 KiB page during setup, independent of capacity. No I/O or implicit initialization.
+ * Uses one fixed 64 KiB page, supplied or allocated at setup, independent of capacity. No I/O or implicit initialization.
  */
 export function createChaCha20(key: Uint8Array, options: ChaCha20Options): ChaCha20;

@@ -1,4 +1,4 @@
-import { WasmBinary } from './prepare.js';
+import { WasmBinary, WasmInstances } from './prepare.js';
 
 declare const backendBrand: unique symbol;
 
@@ -42,6 +42,8 @@ export interface AESOptions {
   gcm?: boolean;
   /** Supply the scalar artifacts and optional SIMD bytes; all initialization is synchronous. */
   modules?: AESModules;
+  /** Use these exact Wasm instances instead of modules. Exclusive until destroy() wipes and releases their memory. */
+  instances?: WasmInstances<AESModules>;
 }
 
 /**
@@ -134,8 +136,8 @@ export interface AES {
 
 /**
  * Explicitly prepare an AES-128/192/256 key using a 16/24/32-byte Uint8Array.
- * Copies the key, allocates one page (gcm:false) or two pages, builds tables and initializes synchronously.
- * Messages larger than the private window use bounded chunks and temporary views, with no new data buffers.
+ * Copies the key and builds tables in one page (gcm:false) or two pages, supplied or allocated at setup.
+ * Messages larger than the work window use bounded chunks and temporary views, with no new data buffers.
  * There is no automatic I/O, asynchronous initialization, worker, pool or implicit crypto setup.
  */
 export function createAES(key: Uint8Array, options: AESOptions): AES;

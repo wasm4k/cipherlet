@@ -1,5 +1,7 @@
 'use strict';
 
+var openContext = require('./context.js');
+
 /**
  * Prepare AES-XTS in one fixed 64 KiB page; includes ciphertext stealing and no padding.
  * @param {Uint8Array} key A 32- or 64-byte key: data key followed by a distinct tweak key.
@@ -14,8 +16,11 @@ exports.createAESXTS = function (key, options) {
   if (!different) throw new Error('XTS key halves must differ');
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
   if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 16777216) throw new Error('capacity');
-  if (typeof options.backend !== 'function') throw new Error('backend required');
-  var core = options.backend(options, true), b = core.bytes, w = core.words;
+  return openContext(initializeXTS, key, options, capacity, true);
+};
+
+function initializeXTS(key, options, capacity, xts, core) {
+  var half = key.length / 2, b = core.bytes, w = core.words;
   var buffer = b.buffer;
   var backend = core.backend, inverseSimd = core.inverseSimd, forwardSimd = core.forwardSimd, dead = false;
   var useSimd = core.simd;
@@ -140,4 +145,4 @@ exports.createAESXTS = function (key, options) {
       dead = true;
     }
   };
-};
+}

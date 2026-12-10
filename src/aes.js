@@ -1,10 +1,11 @@
 'use strict';
 
+var openContext = require('./context.js');
 var IV = 9184, HS = 9200, H = 9216, MASK = 9232, SCRATCH = 9248, COUNTER = 9280, CHAIN = 9296, LAST = 9312;
 
 /**
  * Create a reusable AES key context. All setup is synchronous and explicit.
- * Allocates one 64 KiB page with gcm:false, otherwise two. Operations use an in-place chunk window.
+ * Uses one 64 KiB page with gcm:false, otherwise two. Pass options.instances to use caller-owned Wasm memory.
  * Data buffers are allocated only here; successful operations write to caller-owned outputs.
  * @param {Uint8Array} key A 16-, 24-, or 32-byte AES key; copied during setup.
  * @param {import('./aes').AESOptions} options Backend, binary modules and fixed capacity.
@@ -15,8 +16,11 @@ function createAES(key, options) {
   if (!(key instanceof Uint8Array) || (key.length !== 16 && key.length !== 24 && key.length !== 32)) throw new Error('AES key length');
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
   if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 0x7ffe0000 - 74816) throw new Error('capacity');
-  if (typeof options.backend !== 'function') throw new Error('backend required');
-  var core = options.backend(options, false), b = core.bytes, words = core.words;
+  return openContext(initializeAES, key, options, capacity, false);
+}
+
+function initializeAES(key, options, capacity, xts, core) {
+  var b = core.bytes, words = core.words;
   var backend = core.backend, useSimd = core.simd, gcm = options.gcm !== false, DATA = 11712;
   var nr = key.length / 4 + 6, dead = false;
   var io = require('./buffer.js')(b, words, capacity, DATA, 53248), windowSize = io.size, copyOut = io.copy;

@@ -1,24 +1,16 @@
 'use strict';
 
-var wasmCode = require('./prepare.js');
+var wasm = require('./wasm-instances.js');
 
 /**
  * Wasm backend for Salsa20/XSalsa20; optional SIMD retains the scalar fallback.
  * @type {import('./salsa20').Salsa20Backend}
  */
-exports.salsaWasm = function (options) {
-  var modules = options.modules, useSimd = false, accelerated;
-  if (!modules || typeof WebAssembly !== 'object') throw new Error('Wasm modules required');
-  if (!wasmCode.valid(modules.salsa) || modules.salsa.byteLength > 4096) throw new Error('Wasm module size');
-  var memory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
-  var scalar = new WebAssembly.Instance(wasmCode.module(modules.salsa), { e: { m: memory } }).exports;
-  if (modules.salsaSimd) {
-    if (!wasmCode.valid(modules.salsaSimd) || modules.salsaSimd.length > 4096) throw new Error('Wasm module size');
-    useSimd = wasmCode.supported(modules.salsaSimd);
-    if (useSimd) {
-      accelerated = new WebAssembly.Instance(wasmCode.module(modules.salsaSimd), { e: { m: memory } }).exports;
-    }
-  }
+function salsaWasm(options, extended, owner) {
+  var kernels = wasm.kernels(options, 1, owner);
+  var scalar = kernels.get('salsa', 'rhkufbzc'), accelerated = kernels.get('salsaSimd', 'r', true);
+  var bytes = new Uint8Array(kernels.buffer);
+  if (owner) owner.clear(bytes);
   function run(p, n, low, high) {
     if (n < 256) { scalar.r(p, n, low, high); return; }
     var body = n - n % 256, nextLow = low + body / 64;
@@ -26,7 +18,10 @@ exports.salsaWasm = function (options) {
     if (body < n) scalar.r(p + body, n - body, nextLow >>> 0, (high + Math.floor(nextLow / 4294967296)) >>> 0);
   }
   return {
-    bytes: new Uint8Array(memory.buffer), words: new Uint32Array(memory.buffer), backend: 'wasm', simd: useSimd,
-    r: useSimd ? run : scalar.r, k: scalar.k, u: scalar.u, f: scalar.f, h: scalar.h, b: scalar.b, z: scalar.z, c: scalar.c
+    bytes: bytes, words: new Uint32Array(kernels.buffer), backend: 'wasm', simd: !!accelerated,
+    r: accelerated ? run : scalar.r, k: scalar.k, u: scalar.u, f: scalar.f, h: scalar.h, b: scalar.b, z: scalar.z, c: scalar.c
   };
-};
+}
+salsaWasm.withInstances = wasm.withInstances;
+salsaWasm.instanceName = 'salsa';
+exports.salsaWasm = salsaWasm;

@@ -1,5 +1,13 @@
 # Release notes
 
+## Unreleased
+
+All Wasm cipher factories accept caller-owned kernel instances. An application
+can select a set for each context and reuse it for another key after destruction.
+The kernels re-export the memory they import.
+
+## 0.1.0
+
 `cipherlet@0.1.0` is prepared for the first public release on the `latest` npm tag.
 
 The release provides AES-CTR, CBC, GCM, CCM, KW, KWP and XTS;

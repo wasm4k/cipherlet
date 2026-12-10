@@ -90,6 +90,17 @@ const preparedCode: PreparedWasmModule = preparedAES.aes;
 createAES(bytes, { backend: aesWasm, modules: preparedAES });
 createAES(bytes, { backend: aesWasm, modules: { ...modules, aes: preparedCode } });
 createChaCha20(new Uint8Array(32), { backend: chachaWasm, modules: prepareModules(chachaModules) });
+declare const exact: WebAssembly.Instance;
+declare const heap: WebAssembly.Memory;
+createChaCha20(new Uint8Array(32), { backend: chachaWasm, instances: { chacha: exact } });
+createXChaCha20(new Uint8Array(32), { backend: chachaWasm, instances: { chacha: exact, chachaSimd: exact, memory: heap } });
+createXSalsa20(new Uint8Array(32), { backend: salsaWasm, instances: { salsa: exact } });
+createAES(bytes, { backend: aesWasm, instances: { aes: exact, inverse: exact, ctr: exact, ghash: exact } });
+createAESXTS(new Uint8Array(64), { backend: aesWasm, instances: { aes: exact, inverse: exact } });
+// @ts-expect-error the scalar instance is mandatory, even with an accelerator
+createChaCha20(new Uint8Array(32), { backend: chachaWasm, instances: { chachaSimd: exact } });
+// @ts-expect-error module bytes are not instantiated kernels
+createSalsa20(new Uint8Array(32), { backend: salsaWasm, instances: { salsa: bytes } });
 createXSalsa20(new Uint8Array(32), { backend: salsaWasm, modules: prepareModules(salsaModules) });
 createAESXTS(new Uint8Array(64), { backend: aesWasm, modules: prepareModules({ aes: bytes, inverse: bytes }) });
 prepareModules(preparedAES);

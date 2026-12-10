@@ -1,4 +1,4 @@
-import { WasmBinary } from './prepare.js';
+import { WasmBinary, WasmInstances } from './prepare.js';
 
 declare const backendBrand: unique symbol;
 
@@ -25,6 +25,8 @@ export interface Salsa20Options {
   capacity?: number;
   /** Caller-loaded module bytes. */
   modules?: Salsa20Modules;
+  /** Exact Wasm instances sharing one dedicated page, instead of modules. Reusable after destroy(). */
+  instances?: WasmInstances<Salsa20Modules>;
 }
 /**
  * Salsa20/20 with a 32-byte key and 8-byte nonces. Calls are synchronous and allocate no data buffers.

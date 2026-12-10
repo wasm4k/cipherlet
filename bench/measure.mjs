@@ -110,11 +110,12 @@ export function measureRuns(runs, options) {
   runs = runs.filter(r => selected.has(r.name));
   const byName = Object.fromEntries(runs.map(r => [r.name, r]));
   const timings = Object.fromEntries(runs.map(r => [r.name, []]));
-  for (const run of runs) timeSync(run.fn, warmup);
+  for (const run of options.reverse ? runs.slice().reverse() : runs) timeSync(run.fn, warmup);
   for (let sample = 0; sample < samples; sample++) {
     for (let j = 0; j < comparisons.length; j++) {
       const c = comparisons[(sample + j) % comparisons.length];
-      const order = sample % 2 ? ['candidate', 'baseline'] : ['baseline', 'candidate'];
+      const candidateFirst = (sample % 2 === 1) !== !!options.reverse;
+      const order = candidateFirst ? ['candidate', 'baseline'] : ['baseline', 'candidate'];
       for (const side of order) {
         const value = timeSync(byName[c[side]].fn, duration);
         c[side + 'Samples'].push(value); timings[c[side]].push(value);

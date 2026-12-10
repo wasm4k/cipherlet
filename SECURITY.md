@@ -25,8 +25,11 @@ tables and makes no constant-time guarantee.
 Use decrypted bytes only after successful authentication. GCM and Poly1305
 decryption return `-1` with output untouched on authentication failure. CCM
 throws and may leave unauthenticated plaintext in output, including aliased
-input; discard that output. `destroy()` erases private context memory and
-disables further calls, but does not erase caller-owned arrays.
+input; discard that output. `destroy()` erases the entire context memory,
+including memory supplied through `instances`, and disables further calls.
+It does not erase separate caller input/output arrays. Only trusted code
+should hold caller-owned instances or their memory; they can expose key
+material throughout the life of the context.
 
 Use JavaScript adapters and all scalar/SIMD Wasm binaries from the same exact
 release. Their private ABI can change in any release. See the [README](README.md)

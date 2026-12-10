@@ -58,6 +58,8 @@ def audit(path, simd=False, features=()):
     imports = [s.strip() for s in wat.splitlines() if "(import " in s]
     if len(imports) != 1 or '(import "e" "m" (memory ' not in imports[0]:
         raise RuntimeError(f"{path.name}: expected only shared memory import, got {imports}")
+    if '(export "memory" (memory 0))' not in wat:
+        raise RuntimeError(f"{path.name}: missing re-export of the imported memory")
     limits = re.search(r'\(memory\s+(?:\(;\d+;\)\s+)?(\d+)\s+(\d+)\)', imports[0])
     expected = memory_pages(path.stem)
     if not limits or tuple(map(int, limits.groups())) != expected:
@@ -115,7 +117,7 @@ def main():
             "-std=c11", "-ffreestanding", "-nostdlib", "-fno-builtin", "-fno-stack-protector",
             "-fno-delete-null-pointer-checks", "-fno-strict-aliasing", "-fvisibility=hidden",
             "-fno-vectorize", "-fno-slp-vectorize", "-Wall", "-Wextra", "-Werror",
-            "-Wl,--no-entry", "-Xlinker", "--import-memory=e,m", "-Wl,-z,stack-size=0",
+            "-Wl,--no-entry", "-Xlinker", "--import-memory=e,m", "-Wl,--export-memory", "-Wl,-z,stack-size=0",
             "-Wl,--stack-first", "-Wl,--global-base=0",
             "-Wl,--initial-memory=" + str(min_pages * 65536),
             "-Wl,--max-memory=" + str(max_pages * 65536),

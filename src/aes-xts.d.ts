@@ -1,5 +1,5 @@
 import { AESBackend } from './aes.js';
-import { WasmBinary } from './prepare.js';
+import { WasmBinary, WasmInstances } from './prepare.js';
 
 /** XTS reuses existing AES modules; each binary must be at most 4096 bytes. */
 export interface AESXTSModules {
@@ -28,11 +28,13 @@ export interface AESXTSOptions {
   capacity?: number;
   /** Caller-loaded scalar AES modules and optional forward/inverse accelerators. */
   modules?: AESXTSModules;
+  /** Exact Wasm instances sharing one dedicated page, instead of modules. Reusable after destroy(). */
+  instances?: WasmInstances<AESXTSModules>;
 }
 /**
  * AES-XTS for storage data units with ciphertext stealing. Provides no authentication.
  * Supports 128- or 256-bit AES keys in distinct data/tweak pairs. All calls are synchronous,
- * use fixed private storage, support arbitrary external overlap and preserve output suffixes.
+ * use fixed storage, support arbitrary external overlap and preserve output suffixes.
  */
 export interface AESXTS {
   /** Selected execution backend. */
@@ -56,6 +58,6 @@ export interface AESXTS {
 }
 /**
  * Copy a 32- or 64-byte key (data key followed by a distinct tweak key) and prepare AES-XTS.
- * Allocates one 64 KiB page only during explicit synchronous setup. Equal key halves are rejected.
+ * Uses one 64 KiB page, supplied or allocated at setup. Equal key halves are rejected.
  */
 export function createAESXTS(key: Uint8Array, options: AESXTSOptions): AESXTS;
