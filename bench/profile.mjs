@@ -1,9 +1,13 @@
 // Run separately from benchmarks: V8 profiling/tracing changes execution cost.
 import assert from 'node:assert/strict';
+import { createCipheriv } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector';
 import lib from '../test/library.js';
+import { createAES } from '../src/aes.js';
 import { aesJS } from '../src/aes-js.js';
+import { aesWasm } from '../src/aes-wasm.js';
+import { prepareModules } from '../src/prepare.js';
 import { chachaJS } from '../src/chacha-js.js';
 import { salsaJS } from '../src/salsa-js.js';
 import { loadModules, loadChaChaModules, loadSalsaModules } from '../tools/modules.mjs';
@@ -19,7 +23,7 @@ const size = Number(process.env.PROFILE_SIZE || 4096), seconds = Number(process.
 const cpuFile = process.env.PROFILE_CPU, allocationFile = process.env.PROFILE_ALLOC;
 assert(!(cpuFile && allocationFile), 'Collect CPU and allocation profiles separately');
 assert(['aes', 'chacha', 'xchacha', 'salsa', 'xsalsa', 'xts'].includes(algorithm) && ['js', 'wasm'].includes(backend));
-assert(['public', 'kernel'].includes(scope) && ['encrypt', 'decrypt'].includes(direction));
+assert(['public', 'kernel', 'lifetime'].includes(scope) && ['encrypt', 'decrypt'].includes(direction));
 assert((algorithm === 'aes' ? [128, 192, 256] : algorithm === 'xts' ? [128, 256] : [256]).includes(keyBits));
 assert(Number.isInteger(size) && size >= 16 && size <= 1048576 && seconds > 0 && seconds <= 60);
 const isAES = algorithm === 'aes' || algorithm === 'xts', isSalsa = algorithm === 'salsa' || algorithm === 'xsalsa';
@@ -29,7 +33,27 @@ if (modules && process.env.PROFILE_SCALAR === '1') {
   delete modules.ctrSimd; delete modules.forwardSimd; delete modules.inverseSimd; delete modules.chachaSimd; delete modules.salsaSimd;
 }
 let run, destroy;
-if (scope === 'public') {
+if (scope === 'lifetime') {
+  assert(algorithm === 'aes' && mode === 'gcm' && direction === 'encrypt', 'Lifetime profiles cover AES-GCM encryption');
+  const options = { backend: backend === 'js' ? aesJS : aesWasm, capacity: Math.max(65536, size),
+    modules: modules && prepareModules(modules) };
+  const counter = new DataView(f.key.buffer);
+  new DataView(f.iv12.buffer).setUint32(8, 0);
+  let sequence = 0;
+  run = () => {
+    counter.setUint32(f.key.length - 4, ++sequence);
+    const context = createAES(f.key, options);
+    try {
+      return context.gcmEncrypt(f.iv12, f.input, output, f.aad);
+    } finally {
+      context.destroy();
+    }
+  };
+  const length = run();
+  const oracle = createCipheriv('aes-' + keyBits + '-gcm', f.key, f.iv12);
+  oracle.setAAD(f.aad);
+  assert.deepEqual(output.subarray(0, length), new Uint8Array(Buffer.concat([oracle.update(f.input), oracle.final(), oracle.getAuthTag()])));
+} else if (scope === 'public') {
   assert((algorithm === 'aes' ? ['ctr', 'cbc', 'gcm', 'ccm', 'kw', 'kwp'] : algorithm === 'xts' ? ['xts'] : algorithm === 'salsa' ? ['xor'] : ['xor', 'aead']).includes(mode));
   const factory = { aes: 'createAES', chacha: 'createChaCha20', xchacha: 'createXChaCha20', salsa: 'createSalsa20', xsalsa: 'createXSalsa20', xts: 'createAESXTS' }[algorithm];
   const context = lib[factory](f.key, { backend, modules, capacity: 1048576, gcm: mode === 'gcm' });
@@ -138,5 +162,5 @@ if (allocationFile) {
     direction, keyBits, size, operations, samplingInterval: 4096, includesCollected: true, profile }));
 }
 if (session) session.disconnect();
-destroy();
+destroy?.();
 console.log('Profile workload completed:', scope, algorithm, mode, direction, backend, size);

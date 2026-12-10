@@ -263,6 +263,14 @@ after preparing ciphertext and checking the result. `PROFILE_SIZE`,
 `PROFILE_SECONDS`, and `PROFILE_KEY_BITS` control the fixture (XTS uses two keys
 of the selected length). Set `PROFILE_SCALAR=1` to exclude optional accelerators.
 
+`PROFILE_SCOPE=lifetime PROFILE_CIPHER=aes PROFILE_MODE=gcm` profiles one
+encryption per fresh key, including context creation and destruction. Wasm
+reuses prepared modules. Use this scope to identify setup costs separately
+from the paired reference measurements. Run
+`node bench/profile-report.mjs --aes-lifetime "$RUN_DIR/cpu.cpuprofile"` to
+attribute samples to creation, encryption and destruction by call stack. GC
+samples are counted separately.
+
 `PROFILE_CPU="$RUN_DIR/cpu.cpuprofile"` starts inspector CPU sampling after
 setup and a 500 ms warmup. Use `PROFILE_ALLOC="$RUN_DIR/alloc.json"` in a
 separate run to sample allocations, including objects collected during the run.
