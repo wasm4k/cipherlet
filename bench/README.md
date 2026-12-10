@@ -221,6 +221,32 @@ Set `BENCH_PREPARED=1` to reuse `prepareModules()` results; compilation then occ
 outside the measured lifecycle. The default includes module construction for
 each context. Both modes retain independent memory and key expansion.
 
+To compare the full cost of a fresh AES-256-GCM key, run one pair and one
+message count per Node process:
+
+```sh
+for n in 1 8 64; do
+  BENCH_MESSAGES_PER_KEY=$n BENCH_COMPARE=jsVsNoble node bench/gcm-lifetime.mjs
+done
+```
+
+Use `jsVsNative`, `wasmVsAwasm`, or `wasmVsNative` for the other pairs.
+Each timed batch advances a deterministic key counter, encrypts the selected
+number of 4 KiB messages, and destroys the cipherlet context. Each message has
+a distinct 12-byte nonce under that key, 32 bytes of AAD and a 16-byte tag.
+Cipherlet reuses caller output buffers; noble, awasm and Node/OpenSSL allocate
+one complete result per message. All sides retain the batch's results. Wasm
+compilation and fixture preparation are outside the measurement; no RNG is timed.
+Both sides check every ciphertext and tag against SubtleCrypto on different
+keys before and after timing.
+
+The JSON files in the build directory report nanoseconds **per key**, including
+all its messages. Divide by the message count for amortized latency. The runner
+accepts 1–256 messages and the usual `BENCH_SAMPLES`, `BENCH_MS` and
+`BENCH_WARMUP_MS` settings. Archive reports in scratch between repeats.
+Apply the same placement, load and spread checks to each count independently;
+only narrow a crossover between counts with repeatable opposite directions.
+
 Profile separately from throughput measurement. For example:
 
 ```sh
