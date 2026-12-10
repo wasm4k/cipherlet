@@ -347,3 +347,23 @@ and 4 KiB controls covered both AES-128 and AES-256 in two independent
 processes. None of the bulk runs met the placement, load and spread requirements
 together. Keep the 2544-byte module. The earlier 0.89× observation remains an
 unconfirmed risk.
+
+### AES-GCM with a fresh key (2026-12-10)
+
+Two independent Windows Node 22 CPU profiles per backend sampled a warmed
+process creating an AES-256 context, encrypting one 4 KiB message and destroying
+the context. Wasm reused compiled modules. The percentages below are shares of
+sampled time by call stack; GC has its own category. The remaining samples were
+outside these phases.
+
+| Backend | Create | Encrypt | Destroy | GC |
+| --- | ---: | ---: | ---: | ---: |
+| JS | 52–55% | 30–32% | 1% | 10–12% |
+| Wasm | 45–46% | 10–12% | 8% | 30–35% |
+
+JS GHASH table setup accounted for 12–13% of the full lifetime. Wasm memory
+and instance construction together accounted for 25–27%. For short-lived keys,
+these profiles point to backend creation and allocation as better targets than
+the bulk encryption loop. Keep the current runtime: the
+[fresh-key comparisons](../docs/performance.md#fresh-aes-256-gcm-keys) did not
+establish a break-even count against noble, awasm or Node/OpenSSL.

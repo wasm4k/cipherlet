@@ -19,7 +19,7 @@ const inputs = runtimeSources(root).concat([
   'tools/ci/package.json', 'tools/ci/package-lock.json',
   'test/library.js', 'test/chacha-vectors.mjs', 'test/salsa-vectors.mjs',
   'bench/aes.mjs', 'bench/browser.mjs', 'bench/cases.mjs', 'bench/extra.mjs',
-  'bench/extra-cases.mjs', 'bench/chacha.mjs', 'bench/chacha-cases.mjs', 'bench/measure.mjs',
+  'bench/extra-cases.mjs', 'bench/chacha.mjs', 'bench/chacha-cases.mjs', 'bench/gcm-lifetime.mjs', 'bench/measure.mjs',
   'bench/references.mjs', 'bench/sodium.c', 'bench/idle.py'
 ]);
 const hash = createHash('sha256');

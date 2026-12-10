@@ -237,15 +237,16 @@ a distinct 12-byte nonce under that key, 32 bytes of AAD and a 16-byte tag.
 Cipherlet reuses caller output buffers; noble, awasm and Node/OpenSSL allocate
 one complete result per message. All sides retain the batch's results. Wasm
 compilation and fixture preparation are outside the measurement; no RNG is timed.
-Both sides check every ciphertext and tag against SubtleCrypto on different
-keys before and after timing.
+Both sides check every ciphertext and tag against SubtleCrypto before and
+after timing, using a different check key for the second pass.
 
 The JSON files in the build directory report nanoseconds **per key**, including
 all its messages. Divide by the message count for amortized latency. The runner
 accepts 1–256 messages and the usual `BENCH_SAMPLES`, `BENCH_MS` and
 `BENCH_WARMUP_MS` settings. Archive reports in scratch between repeats.
-Apply the same placement, load and spread checks to each count independently;
-only narrow a crossover between counts with repeatable opposite directions.
+Apply the same placement, load and spread checks to each count independently.
+Nearby counts can help locate a possible crossover; report one only when
+the opposite directions repeat in qualifying runs.
 
 Profile separately from throughput measurement. For example:
 

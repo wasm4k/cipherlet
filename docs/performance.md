@@ -1,12 +1,12 @@
 # Performance against reference libraries and native APIs
 
-<!-- performance-inputs: ec8e9c637aeab8069d692df81bebdb9ba2a90337da9162c78098205b7818de69 -->
+<!-- performance-inputs: c3954ae0647882c671f1e177f82fc7fd94e455f79eac8e772e6df3961ad2aa0c -->
 
-Cipherlet 0.1.0 runtime `a79e395`. The 4 KiB Node AES-GCM encryption row and the browser SubtleCrypto comparisons were measured on 2026-12-10 (benchmark revision `b2671e8`). Other rows were measured on 2026-12-09 on the same runtime and Wasm build (libsodium adapter `9e221be`). Each cell gives the median of paired **baseline time / cipherlet time**, followed by its 95% bootstrap interval. At the same input size, 1.20 means 20% higher throughput for cipherlet; 0.80 means 20% lower.
+Cipherlet 0.1.0 runtime `a79e395`. The fresh-key Node AES-GCM comparisons were measured on 2026-12-10 (`6134b29`). The retained-key 4 KiB Node AES-GCM encryption row and browser SubtleCrypto comparisons are from the same day (`b2671e8`). Other rows were measured on 2026-12-09 on the same runtime and Wasm build (libsodium adapter `9e221be`). Each cell gives the median of paired **baseline time / cipherlet time**, followed by its 95% bootstrap interval. At the same input size, 1.20 means 20% higher throughput for cipherlet; 0.80 means 20% lower.
 
-**One comparison is confirmed:** cipherlet JS had higher throughput than noble for 4 KiB AES-256-GCM encryption in Node. It met the load and spread limits on both December 9 and 10; the table gives the latest ratio in bold. All other estimates are **inconclusive**. An interval from one run cannot correct for competing host activity.
+**One retained-key comparison is confirmed:** cipherlet JS had higher throughput than noble for 4 KiB AES-256-GCM encryption in Node. It met the load and spread limits on both December 9 and 10; the table gives the latest ratio in bold. All other retained-key estimates are **inconclusive**. An interval from one run cannot correct for competing host activity.
 
-Cipherlet retains the expanded key and reuses caller outputs. Noble and awasm use their one-shot APIs: CTR/CBC and raw streams reuse outputs. GCM, KW/KWP and awasm authenticated stream ciphers allocate results; noble authenticated stream ciphers receive caller outputs. The references perform their per-message key setup inside the call. Node/OpenSSL includes per-message setup and output allocation; libsodium reuses outputs through the Node native adapter. Loading, compilation and cipherlet setup are outside the timed calls.
+Cipherlet reuses caller outputs throughout. In the retained-key comparisons it also reuses the expanded key. Noble and awasm use their one-shot APIs: CTR/CBC and raw streams reuse outputs. GCM, KW/KWP and awasm authenticated stream ciphers allocate results; noble authenticated stream ciphers receive caller outputs. The references perform their per-message key setup inside the call. Node/OpenSSL includes per-message setup and output allocation; libsodium reuses outputs through the Node native adapter. Loading and compilation are outside the timed calls.
 
 ## Node
 
@@ -42,6 +42,21 @@ Node 22 on Windows x64 for noble-ciphers 2.4.0, awasm-noble 0.1.4 and Node/OpenS
 
 Noble and awasm do not expose matching CCM/XTS APIs. Raw streams and CTR use the same XOR operation in both directions.
 
+### Fresh AES-256-GCM keys
+
+Windows Node, 4 KiB per message. One timed operation starts with raw key bytes, encrypts the whole batch with distinct 12-byte nonces, and includes public cleanup. Cipherlet creates and destroys one context per batch and reuses caller outputs; noble, awasm and Node/OpenSSL set up each message and allocate its ciphertext and tag. Wasm modules are precompiled. The caller keeps all outputs until the batch completes. Both sides check every ciphertext and tag against SubtleCrypto before and after timing.
+
+| Messages per key | JS vs noble | Wasm vs awasm | JS vs Node/OpenSSL | Wasm vs Node/OpenSSL |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.84 [0.68–0.99] | 0.38 [0.26–0.45] | 0.056 [0.037–0.062] | 0.070 [0.044–0.090] |
+| 2 | 1.33 [1.17–1.66] | 0.71 [0.66–0.75] | — | — |
+| 3 | — | 1.03 [0.94–1.12] | — | — |
+| 4 | — | 1.27 [0.81–1.36] | — | — |
+| 8 | 2.71 [2.14–2.94] | 2.03 [1.83–2.34] | 0.14 [0.14–0.21] | 0.24 [0.23–0.67] |
+| 64 | 3.41 [3.20–3.75] | 5.01 [3.81–5.22] | 0.19 [0.15–0.21] | 0.65 [0.39–1.00] |
+
+An em dash means not measured. **All fresh-key estimates are inconclusive:** none of the 34 series met the spread limits. At three messages the Wasm/awasm estimates fell on both sides of parity; there is no established break-even count. The focused runs near parity used 1100 ms of warmup and 180 ms per side.
+
 ## Browsers
 
 Windows x64, AES-256 encryption. The 4 KiB library comparisons use the same reference versions as Node; all are **inconclusive**.
@@ -70,7 +85,7 @@ SubtleCrypto reuses an imported AES key. Its time includes the Promise, completi
 
 Host CPU: x86-64 CPU. AES uses 256-bit keys (two for XTS); all contexts have 64 KiB message capacity. The Wasm build includes the available SIMD accelerators. AES-GCM at 64 B, CBC encryption and KW/KWP use scalar AES. Bulk CTR/GCM, CBC decryption, XTS and stream ciphers use SIMD for complete batches. CCM combines SIMD counter batches with a scalar CBC-MAC. GCM uses SIMD GHASH at every measured size; Poly1305 uses scalar code.
 
-Each refreshed cell shows its most recent completed series. Both implementations must match the oracle before and after timing. Each Node series warmed both implementations for 550 ms, then alternated the order of 15 adjacent pairs of at least 65 ms per side. Browsers used 800 ms and 80 ms respectively. A direction qualifies only if repeated with verified CPU placement, at most 25% total activity and 20% on the sibling, ratio IQR at most 10%, each timing IQR at most 15%, and intervals on the same side of 1. A missing measurement is not evidence of equal speed.
+Each refreshed cell shows its most recent completed series. Both implementations must match the oracle before and after timing. The standard Node series warmed both implementations for 550 ms, then alternated the order of 15 adjacent pairs of at least 65 ms per side. Browsers used 800 ms and 80 ms respectively. A direction qualifies only if repeated with verified CPU placement, at most 25% total activity and 20% on the sibling, ratio IQR at most 10%, each timing IQR at most 15%, and intervals on the same side of 1. A missing measurement is not evidence of equal speed.
 
 Measured Wasm: Clang 19, Binaryen, `simd128`. The module set digest covers the sorted `.wasm` filenames, each followed by a NUL byte and the 32-byte SHA-256 digest of the module.
 
