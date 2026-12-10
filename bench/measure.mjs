@@ -42,12 +42,67 @@ export function bootstrapMedianInterval(ratios) {
   return [quantile(boot, 0.025), quantile(boot, 0.975)];
 }
 
-export function measureRuns(runs, options) {
+function sampleOptions(options) {
   const { samples, duration } = options;
   const warmup = options.warmup === undefined ? Math.max(250, duration * 3) : options.warmup;
   if (!Number.isInteger(samples) || samples < 1 || !Number.isFinite(duration) || duration <= 0)
     throw new Error('Use positive sample counts and durations');
   if (!Number.isFinite(warmup) || warmup <= 0) throw new Error('Use a positive warmup duration');
+  return { samples, duration, warmup };
+}
+
+function timeSync(fn, milliseconds) {
+  const start = performance.now(); let count = 0, elapsed;
+  do {
+    for (let i = 0; i < 8; i++) fn();
+    count += 8; elapsed = performance.now() - start;
+  } while (elapsed < milliseconds);
+  return elapsed * 1e6 / count;
+}
+
+function pairedStatistics(baselineSamples, candidateSamples) {
+  function spread(values) {
+    const s = sorted(values);
+    return (quantile(s, 0.75) - quantile(s, 0.25)) / quantile(s, 0.5);
+  }
+  const ratios = baselineSamples.map((value, i) => value / candidateSamples[i]);
+  const [lower95, upper95] = bootstrapMedianInterval(ratios);
+  const relativeIqr = spread(ratios), baselineIqr = spread(baselineSamples), candidateIqr = spread(candidateSamples);
+  return {
+    median: median(ratios), lower95, upper95, relativeIqr, baselineIqr, candidateIqr,
+    stable: ratios.length >= 9 && relativeIqr <= 0.10 && baselineIqr <= 0.15 && candidateIqr <= 0.15,
+    baselineSamples, candidateSamples
+  };
+}
+
+// Browser WebCrypto returns a Promise for each message. Await completion on
+// that side only; keep the synchronous candidate's ordinary call overhead.
+export async function measureAsyncBaseline(baseline, candidate, comparison, options) {
+  const { samples, duration, warmup } = sampleOptions(options);
+  const baselineSamples = [], candidateSamples = [];
+  async function timeBaseline(milliseconds) {
+    const start = performance.now(); let count = 0, elapsed;
+    do {
+      await baseline();
+      count++; elapsed = performance.now() - start;
+    } while (elapsed < milliseconds);
+    return elapsed * 1e6 / count;
+  }
+  await timeBaseline(warmup);
+  timeSync(candidate, warmup);
+  for (let i = 0; i < samples; i++) {
+    if (i % 2 === 0) baselineSamples.push(await timeBaseline(duration));
+    candidateSamples.push(timeSync(candidate, duration));
+    if (i % 2 === 1) baselineSamples.push(await timeBaseline(duration));
+  }
+  return {
+    ns: { [comparison.baseline]: median(baselineSamples), [comparison.candidate]: median(candidateSamples) },
+    comparisons: { [comparison.name]: pairedStatistics(baselineSamples, candidateSamples) }
+  };
+}
+
+export function measureRuns(runs, options) {
+  const { samples, duration, warmup } = sampleOptions(options);
   const comparisons = (options.comparisons || selectComparisons(options.include))
     .map(c => ({ ...c, baselineSamples: [], candidateSamples: [] }));
   if (!comparisons.length) throw new Error('Select at least one comparison');
@@ -55,40 +110,18 @@ export function measureRuns(runs, options) {
   runs = runs.filter(r => selected.has(r.name));
   const byName = Object.fromEntries(runs.map(r => [r.name, r]));
   const timings = Object.fromEntries(runs.map(r => [r.name, []]));
-  function time(fn, milliseconds = duration) {
-    const start = performance.now(); let count = 0, elapsed;
-    do {
-      for (let i = 0; i < 8; i++) fn();
-      count += 8; elapsed = performance.now() - start;
-    } while (elapsed < milliseconds);
-    return elapsed * 1e6 / count;
-  }
-  function spread(a) {
-    const s = sorted(a);
-    return (quantile(s, 0.75) - quantile(s, 0.25)) / quantile(s, 0.5);
-  }
-  for (const run of runs) time(run.fn, warmup);
+  for (const run of runs) timeSync(run.fn, warmup);
   for (let sample = 0; sample < samples; sample++) {
     for (let j = 0; j < comparisons.length; j++) {
       const c = comparisons[(sample + j) % comparisons.length];
       const order = sample % 2 ? ['candidate', 'baseline'] : ['baseline', 'candidate'];
       for (const side of order) {
-        const value = time(byName[c[side]].fn);
+        const value = timeSync(byName[c[side]].fn, duration);
         c[side + 'Samples'].push(value); timings[c[side]].push(value);
       }
     }
   }
   const stats = {};
-  for (const c of comparisons) {
-    const ratios = c.baselineSamples.map((value, i) => value / c.candidateSamples[i]);
-    const [lower95, upper95] = bootstrapMedianInterval(ratios);
-    const relativeIqr = spread(ratios), baselineIqr = spread(c.baselineSamples), candidateIqr = spread(c.candidateSamples);
-    stats[c.name] = {
-      median: median(ratios), lower95, upper95,
-      relativeIqr, baselineIqr, candidateIqr,
-      stable: samples >= 9 && relativeIqr <= 0.10 && baselineIqr <= 0.15 && candidateIqr <= 0.15,
-      baselineSamples: c.baselineSamples, candidateSamples: c.candidateSamples
-    };
-  }
+  for (const c of comparisons) stats[c.name] = pairedStatistics(c.baselineSamples, c.candidateSamples);
   return { ns: Object.fromEntries(Object.entries(timings).map(([name, values]) => [name, median(values)])), comparisons: stats };
 }

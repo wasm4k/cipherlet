@@ -29,6 +29,22 @@ scratch. Include the `Wasm module set SHA-256:` line printed by
 `node tools/performance-doc.mjs --check "$CRYPTO4K_BUILD_DIR"` for the measured
 build. Short release CI timings remain in the release report.
 
+For browser-native AES-GCM, build the browser bundle and run one pair per
+process. Use `jsVsNative` for the JavaScript fallback and `wasmVsNative` for
+Wasm. For example:
+
+```sh
+node tools/bundle.mjs
+BENCH_COMPARE=wasmVsNative BENCH_SIZES=64,4096,65536 BENCH_CAPACITY=65536 \
+  BENCH_KEY_BITS=256 BENCH_SAMPLES=15 BENCH_MS=80 BENCH_WARMUP_MS=800 node bench/browser.mjs
+```
+
+This measures completed encryptions on the loopback origin. The browser reuses
+an imported `CryptoKey` and returns a new buffer for each awaited
+`SubtleCrypto.encrypt` call. Cipherlet reuses its key and output and runs
+synchronously. Both sides check ciphertext and tag against Node before and
+after timing; key import and validation are outside the timed samples.
+
 Browser benchmarks and `test/browser.mjs` also accept
 `BROWSER_ENGINE=firefox` or `webkit`, with `BROWSER_EXECUTABLE` pointing to the
 matching Playwright-compatible executable. Chromium remains the default.

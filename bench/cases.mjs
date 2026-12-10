@@ -76,6 +76,10 @@ export function makeRun(name, contexts, libraries, args) {
 export function verifyRun(run, expected) {
   const result = run.fn();
   const actual = typeof result === 'number' ? run.output.subarray(0, result) : result;
+  verifyBytes(run.name, actual, expected);
+}
+
+export function verifyBytes(name, actual, expected) {
   if (!actual || actual.length !== expected.length || !actual.every((v, i) => v === expected[i]))
-    throw new Error('Benchmark output mismatch: ' + run.name);
+    throw new Error('Benchmark output mismatch: ' + name);
 }
