@@ -34,6 +34,10 @@ function initializeXTS(key, options, capacity, xts, core) {
   if (core.inverseKey) core.inverseKey(nr);
   if (core.simdKey) core.simdKey(nr);
   var tweakKeyIsActive = false;
+  if (core.shared) {
+    // A restored snapshot starts with the data key in the forward schedule.
+    core.afterRestore = function () { tweakKeyIsActive = false; };
+  }
   function clear(p, n) { for (var j = p; j < p + n; j++) b[j] = 0; }
   function move(to, from, n) { for (var j = 0; j < n; j++) b[to + j] = b[from + j]; }
   function block(p, decrypt) {

@@ -27,7 +27,7 @@ export interface ChaCha20Options {
   capacity?: number;
   /** Module bytes loaded by the caller before setup. */
   modules?: ChaCha20Modules;
-  /** Exact Wasm instances sharing one dedicated page, instead of modules. Reusable after destroy(). */
+  /** Exact Wasm instances on one page. Exclusive by default; mode: 'shared' allows other live keys. */
   instances?: WasmInstances<ChaCha20Modules>;
 }
 
@@ -64,7 +64,7 @@ export interface ChaCha20 {
    * Output needs input.length - 16 bytes. Nonce and AAD must match encryption.
    */
   decrypt(nonce: Uint8Array, input: Uint8Array, output: Uint8Array, aad?: Uint8Array): number;
-  /** Erase all context memory and permanently disable operations. Safe to repeat. */
+  /** Erase this key's state and disable calls. A shared workspace is wiped if this key is resident. Safe to repeat. */
   destroy(): void;
 }
 

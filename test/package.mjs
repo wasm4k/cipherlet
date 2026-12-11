@@ -253,6 +253,17 @@ for (const [format, api] of Object.entries({ cjs: library, esm })) {
   }
   assert(new Uint8Array(ownedMemory.buffer).every(byte => byte === 0));
   nodeChecks[format]++;
+  const shared = vectors.aes.filter(row => row.mode === 'gcm').map(row => ({
+    row, ctx: api.createAES(new Uint8Array(row.key), { backend: 'wasm', instances: { ...ownedInstances, mode: 'shared' } })
+  }));
+  try {
+    for (const { row, ctx } of shared) {
+      const plain = new Uint8Array(row.input.length);
+      assert.equal(ctx.gcmDecrypt(new Uint8Array(row.iv), new Uint8Array(row.expected), plain), plain.length);
+      assert.deepEqual([...plain], row.input);
+      nodeChecks[format]++;
+    }
+  } finally { shared.forEach(entry => entry.ctx.destroy()); }
 }
 console.log('Installed independent Node builds:', nodeChecks);
 

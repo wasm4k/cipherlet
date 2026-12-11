@@ -42,7 +42,7 @@ export interface AESOptions {
   gcm?: boolean;
   /** Supply the scalar artifacts and optional SIMD bytes; all initialization is synchronous. */
   modules?: AESModules;
-  /** Use these exact Wasm instances instead of modules. Exclusive until destroy() wipes and releases their memory. */
+  /** Exact Wasm instances instead of modules. Exclusive by default; mode: 'shared' allows other live keys. */
   instances?: WasmInstances<AESModules>;
 }
 
@@ -130,7 +130,7 @@ export interface AES {
    * @throws {Error} On authentication failure or a truncated tag. Discard output; it may contain unauthenticated plaintext.
    */
   ccmDecrypt(nonce: Uint8Array, input: Uint8Array, output: Uint8Array, aad?: Uint8Array, tagLength?: number): number;
-  /** Zero all context memory and permanently disable cipher calls. Safe to call repeatedly. */
+  /** Erase this key's state and disable calls. A shared workspace is wiped if this key is resident. Safe to repeat. */
   destroy(): void;
 }
 

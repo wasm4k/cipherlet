@@ -25,7 +25,7 @@ export interface Salsa20Options {
   capacity?: number;
   /** Caller-loaded module bytes. */
   modules?: Salsa20Modules;
-  /** Exact Wasm instances sharing one dedicated page, instead of modules. Reusable after destroy(). */
+  /** Exact Wasm instances on one page. Exclusive by default; mode: 'shared' allows other live keys. */
   instances?: WasmInstances<Salsa20Modules>;
 }
 /**
@@ -47,7 +47,7 @@ export interface Salsa20 {
    * Both default to zero; wrap past 2^64 blocks is rejected. Returns bytes written.
    */
   xor(nonce: Uint8Array, input: Uint8Array, output: Uint8Array, counterLow?: number, counterHigh?: number): number;
-  /** Erase all fixed memory and permanently disable calls; safe to repeat. */
+  /** Erase this key's state and disable calls. A shared workspace is wiped if this key is resident. Safe to repeat. */
   destroy(): void;
 }
 

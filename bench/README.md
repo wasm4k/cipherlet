@@ -255,6 +255,14 @@ compares that complete lifetime with fresh instances of already compiled modules
 set `BENCH_PRIOR_BUILD` to the other build. `BENCH_REVERSE=1` reverses warmup
 and starting order for an independent repeat.
 
+`node bench/shared-keys.mjs` measures complete AES-256-GCM encryptions with two
+live keys. Use `BENCH_COMPARE=sharedVsExclusive` for one shared slot versus two
+exclusive slots; use `sharedVsAwasm` or `sharedVsNative` for external one-shot
+comparisons. `BENCH_SIZE` defaults to 4096 bytes. `BENCH_KEY_BURST` selects
+messages per key before switching (1 by default; 0 stays on one resident key).
+Setup and destruction are untimed. Each key gets fresh IVs, and SubtleCrypto
+checks both keys before and after the paired timings.
+
 Profile separately from throughput measurement. For example:
 
 ```sh

@@ -96,6 +96,9 @@ createChaCha20(new Uint8Array(32), { backend: chachaWasm, instances: { chacha: e
 createXChaCha20(new Uint8Array(32), { backend: chachaWasm, instances: { chacha: exact, chachaSimd: exact, memory: heap } });
 createXSalsa20(new Uint8Array(32), { backend: salsaWasm, instances: { salsa: exact } });
 createAES(bytes, { backend: aesWasm, instances: { aes: exact, inverse: exact, ctr: exact, ghash: exact } });
+createAES(bytes, { backend: aesWasm, instances: { aes: exact, inverse: exact, ctr: exact, ghash: exact, mode: 'shared' } });
+// @ts-expect-error only cooperative sharing or exclusive ownership is supported
+createChaCha20(bytes, { backend: chachaWasm, instances: { chacha: exact, mode: 'concurrent' } });
 createAESXTS(new Uint8Array(64), { backend: aesWasm, instances: { aes: exact, inverse: exact } });
 // @ts-expect-error the scalar instance is mandatory, even with an accelerator
 createChaCha20(new Uint8Array(32), { backend: chachaWasm, instances: { chachaSimd: exact } });

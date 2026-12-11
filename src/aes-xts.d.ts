@@ -28,7 +28,7 @@ export interface AESXTSOptions {
   capacity?: number;
   /** Caller-loaded scalar AES modules and optional forward/inverse accelerators. */
   modules?: AESXTSModules;
-  /** Exact Wasm instances sharing one dedicated page, instead of modules. Reusable after destroy(). */
+  /** Exact Wasm instances on one page. Exclusive by default; mode: 'shared' allows other live keys. */
   instances?: WasmInstances<AESXTSModules>;
 }
 /**
@@ -53,7 +53,7 @@ export interface AESXTS {
    * Returns bytes written. XTS does not detect tampering or incorrect tweaks.
    */
   decrypt(tweak: Uint8Array, input: Uint8Array, output: Uint8Array): number;
-  /** Erase both expanded keys and all fixed storage; permanently disable calls. Safe to repeat. */
+  /** Erase both keys and disable calls. A shared workspace is wiped if this context is resident. Safe to repeat. */
   destroy(): void;
 }
 /**

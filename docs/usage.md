@@ -148,16 +148,48 @@ when adding SIMD instances; omit any accelerator the host cannot instantiate.
 
 Anyone holding the memory or an instance that exports it can read or modify the
 key. Keep both inside trusted code. Supply keys, nonces, messages and outputs in
-separate buffers from the workspace. The entire workspace is cleared on open and
-on destruction. Do not grow it (even by zero pages), instantiate another kernel
-into it while in use, or share it between live contexts. The same package runtime
-rejects a second checkout; the application owns exclusivity across package copies,
-module formats and direct kernel calls. A destroyed context stays unusable.
+separate buffers from the workspace. In the default exclusive mode, the entire
+workspace is cleared on open and on destruction; a second live context cannot
+use it. Do not grow the memory (even by zero pages) or instantiate another
+kernel into it while in use. The application owns exclusivity across package
+copies, module formats and direct kernel calls. A destroyed context stays unusable.
 
 An instance does not expose its original binary. When you instantiate kernels
 yourself, use the matching release's audited artifacts; the factory can check
 exports and visible memory identity but cannot verify the original size or code.
 Passing bytes or prepared handles through `modules` retains the normal size checks.
+
+#### Several live keys on one slot
+
+Set `mode: 'shared'` on the instance set when several keys should stay live on
+the same unshared Wasm memory. Operations remain synchronous:
+
+```js
+var slot = { chacha: instance, mode: 'shared' };
+var a = createChaCha20(keyA, { backend: chachaWasm, instances: slot });
+var b;
+try {
+  b = createChaCha20(keyB, { backend: chachaWasm, instances: slot });
+  a.encrypt(nonceA, messageA, outputA);
+  b.encrypt(nonceB, messageB, outputB);
+  a.decrypt(nonceA, outputA, plaintextA);
+} finally {
+  a.destroy();
+  if (b) b.destroy();
+}
+```
+
+Each call processes a complete message. Consecutive calls on the resident key
+do not copy its key state. Switching keys restores the incoming key's prepared
+state and clears the previous key's scratch. The payload window stays in Wasm.
+Calls on the slot cannot overlap or re-enter, and an exclusive context cannot
+use it until every shared context is destroyed.
+
+Each ChaCha or Salsa context keeps a 32-byte key snapshot. AES keeps its
+expanded keys and, when enabled, a 64 KiB GHASH table per key; the public AES
+lookup tables are shared. Destroying a context wipes its snapshot and wipes the
+workspace if its key is resident. Destroying a parked context leaves the other
+key alone. Separate slots avoid switch costs when keys alternate frequently.
 
 Node can read raw Wasm files through package exports. This uses synchronous
 application I/O before synchronous context creation:

@@ -4,7 +4,9 @@
 
 All Wasm cipher factories accept caller-owned kernel instances. An application
 can select a set for each context and reuse it for another key after destruction.
-The kernels re-export the memory they import.
+The kernels re-export the memory they import. With `instances.mode: 'shared'`,
+multiple live keys can use the same slot. Switching keys restores prepared
+state; consecutive operations on the same key keep it in Wasm.
 
 ## 0.1.0
 

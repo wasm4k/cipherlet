@@ -459,3 +459,25 @@ ordinary context creation, swapping just the old and new binaries measured
 export so the caller can omit the memory argument and the backend can verify
 the binding. [Usage and ownership](../docs/usage.md#caller-owned-wasm-instances)
 and [external comparisons](../docs/performance.md#fresh-aes-256-gcm-keys).
+
+### Sharing a caller-owned slot between live keys (2026-12-11)
+
+Two retained AES-256-GCM keys used either two exclusive Wasm slots or one
+shared slot. A switch restores the incoming key's prepared state, including
+the 64 KiB GHASH table. Consecutive calls on the same key skip restoration.
+The production switch clears the parts of memory it does not overwrite and
+keeps public AES tables across AES calls. No payload window is saved.
+
+| Payload | Key selection | Shared / exclusive throughput, two runs |
+| --- | --- | ---: |
+| 64 B | One resident key | 0.903×, 0.939× |
+| 64 B | Alternate every message | 0.266×, 0.244× |
+| 4 KiB | One resident key | 1.008×, 0.979× |
+| 4 KiB | Alternate every message | 0.835×, 0.842× |
+| 4 KiB | Eight messages per key | 0.974×, 0.951× |
+
+These are diagnostic pairs, not qualified speed claims. The initial version
+wiped both pages before restoring the key; at 4 KiB it measured 0.711× and
+0.698× when alternating every message. Node 22 on Linux x64 used
+15 adjacent pairs at 100 ms per side after 800 ms warmup, with opposite
+starting orders in fresh processes. Host activity exceeded the limits.

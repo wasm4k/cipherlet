@@ -30,7 +30,7 @@ export interface XSalsa20 {
    * Output needs input.length - 16 bytes. Returns plaintext length, or -1 with output untouched.
    */
   decrypt(nonce: Uint8Array, input: Uint8Array, output: Uint8Array): number;
-  /** Erase the master key, derived key and all fixed storage; permanently disable calls. Safe to repeat. */
+  /** Erase this key's state and disable calls. A shared workspace is wiped if this key is resident. Safe to repeat. */
   destroy(): void;
 }
 /** Prepare XSalsa20/secretbox synchronously in one fixed 64 KiB page, independent of capacity. */

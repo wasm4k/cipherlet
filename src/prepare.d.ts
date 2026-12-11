@@ -18,6 +18,12 @@ export type WasmBinary = Uint8Array | PreparedWasmModule;
 export type WasmInstances<T> = { readonly [K in keyof T]: WebAssembly.Instance } & {
   /** Optional for kernels that export their imported memory; otherwise required. */
   readonly memory?: WebAssembly.Memory;
+  /**
+   * Default: 'exclusive', one live key per memory. With 'shared', multiple live
+   * keys take turns on the same unshared memory. A key switch restores prepared
+   * state. Calls are synchronous and must not re-enter the slot. Destroy every key.
+   */
+  readonly mode?: 'exclusive' | 'shared';
 };
 
 /** Preserve module names and optional entries while replacing bytes with compiled code. */

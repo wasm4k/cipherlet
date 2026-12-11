@@ -45,6 +45,7 @@ for (const accelerated of simdBuild ? [false, true] : [false]) {
     const instances = kernels(mem, required.concat(accelerated ? optional : []));
     assert.equal(instances[primary].exports.memory, mem);
     let previous;
+    const sharedCases = [];
     for (let pass = 0; pass < 3; pass++) {
       // The caller can supply the memory explicitly or let the factory infer it.
       const options = { backend: 'wasm', instances: pass === 1 ? { ...instances, memory: mem } : instances };
@@ -54,7 +55,7 @@ for (const accelerated of simdBuild ? [false, true] : [false]) {
       const name = family === 'aes' ? 'createAES' : family === 'xts' ? 'createAESXTS' :
         family === 'chacha' ? (extended ? 'createXChaCha20' : 'createChaCha20') : (extended ? 'createXSalsa20' : 'createSalsa20');
       bytes.fill(0xa9);
-      const ctx = lib[name](key, options);
+      let ctx = lib[name](key, options);
       assert.equal(ctx.simd, optional.some(n => n in instances));
       previous?.destroy();
       assert.throws(() => lib[name](key, { ...options, instances: { ...instances } }), /in use/);
@@ -93,7 +94,35 @@ for (const accelerated of simdBuild ? [false, true] : [false]) {
       ctx.destroy(); assert(bytes.every(v => v === 0));
       assert.throws(() => sealed(packet), /destroyed/);
       previous = ctx;
+      sharedCases.push(() => {
+        ctx = lib[name](key, { ...options, instances: { ...instances, mode: 'shared' } });
+        return {
+          decrypt() {
+            plain.fill(0);
+            assert.equal(opened(expected, plain), input.length);
+            assert.deepEqual(plain, input);
+            if (expected.length > input.length) {
+              plain.fill(73);
+              assert.equal(opened(packet, plain), -1);
+              assert(plain.every(v => v === 73));
+            }
+          },
+          encrypt() {
+            assert.equal(sealed(packet), expected.length);
+            assert.deepEqual(packet, new Uint8Array(expected));
+          },
+          destroy() { ctx.destroy(); }
+        };
+      });
     }
+    // Restore after decrypt more than once: XTS must also reset its JS schedule cache.
+    const live = sharedCases.map(create => create());
+    for (const ctx of live) ctx.decrypt();
+    for (const ctx of live) ctx.decrypt();
+    for (const ctx of live) ctx.encrypt();
+    live[1].destroy();
+    live[2].destroy(); live[0].encrypt(); live[0].destroy();
+    assert(bytes.every(v => v === 0));
   }
 }
 
@@ -152,4 +181,77 @@ try {
     ctx.destroy();
   }
 } finally { Object.assign(WebAssembly, originals); }
-console.log('Caller-owned Wasm instances: six factories, exact reuse, authentication, isolation and full erasure passed.');
+
+// Observe copies at the workspace boundary, including erasure of the parked key.
+const share = key => lib.createChaCha20(key, { backend: 'wasm', instances: { chacha, memory: m, mode: 'shared' } });
+const keyB = new Uint8Array(32).fill(23), first = share(plainKey), second = share(keyB);
+const iv = new Uint8Array(12), out = new Uint8Array(input.length + 16);
+const expectedA = native('chacha20-poly1305', plainKey, iv, true);
+const expectedB = native('chacha20-poly1305', keyB, iv, true);
+assert.throws(() => open(), /in use/);
+assert.throws(() => open({ instances: { ...instances, mode: 'other' } }), /mode/);
+assert.throws(() => first.encrypt(iv, input, bytes), /aliases/);
+let restores = 0, savedKey, failRestore = false;
+Uint8Array.prototype.set = function (value, at) {
+  const result = set.call(this, value, at);
+  if (this.buffer === m.buffer && at === 0 && value.length === 32) {
+    restores++;
+    savedKey = value;
+    assert.throws(() => second.encrypt(iv, input, out), /in use/);
+    assert.throws(() => second.destroy(), /in use/);
+    assert.throws(() => share(keyB), /in use/);
+    if (failRestore) throw new Error('injected restore failure');
+  }
+  return result;
+};
+try {
+  first.encrypt(iv, input, out, aad); assert.deepEqual(Buffer.from(out), expectedA);
+  first.decrypt(iv, out, new Uint8Array(input.length), aad);
+  assert.equal(restores, 1, 'consecutive calls do not restore the resident key');
+  const firstSnapshot = savedKey;
+  failRestore = true;
+  assert.throws(() => second.encrypt(iv, input, out, aad), /restore failure/);
+  assert(bytes.every(v => v === 0));
+  failRestore = false;
+  second.encrypt(iv, input, out, aad); assert.deepEqual(Buffer.from(out), expectedB);
+  const secondSnapshot = savedKey;
+  first.destroy(); first.destroy();
+  assert(firstSnapshot.every(v => v === 0));
+  assert.deepEqual(secondSnapshot, keyB);
+  assert.throws(() => first.xor(iv, input, out), /destroyed/);
+  second.encrypt(iv, input, out, aad); assert.deepEqual(Buffer.from(out), expectedB);
+  second.destroy(); assert(secondSnapshot.every(v => v === 0));
+} finally { Uint8Array.prototype.set = set; }
+assert(bytes.every(v => v === 0));
+const exclusive = open();
+assert.throws(() => share(keyB), /in use/);
+exclusive.destroy();
+
+// A failed shared open can erase the workspace but must preserve all other keys.
+const survivor = share(plainKey);
+Uint8Array.prototype.set = function (value, at) {
+  const result = set.call(this, value, at);
+  if (this.buffer === m.buffer && value === keyB) throw new Error('injected setup failure');
+  return result;
+};
+try { assert.throws(() => share(keyB), /setup failure/); }
+finally { Uint8Array.prototype.set = set; }
+assert(bytes.every(v => v === 0));
+survivor.encrypt(iv, input, out, aad); assert.deepEqual(Buffer.from(out), expectedA);
+survivor.destroy(); assert(bytes.every(v => v === 0));
+
+// A one-page workspace can hold different families. In particular the AES
+// public tables must be restored after a stream cipher has used their bytes.
+const mixed = { ...aesOne, ...instances, mode: 'shared' };
+const aesKey = new Uint8Array(16).fill(41), iv16 = new Uint8Array(16);
+const block = lib.createAES(aesKey, { backend: 'wasm', instances: mixed, gcm: false });
+const stream = lib.createChaCha20(keyB, { backend: 'wasm', instances: mixed });
+const cipher = native('aes-128-ctr', aesKey, iv16), moved = new Uint8Array(input.length + 1);
+for (let i = 0; i < 2; i++) {
+  moved.set(input);
+  block.ctr(iv16, moved.subarray(0, -1), moved.subarray(1));
+  assert.deepEqual(Buffer.from(moved.subarray(1)), cipher);
+  stream.encrypt(iv, input, out, aad); assert.deepEqual(Buffer.from(out), expectedB);
+}
+stream.destroy(); block.destroy(); assert(bytes.every(v => v === 0));
+console.log('Caller-owned Wasm instances: six factories, exclusive and shared keys, authentication, isolation and full erasure passed.');
