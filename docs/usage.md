@@ -139,6 +139,11 @@ All kernels in a session use the same memory. GCM needs two pages; all other
 sessions use one. You can use prepared modules or pass exact `instances`,
 including `mode: 'shared'`, as described below.
 
+The AES accelerators implement bulk operations. For example, `ctrSimd` runs
+eight counters together; the scalar kernels handle key and table setup, short
+inputs and counter-field boundaries. Those kernels are used on SIMD-capable
+engines too. GCM and CCM decryption use forward AES and never require `inverse`.
+
 For raw 12-byte-nonce ChaCha20, `cipherlet/chacha20-wasm-xor` exports
 `createChaCha20Xor(key, options)`. Supply `{ modules: { chachaSimd } }` to
 require SIMD, or also supply `chacha` as a fallback. Setup selects one kernel;

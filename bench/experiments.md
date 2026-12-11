@@ -481,3 +481,51 @@ wiped both pages before restoring the key; at 4 KiB it measured 0.711× and
 0.698× when alternating every message. Node 22 on Linux x64 used
 15 adjacent pairs at 100 ms per side after 800 ms warmup, with opposite
 starting orders in fresh processes. Host activity exceeded the limits.
+
+### One Wasm file per mode and direction (2026-12-11)
+
+We tried statically linking the code needed by each of the 14 operation
+families, in both directions. The package keeps four forward AES operations
+and raw IETF ChaCha20 XOR that already work with one released file. The
+[directional API](../docs/usage.md#one-mode-and-direction) skips unrelated
+instances and key schedules. It adds no Wasm files; all eleven binaries are
+byte-identical to the previous build.
+
+| Operations | Result |
+| --- | --- |
+| AES-CBC encryption, KW and KWP wrapping | Use only `aes.wasm`: 3,873 bytes instead of 9,915 for the three required scalar files of the general one-page factory. CBC already makes one payload call per window; wrapping already runs its six rounds in Wasm. The inverse-only prototypes for decryption and unwrapping fit but did not justify another file. |
+| AES-XTS | Scalar encryption needs only `aes.wasm`. With SIMD, load only the accelerator for the requested direction. Fitting the tweak and SIMD encrypt path in one file measured 0.42× at 64 B in both Node repeats; decrypt also lost on small data units. |
+| AES-CTR | The scalar and SIMD standalone builds fit in 3,241 and 4,015 bytes. Both retained bulk throughput near the split kernels. Short SIMD cases varied by engine; WebKit encryption measured 0.56× and 0.74× at 64 B. Keep the existing counter files and omit inverse AES in either direction. |
+| AES-GCM | The 4,056-byte SIMD build folded counter encryption, GHASH and final lengths into a payload-window call. For a 4 KiB encryption with 32 B of AAD, JS-to-Wasm calls fell from seven to three. Throughput ratios were 1.00×/1.00× in Node, 1.02×/1.01× in Chromium and 0.96×/0.95× in WebKit. At 64 B WebKit measured 0.45×/0.47×. Keep the split kernels and skip inverse AES. |
+| AES-CCM | Combining the counter and CBC-MAC in one window reduced six calls to five. This scalar build retained 0.89–0.92× of split encryption throughput at 4 KiB across the three engines. Both compact SIMD builds were slower. Keep the existing forward AES and counter kernels. |
+| Raw ChaCha20 | The existing 3,961-byte SIMD file handles short inputs and tails. At 64 B it measured 1.16–1.20× in Node, 1.13–1.15× in Chromium and 1.03–1.13× in WebKit; the 4 KiB ratios were 0.98–1.02×. The raw XOR entry can use it alone. |
+| Raw XChaCha20; ChaCha20-Poly1305 and XChaCha20-Poly1305 | Subkey derivation or Poly1305 increased the code needed. Compact alternatives fit, but the single-block SIMD permutation delivered only 0.51–0.52× of split raw XChaCha20 throughput and 0.65–0.66× for authenticated encryption at 4 KiB in Node. Four-block variants that fit lost short-message throughput. Keep the general scalar and optional SIMD kernels. |
+| Raw Salsa20 and XSalsa20; XSalsa20-Poly1305 (secretbox) | Partial-lane stores, private padded tails and compact linking did not preserve both short and bulk performance. Raw Salsa20 could even use the unchanged SIMD file by rounding the private window to four blocks: 4 KiB encryption was within 1% of split in both repeats in all engines, but at 64 B it measured about 0.80× in Node and 0.48–0.51× in WebKit. Keep the scalar path for short inputs and tails. |
+
+These ratios compare retained-key encryption with the corresponding split
+scalar or SIMD build. The experiment checkpoint is `b93aa24` on
+`experiments/standalone-mode-kernels`; its `bench/standalone/README.md` has the
+commands. The final corpus passed 4,710 fixture groups and 195 separate
+export-count comparisons. The 65 candidate/direction combinations produced
+390 Node paired series (retained and fresh keys) and 520 retained-key paired
+series in Chromium and WebKit. Each workload ran twice in independent processes
+with opposite starting orders, after warmup and with outputs checked.
+The Linux host did not provide independently verified CPU placement, so the
+timings are diagnostic. File sizes, instance requirements and export counts
+do not depend on host load.
+
+We also compared the shipped one-file CBC encryptor against the general
+factory at 4 KiB. With construction and measurement order both reversed, the
+retained-key ratios were 1.05× [0.98–1.15] and 0.96× [0.95–1.01]. For a fresh
+key, encryption and destruction on caller-owned instances, they were 1.08×
+and 1.06×; on prepared modules the intervals spanned parity. The reason to use
+the one-file encryptor is the smaller code and setup requirement, without a
+demonstrated change in retained throughput.
+
+The [retained GCM profiles](#where-aes-256-gcm-spends-cpu-time-2026-12-10)
+put 73–77% of 4 KiB encryption in AES and 18–23% in GHASH. Switching
+between short messages on two live keys changes the bottleneck: an accelerated
+shared GCM switch clears 53,824 bytes of scratch and restores 3,008 bytes
+of prepared state and the 65,536-byte GHASH table. In two 64 B profiles,
+activation and clearing accounted for about 73–74% of all samples; at 4 KiB
+their share fell to 21–22%. Consecutive calls on a resident key skip that work.
