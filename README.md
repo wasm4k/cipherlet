@@ -102,6 +102,12 @@ bundlers.
 | ChaCha20/XChaCha20 | `chacha` | `chachaSimd` |
 | Salsa20/XSalsa20 | `salsa` | `salsaSimd` |
 
+If a Wasm session only encrypts or only decrypts, use
+[`createAESCipher` or `createAESDecipher`](docs/usage.md#one-mode-and-direction).
+CBC encryption, key wrapping, and scalar XTS encryption need only `aes.wasm`.
+For raw IETF ChaCha20, `createChaCha20Xor` can use `chacha-simd.wasm` alone.
+These opt-in entries use the existing binaries.
+
 Binary entry names match fields, using hyphens for SIMD, for example
 `cipherlet/bytes/chacha-simd`. Optional SIMD is checked synchronously during
 setup and falls back to the required scalar Wasm when unsupported. Small

@@ -146,6 +146,26 @@
         "types": "./dist/cjs/salsa-wasm.d.ts",
         "default": "./dist/cjs/salsa-wasm.js"
       }
+    },
+    "./aes-wasm-session": {
+      "import": {
+        "types": "./dist/esm/aes-wasm-session.d.mts",
+        "default": "./dist/esm/aes-wasm-session.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/aes-wasm-session.d.ts",
+        "default": "./dist/cjs/aes-wasm-session.js"
+      }
+    },
+    "./chacha20-wasm-xor": {
+      "import": {
+        "types": "./dist/esm/chacha20-wasm-xor.d.mts",
+        "default": "./dist/esm/chacha20-wasm-xor.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/chacha20-wasm-xor.d.ts",
+        "default": "./dist/cjs/chacha20-wasm-xor.js"
+      }
     }
   },
   "files": [
@@ -215,6 +235,12 @@
       ],
       "salsa-wasm": [
         "dist/cjs/salsa-wasm.d.ts"
+      ],
+      "aes-wasm-session": [
+        "dist/cjs/aes-wasm-session.d.ts"
+      ],
+      "chacha20-wasm-xor": [
+        "dist/cjs/chacha20-wasm-xor.d.ts"
       ]
     }
   },

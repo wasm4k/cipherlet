@@ -9,21 +9,28 @@ var seedSbox = require('./aes-sbox.js');
  * @type {import('./aes').AESBackend}
  */
 function aesWasm(options, xts, owner) {
+  return openAES(options, xts, owner, true, !xts, true, xts);
+}
+
+// A direction-specific session can leave the opposite direction's tables,
+// schedule and instance out entirely. The general factory still supplies both.
+function openAES(options, xts, owner, inverse, counter, inverseAccelerator, forwardAccelerator) {
   var gcm = !xts && options.gcm !== false, pages = gcm ? 2 : 1;
   var kernels = wasm.kernels(options, pages, owner);
   var b = new Uint8Array(kernels.buffer), words = new Uint32Array(kernels.buffer), IV = 9184;
-  var enc = kernels.get('aes', 'tkrwmxa'), dec = kernels.get('inverse', 'tkrw');
+  var enc = kernels.get('aes', 'tkrwmxa'), dec = inverse ? kernels.get('inverse', 'tkrw') : null;
   var gh = gcm ? kernels.get('ghash', 'ku') : null;
-  var ctr = xts ? null : kernels.get('ctr', 'r');
-  var simd = xts ? null : kernels.get('ctrSimd', 'kru', true);
-  var inverseSimd = kernels.get('inverseSimd', 'kr', true);
-  var forwardSimd = xts ? kernels.get('forwardSimd', 'kr', true) : null;
+  var ctr = counter ? kernels.get('ctr', 'r') : null;
+  var simd = counter ? kernels.get('ctrSimd', 'kru', true) : null;
+  var inverseSimd = inverseAccelerator ? kernels.get('inverseSimd', 'kr', true) : null;
+  var forwardSimd = forwardAccelerator ? kernels.get('forwardSimd', 'kr', true) : null;
   var counterRun = simd ? runCounter : ctr && ctr.r;
   if (owner) {
     owner.clear(b);
     seedSbox(b);
   }
-  enc.t(); dec.t();
+  enc.t();
+  if (dec) dec.t();
   function run(p, n, rounds, mode, bits) {
     if (mode === 1) counterRun(p, n, rounds, bits);
     else if (mode === 3) enc.m(p, n, rounds);
@@ -55,13 +62,16 @@ function aesWasm(options, xts, owner) {
   }
   return {
     bytes: b, words: words, backend: 'wasm', simd: !!(simd || inverseSimd || forwardSimd),
-    a: enc.a, k: enc.k, w: enc.w, v: dec.w, x: enc.x, r: xts ? enc.r : run,
-    d: !xts && inverseSimd ? runInverse : dec.r, h: gh && gh.k, u: gcm && (simd ? simd.u : gh.u),
+    inverseTables: !!dec,
+    a: enc.a, k: enc.k, w: enc.w, v: dec && dec.w, x: enc.x, r: xts ? enc.r : run,
+    d: !xts && inverseSimd ? runInverse : dec && dec.r, h: gh && gh.k, u: gcm && (simd ? simd.u : gh.u),
     inverseSimd: inverseSimd, forwardSimd: forwardSimd,
-    inverseKey: dec.k,
+    inverseKey: dec && dec.k,
     simdKey: simd ? simd.k : inverseSimd ? inverseSimd.k : forwardSimd && forwardSimd.k
   };
 }
+/** @internal Open only the Wasm kernels needed by a mode and direction. */
+aesWasm.openSelected = openAES;
 aesWasm.withInstances = wasm.withInstances;
 aesWasm.instanceName = 'aes';
 exports.aesWasm = aesWasm;

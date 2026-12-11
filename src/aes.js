@@ -236,7 +236,8 @@ function initializeAES(key, options, capacity, xts, core) {
       dead = true;
     }
   };
-  require('./aes-modes.js')(context, b, words, core, DATA, nr, ready, copyOut, clear, io, crypt, counterAt);
+  if (core.extraModes !== false)
+    require('./aes-modes.js')(context, b, words, core, DATA, nr, ready, copyOut, clear, io, crypt, counterAt);
   return context;
 }
 

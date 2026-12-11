@@ -8,6 +8,10 @@ The kernels re-export the memory they import. With `instances.mode: 'shared'`,
 multiple live keys can use the same slot. Switching keys restores prepared
 state; consecutive operations on the same key keep it in Wasm.
 
+Directional Wasm AES sessions load only the kernels for the selected mode
+and direction. Raw ChaCha20 XOR can use a single scalar or SIMD instance.
+Both APIs reuse existing Wasm binaries and accept caller-owned memory.
+
 ## 0.1.0
 
 `cipherlet@0.1.0` is prepared for the first public release on the `latest` npm tag.

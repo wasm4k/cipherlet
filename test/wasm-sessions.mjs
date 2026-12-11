@@ -1,0 +1,152 @@
+// Differential and ownership tests for mode/direction-specific Wasm setup.
+import assert from 'node:assert/strict';
+import { createCipheriv, webcrypto } from 'node:crypto';
+import { createAESCipher, createAESDecipher } from '../src/aes-wasm-session.js';
+import { createChaCha20Xor } from '../src/chacha20-wasm-xor.js';
+import { createAES } from '../src/aes.js';
+import { aesWasm } from '../src/aes-wasm.js';
+import { loadModules, loadChaChaModules } from '../tools/modules.mjs';
+import { aesModeVectors } from './aes-modes-vectors.mjs';
+
+const build = process.env.CRYPTO4K_BUILD_DIR;
+const aes = loadModules(build), chacha = loadChaChaModules(build);
+const forward = ['aes'], inverse = ['aes', 'inverse'], counter = ['aes', 'ctr'], gcm = [...counter, 'ghash'];
+const kernels = {
+  ctr: { encrypt: counter, decrypt: counter, encryptSimd: 'ctrSimd', decryptSimd: 'ctrSimd' },
+  ccm: { encrypt: counter, decrypt: counter, encryptSimd: 'ctrSimd', decryptSimd: 'ctrSimd' },
+  gcm: { encrypt: gcm, decrypt: gcm, encryptSimd: 'ctrSimd', decryptSimd: 'ctrSimd' },
+  cbc: { encrypt: forward, decrypt: inverse, decryptSimd: 'inverseSimd' },
+  kw: { encrypt: forward, decrypt: inverse }, kwp: { encrypt: forward, decrypt: inverse },
+  xts: { encrypt: forward, decrypt: inverse, encryptSimd: 'forwardSimd', decryptSimd: 'inverseSimd' }
+};
+const pick = (names, files) => Object.fromEntries(names.map(name => [name, files[name]]));
+function exact(binaries, pages) {
+  const memory = new WebAssembly.Memory({ initial: pages, maximum: pages }), slot = { memory };
+  for (const [name, binary] of Object.entries(binaries)) {
+    slot[name] = new WebAssembly.Instance(new WebAssembly.Module(binary), { e: { m: memory } });
+  }
+  return slot;
+}
+
+const fixtures = aesModeVectors();
+for (const mode of ['ctr', 'cbc', 'gcm']) for (const length of [16, 24, 32]) {
+  const key = Buffer.alloc(length, 13), nonce = Buffer.alloc(mode === 'gcm' ? 12 : 16, 23);
+  const aad = Buffer.alloc(32, 55), input = Buffer.alloc(4099, 71);
+  const native = createCipheriv('aes-' + length * 8 + '-' + mode, key, nonce);
+  if (mode === 'gcm') native.setAAD(aad);
+  const chunks = [native.update(input), native.final()];
+  if (mode === 'gcm') chunks.push(native.getAuthTag());
+  const cipher = Buffer.concat(chunks);
+  const name = 'AES-' + mode.toUpperCase(), imported = await webcrypto.subtle.importKey('raw', key, name, false, ['encrypt']);
+  const algorithm = mode === 'ctr' ? { name, counter: nonce, length: 128 } : { name, iv: nonce, additionalData: aad };
+  assert.deepEqual(cipher, Buffer.from(await webcrypto.subtle.encrypt(algorithm, imported, input)));
+  fixtures.push({ mode, key, nonce, aad, input, cipher });
+}
+
+function checkAES(mode, direction, accelerated, supplied) {
+  const spec = kernels[mode], optional = spec[direction + 'Simd'];
+  const active = spec[direction].slice();
+  if (accelerated && optional && aes[optional]) active.push(optional);
+  const binaries = pick(active, aes), pages = mode === 'gcm' ? 2 : 1;
+  const target = supplied === 'instances' ? exact(binaries, pages) : binaries;
+  // Even probing an optional accelerator for the wrong operation is a failure.
+  const allowed = new Set(['memory', 'mode', ...active, optional]);
+  const source = new Proxy(target, { get(object, name) {
+    assert(allowed.has(name), 'unexpected kernel lookup: ' + String(name));
+    return object[name];
+  } });
+  const encrypting = direction === 'encrypt', open = encrypting ? createAESCipher : createAESDecipher;
+  let checked = 0;
+  for (const v of fixtures.filter(v => v.mode === mode)) {
+    const key = Uint8Array.from(v.key), iv = Uint8Array.from(v.nonce || v.tweak || []), aad = Uint8Array.from(v.aad || []);
+    const input = Uint8Array.from(encrypting ? v.input : v.cipher), expected = Uint8Array.from(encrypting ? v.cipher : v.input);
+    const ctx = open(mode, key, { [supplied]: source, capacity: Math.max(65536, input.length, expected.length) });
+    assert.equal(ctx.simd, active.includes(optional));
+    assert.equal(ctx[encrypting ? 'decrypt' : 'encrypt'], undefined);
+    const output = new Uint8Array(Math.max(input.length, expected.length) + 16).fill(73);
+    function run() {
+      if (mode === 'kw' || mode === 'kwp') return ctx[direction](input, output);
+      if (mode === 'ccm' || mode === 'gcm') return ctx[direction](iv, input, output, aad, v.tagLength);
+      return ctx[direction](iv, input, output);
+    }
+    assert.equal(run(), expected.length);
+    assert.deepEqual(output.subarray(0, expected.length), expected);
+    assert(output.subarray(expected.length).every(byte => byte === 73));
+    ctx.destroy(); ctx.destroy();
+    assert.throws(run, /destroyed/);
+    if (target.memory) assert(new Uint8Array(target.memory.buffer).every(byte => byte === 0));
+    checked++;
+  }
+  return checked;
+}
+let checked = 0;
+for (const mode of Object.keys(kernels)) for (const direction of ['encrypt', 'decrypt']) {
+  for (const accelerated of [false, true]) for (const supplied of ['modules', 'instances']) {
+    checked += checkAES(mode, direction, accelerated, supplied);
+  }
+}
+
+// Switch between stream scratch, forward-only tables and full inverse tables in both setup orders.
+const slot = exact({ ...pick(['aes', 'inverse', 'ctr'], aes), ...chacha }, 1);
+slot.mode = 'shared';
+const key = new Uint8Array(32).fill(43), iv = new Uint8Array(16), nonce = new Uint8Array(12);
+const input = new Uint8Array(10001).fill(27), output = new Uint8Array(input.length + 32);
+const memory = new Uint8Array(slot.memory.buffer);
+for (const first of ['forward', 'inverse']) {
+  const openCipher = () => createAESCipher('cbc', key, { instances: slot });
+  const openDecipher = () => createAESDecipher('cbc', key, { instances: slot });
+  const stream = createChaCha20Xor(key, { instances: slot });
+  let enc, dec;
+  if (first === 'forward') {
+    enc = openCipher();
+    stream.xor(nonce, input, output);
+    enc.encrypt(iv, new Uint8Array(0), output);
+    assert(memory.subarray(4608, 8704).every(byte => byte === 0), 'erase stream scratch in unused inverse table area');
+    dec = openDecipher();
+  } else { dec = openDecipher(); enc = openCipher(); }
+  const native = createCipheriv('aes-256-cbc', key, iv);
+  const packet = new Uint8Array(Buffer.concat([native.update(input), native.final()]));
+  const full = createAES(key, { backend: aesWasm, gcm: false, instances: slot });
+  for (let i = 0; i < 3; i++) {
+    stream.xor(nonce, input, output);
+    assert.equal(enc.encrypt(iv, input, output), packet.length);
+    assert.deepEqual(output.subarray(0, packet.length), packet);
+    assert.equal(dec.decrypt(iv, packet, output), input.length);
+    assert.deepEqual(output.subarray(0, input.length), input);
+    assert.equal(full.cbcDecrypt(iv, packet, output), input.length);
+    assert.deepEqual(output.subarray(0, input.length), input);
+  }
+  for (const ctx of [full, stream, enc, dec]) ctx.destroy();
+  assert(memory.every(byte => byte === 0));
+}
+
+const raw = new Uint8Array(65537).fill(27), oracle = createCipheriv('chacha20', key, new Uint8Array(16));
+const expected = new Uint8Array(Buffer.concat([oracle.update(raw), oracle.final()]));
+for (const field of Object.keys(chacha)) for (const supplied of ['modules', 'instances']) {
+  const binaries = pick([field], chacha), target = supplied === 'modules' ? binaries : exact(binaries, 1);
+  const ctx = createChaCha20Xor(key, { [supplied]: target, capacity: raw.length });
+  assert.equal(ctx.simd, field === 'chachaSimd');
+  assert.equal(ctx.encrypt, undefined);
+  for (const n of [1, 63, 64, 255, 256, 257, 65537]) {
+    const alias = new Uint8Array(n + 3);
+    alias.set(raw.subarray(0, n));
+    assert.equal(ctx.xor(nonce, alias.subarray(0, n), alias.subarray(1)), n);
+    assert.deepEqual(alias.subarray(1, n + 1), expected.subarray(0, n));
+  }
+  assert.throws(() => ctx.xor(nonce, raw, new Uint8Array(raw.length), 0xffffffff), /counter/);
+  ctx.destroy();
+  if (target.memory) assert(new Uint8Array(target.memory.buffer).every(byte => byte === 0));
+}
+const invalid = new Uint8Array([0, 17]);
+assert.throws(() => createChaCha20Xor(key, { modules: { chachaSimd: invalid } }), /supported/);
+const fallback = createChaCha20Xor(key, { modules: { chachaSimd: invalid, chacha: chacha.chacha } });
+assert.equal(fallback.simd, false);
+fallback.destroy();
+if (chacha.chachaSimd) {
+  const modules = { chachaSimd: chacha.chachaSimd, get chacha() { throw Error('unused fallback'); } };
+  const single = createChaCha20Xor(key, { modules });
+  assert(single.simd);
+  single.destroy();
+}
+assert.throws(() => createAESCipher('bad', key, { modules: {} }), /unknown/);
+console.log('Directional Wasm sessions:', checked, 'AES cases; module selection, shared erasure, raw ChaCha and fallback passed');

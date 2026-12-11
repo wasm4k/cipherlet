@@ -106,6 +106,46 @@ runtime, or vice versa. Raw byte arrays work with either format. Importing
 optional SIMD is the caller's choice; omit its entry and field for scalar-only
 execution. No JavaScript fallback is imported by a Wasm backend.
 
+### One mode and direction
+
+`cipherlet/aes-wasm-session` exposes `createAESCipher(mode, key, options)` and
+`createAESDecipher(mode, key, options)`. Each has one message method, `encrypt`
+or `decrypt`, with the same arguments, output sizing and error behavior as
+the corresponding AES operation. Wrap and unwrap take no IV. Each call processes
+a complete message; the session can process another message with the same key.
+GCM decryption authenticates before it writes plaintext.
+
+```js
+import { createAESCipher } from 'cipherlet/aes-wasm-session';
+import aes from 'cipherlet/bytes/aes';
+
+var cipher = createAESCipher('cbc', key, { modules: { aes } });
+try {
+  cipher.encrypt(iv, plaintext, paddedOutput);
+} finally {
+  cipher.destroy();
+}
+```
+
+| Mode | Encrypt: required kernels | Decrypt: required kernels | Optional accelerator |
+| --- | --- | --- | --- |
+| CTR, CCM | `aes`, `ctr` | `aes`, `ctr` | `ctrSimd` |
+| GCM | `aes`, `ctr`, `ghash` | `aes`, `ctr`, `ghash` | `ctrSimd` |
+| CBC | `aes` | `aes`, `inverse` | Decrypt: `inverseSimd` |
+| KW, KWP | `aes` | `aes`, `inverse` | None |
+| XTS | `aes` | `aes`, `inverse` | Encrypt: `forwardSimd`; decrypt: `inverseSimd` |
+
+All kernels in a session use the same memory. GCM needs two pages; all other
+sessions use one. You can use prepared modules or pass exact `instances`,
+including `mode: 'shared'`, as described below.
+
+For raw 12-byte-nonce ChaCha20, `cipherlet/chacha20-wasm-xor` exports
+`createChaCha20Xor(key, options)`. Supply `{ modules: { chachaSimd } }` to
+require SIMD, or also supply `chacha` as a fallback. Setup selects one kernel;
+a SIMD-only request fails synchronously if the engine cannot use it.
+`xor(nonce, input, output, counter?)` provides no authentication. Use the
+regular ChaCha20 entry when you need Poly1305, and destroy the session after use.
+
 ### Caller-owned Wasm instances
 
 The development version accepts `instances` instead of `modules` on all six

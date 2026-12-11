@@ -20,7 +20,7 @@ const inputs = runtimeSources(root).concat([
   'test/library.js', 'test/chacha-vectors.mjs', 'test/salsa-vectors.mjs',
   'bench/aes.mjs', 'bench/browser.mjs', 'bench/cases.mjs', 'bench/extra.mjs',
   'bench/extra-cases.mjs', 'bench/chacha.mjs', 'bench/chacha-cases.mjs', 'bench/gcm-lifetime.mjs', 'bench/measure.mjs',
-  'bench/references.mjs', 'bench/sodium.c', 'bench/idle.py', 'bench/shared-keys.mjs'
+  'bench/references.mjs', 'bench/sodium.c', 'bench/idle.py', 'bench/shared-keys.mjs', 'bench/wasm-sessions.mjs'
 ]);
 const hash = createHash('sha256');
 for (const name of inputs.sort()) {

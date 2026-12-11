@@ -29,7 +29,7 @@ run('Build and structural audit', process.env.PYTHON || 'python3', ['tools/build
 run('Current performance documentation', process.execPath, ['tools/performance-doc.mjs', '--check', build]);
 run('Publication guards (simulated npm)', process.execPath, ['test/ci.mjs']);
 run('Paired benchmark intervals', process.execPath, ['test/measure.mjs']);
-for (const name of full ? ['aes', 'chacha', 'salsa', 'aes-modes', 'runtime', 'instances'] : ['aes', 'runtime', 'instances']) {
+for (const name of full ? ['aes', 'chacha', 'salsa', 'aes-modes', 'runtime', 'instances', 'wasm-sessions'] : ['aes', 'runtime', 'instances', 'wasm-sessions']) {
   run('Correctness: ' + name, process.execPath, ['test/' + name + '.mjs']);
 }
 if (full) {

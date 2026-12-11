@@ -122,3 +122,20 @@ createAES(bytes);
 createChaCha20(new Uint8Array(32), { backend: aesJS });
 // @ts-expect-error string backend selection would pull in implicit implementations
 createAES(bytes, { backend: 'js' });
+
+import { createAESCipher, createAESDecipher } from '../src/aes-wasm-session.js';
+import { createChaCha20Xor } from '../src/chacha20-wasm-xor.js';
+const onlyCBC = createAESCipher('cbc', bytes, { modules: { aes: bytes } });
+onlyCBC.encrypt(bytes, bytes, bytes);
+// @ts-expect-error an encryption session does not expose decryption
+onlyCBC.decrypt(bytes, bytes, bytes);
+// @ts-expect-error CBC decryption requires the inverse kernel
+createAESDecipher('cbc', bytes, { modules: { aes: bytes } });
+createAESDecipher('gcm', bytes, { modules: { aes: bytes, ctr: bytes, ghash: bytes } }).decrypt(bytes, bytes, bytes);
+createAESCipher('kw', bytes, { instances: { aes: exact, mode: 'shared' } }).encrypt(bytes, bytes);
+// @ts-expect-error KW takes no nonce or IV
+createAESDecipher('kw', bytes, { modules: { aes: bytes, inverse: bytes } }).decrypt(bytes, bytes, bytes);
+createChaCha20Xor(bytes, { modules: { chachaSimd: bytes } }).xor(bytes, bytes, bytes);
+createChaCha20Xor(bytes, { instances: { chachaSimd: exact } });
+// @ts-expect-error a raw ChaCha session needs a scalar or SIMD kernel
+createChaCha20Xor(bytes, { modules: {} });

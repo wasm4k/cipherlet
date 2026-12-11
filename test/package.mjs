@@ -89,6 +89,11 @@ for (const [entry, name] of Object.entries(publicEntries)) {
   assert.equal(typeof esmAPI[name], 'function');
   assert.notEqual(cjsAPI[name], esmAPI[name], 'Independent ESM implementation: ' + name);
 }
+// Exercise the installed direction-specific entries in both module formats.
+const scopedProbe = join(scratch, 'scoped-entries.mjs');
+writeFileSync(scopedProbe, "export * from 'cipherlet/aes-wasm-session';\nexport * from 'cipherlet/chacha20-wasm-xor';\n");
+const scopedESM = await import(pathToFileURL(scopedProbe));
+const scopedCJS = { ...require('cipherlet/aes-wasm-session'), ...require('cipherlet/chacha20-wasm-xor') };
 // Keep fixture backend labels in the test harness; production APIs require imports.
 function fixtureAPI(api) {
   const result = { prepareModules: api.prepareModules };
@@ -221,6 +226,40 @@ function checkAES(library, modules, rows, selected = ['js', 'wasm']) {
   }
   return checks;
 }
+// Use the same installed-package checks in Node (both formats) and the browser.
+function checkScoped(api, bytes, vectors) {
+  let checks = 0;
+  for (const row of vectors.aes) {
+    const mode = row.mode, key = Uint8Array.from(row.key), iv = Uint8Array.from(row.iv);
+    const input = Uint8Array.from(row.input), output = new Uint8Array(row.expected.length);
+    const modules = { aes: bytes.aes };
+    if (mode !== 'cbc') modules.ctr = bytes.ctr;
+    if (mode === 'gcm') modules.ghash = bytes.ghash;
+    const cipher = api.createAESCipher(mode, key, { modules });
+    if (cipher.encrypt(iv, input, output) !== row.expected.length ||
+      !output.every((v, i) => v === row.expected[i])) throw new Error('Directional AES ciphertext');
+    cipher.destroy();
+    if (mode === 'cbc') modules.inverse = bytes.inverse;
+    const decipher = api.createAESDecipher(mode, key, { modules });
+    if (decipher.decrypt(iv, output, output) !== input.length ||
+      !input.every((v, i) => v === output[i])) throw new Error('Directional AES plaintext');
+    decipher.destroy();
+    checks += 2;
+  }
+  for (const row of vectors.chacha.filter(v => v.xor)) {
+    for (const field of ['chacha', 'chachaSimd']) {
+      if (!bytes[field] || !WebAssembly.validate(bytes[field])) continue;
+      const input = Uint8Array.from(row.input), output = new Uint8Array(input.length);
+      const ctx = api.createChaCha20Xor(Uint8Array.from(row.key), {
+        modules: { [field]: bytes[field] }, capacity: Math.max(16, input.length)
+      });
+      if (ctx.xor(Uint8Array.from(row.nonce), input, output, row.counter) !== input.length ||
+        !output.every((v, i) => v === row.xor[i])) throw new Error('One-file ChaCha20 XOR');
+      ctx.destroy(); checks++;
+    }
+  }
+  return checks;
+}
 function checkAlgorithm(entry, api, modules, vectors, backend) {
   api = fixtureAPI(api);
   const variants = backend === 'js' ? ['js'] : ['scalar'];
@@ -232,7 +271,7 @@ function checkAlgorithm(entry, api, modules, vectors, backend) {
   if (entry === 'salsa20') return checkSalsa(api, modules, vectors.salsa.filter(row => !row.extended), variants);
   return checkSalsa(api, modules, vectors.salsa.filter(row => row.extended), variants);
 }
-const nodeChecks = {};
+const nodeChecks = { scopedCJS: checkScoped(scopedCJS, modules, vectors), scopedESM: checkScoped(scopedESM, modules, vectors) };
 const ownedMemory = new WebAssembly.Memory({ initial: 2, maximum: 2 });
 const ownedInstances = {};
 for (const name of ['aes', 'inverse', 'ctr', 'ghash'])
@@ -287,10 +326,13 @@ const esbuild = await import(pathToFileURL(resolve(process.env.ESBUILD)));
 const treeShaking = await checkTreeShaking(esbuild, scratch);
 console.log('Tree shaking:', Object.fromEntries(Object.entries(treeShaking).map(([name, sizes]) => [name, sizes.withWasmBytes])));
 
-const browserHelpers = [fixtureAPI, checkAES, checkChaCha, checkSalsa, checkAESModes, checkAlgorithm]
+const browserHelpers = [fixtureAPI, checkAES, checkChaCha, checkSalsa, checkAESModes, checkAlgorithm, checkScoped]
   .map(fn => 'window.' + fn.name + ' = ' + fn.toString() + ';').join('\n') +
   "\nwindow.evalBlocked = false;\ntry { eval('1'); } catch (error) { window.evalBlocked = error instanceof EvalError; }\n";
-const browserImports = Object.entries(publicEntries).map(([entry, name]) =>
+const browserImports = "import { createAESCipher, createAESDecipher } from '/dist/esm/aes-wasm-session.mjs';\n" +
+  "import { createChaCha20Xor } from '/dist/esm/chacha20-wasm-xor.mjs';\n" +
+  "window.scopedAPI = { createAESCipher, createAESDecipher, createChaCha20Xor };\n" +
+  Object.entries(publicEntries).map(([entry, name]) =>
   "import { " + name + " } from '/dist/esm/" + entry + ".mjs';\n").join('') +
   moduleNames.map(name => "import " + field(name) + " from '/dist/esm/bytes/" + name + ".mjs';").join('\n') +
   '\nwindow.packageAPI = fixtureAPI({' + Object.values(publicEntries).join(',') + '});\nwindow.packageBytes = {' + moduleNames.map(field).join(',') + '};\n';
@@ -368,7 +410,7 @@ try {
         bundleChecks += window.checkAlgorithm(entry.slice(0, -(backend.length + 1)), bundled, bundled.modules, vectors, backend);
       }
       const prepared = api.prepareModules(bytes);
-      return { bundles: bundleChecks, direct: window.checkAES(api, prepared, vectors.aes) +
+      return { scoped: window.checkScoped(window.scopedAPI, bytes, vectors), bundles: bundleChecks, direct: window.checkAES(api, prepared, vectors.aes) +
         window.checkChaCha(api, prepared, vectors.chacha) + window.checkChaCha(api, prepared, vectors.xchacha, true) +
         window.checkSalsa(api, prepared, vectors.salsa) + window.checkAESModes(api, prepared, vectors.aesModes) };
     }, { policy, serialized: JSON.stringify(vectors), names: policy === 'chacha-only' ? ['chacha', 'chacha-simd'] : moduleNames,

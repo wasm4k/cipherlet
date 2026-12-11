@@ -372,3 +372,9 @@ implementation with Node/OpenSSL, using the same policy as `wasmVsNative`.
 `BENCH_VARIANT_GATE=1` requires stable lower confidence bounds of at least 1.2
 for the selected cases of at least 4 KiB. Include smaller sizes separately to
 check dispatch overhead and scalar fallback behavior.
+
+To measure the one-direction public Wasm entries, run `node bench/wasm-sessions.mjs`.
+It encrypts with AES-CBC and AES-GCM and runs raw ChaCha20 XOR, using only the
+selected binaries. Choose `BENCH_COMPARE=sessionVsGeneral`, `sessionVsAwasm`
+or `sessionVsNative`. Keys are retained; each timed encryption uses a fresh
+IV in its series. Use `BENCH_REVERSE=1` for the independent repeat.
