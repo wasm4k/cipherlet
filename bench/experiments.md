@@ -562,3 +562,20 @@ starting orders. Some samples were noisy; the file sizes are exact.
 
 Two longer secretbox repeats at 4 KiB measured 0.98× and 0.95×. These
 diagnostics support the feasibility of one file, not a general speed gain.
+
+### One-block SIMD tail trials (2026-12-12)
+
+I tested one-block SIMD paths and alternate loop layouts for raw ChaCha20,
+XChaCha20, Salsa20 and XSalsa20, plus the three authenticated ChaCha/Salsa
+modes. Candidates that fit the 4,096-byte cap passed fixture checks and
+structural audits; oversized variants were excluded. Two opposite-order
+browser runs covered both directions at 64, 255, 257, 4 KiB and 64 KiB + 1.
+A pinned native Node pass rechecked representative candidates at 64 B, 4 KiB
+and 64 KiB + 1.
+
+The paths often improved 64–255 B calls, especially ChaCha-family calls, but
+the 4 KiB and larger comparisons did not consistently stay at parity. Some
+bulk medians were below the existing SIMD path, and most confidence intervals
+were too wide to distinguish small changes from noise. No candidate met the
+no-regression bar across sizes and engines, so the shipped kernels remain
+unchanged. The experimental sources and raw samples stay on the RAM disk.
