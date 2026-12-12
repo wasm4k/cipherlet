@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { createCipheriv, webcrypto } from 'node:crypto';
 import { createAESCipher, createAESDecipher } from '../src/aes-wasm-session.js';
 import { createChaCha20Xor } from '../src/chacha20-wasm-xor.js';
+import { createXChaCha20Xor } from '../src/xchacha20-wasm-xor.js';
 import { createAES } from '../src/aes.js';
 import { aesWasm } from '../src/aes-wasm.js';
 import { loadModules, loadChaChaModules } from '../tools/modules.mjs';
 import { aesModeVectors } from './aes-modes-vectors.mjs';
+import { chachaVectors } from './chacha-vectors.mjs';
 
 const build = process.env.CRYPTO4K_BUILD_DIR;
 const aes = loadModules(build), chacha = loadChaChaModules(build);
@@ -148,5 +150,40 @@ if (chacha.chachaSimd) {
   assert(single.simd);
   single.destroy();
 }
+const xVectors = chachaVectors(true).filter(row => [0, 1, 63, 64, 255, 256, 257, 4096, 65537].includes(row.input.length));
+for (const field of Object.keys(chacha)) for (const supplied of ['modules', 'instances']) {
+  const binaries = pick([field], chacha), target = supplied === 'modules' ? binaries : exact(binaries, 1);
+  for (const row of xVectors) {
+    const ctx = createXChaCha20Xor(Uint8Array.from(row.key), {
+      [supplied]: target, capacity: Math.max(16, row.input.length)
+    });
+    assert.equal(ctx.simd, field === 'chachaSimd');
+    const nonce = Uint8Array.from(row.nonce), input = Uint8Array.from(row.input);
+    const output = new Uint8Array(input.length + 1).fill(91);
+    assert.equal(ctx.xor(nonce, input, output, row.counter), input.length);
+    assert.deepEqual(output.subarray(0, input.length), Uint8Array.from(row.xor));
+    assert.equal(output[input.length], 91);
+    if (input.length === 257) {
+      const alias = new Uint8Array(input.length + 2);
+      alias.set(input);
+      assert.equal(ctx.xor(nonce, alias.subarray(0, input.length), alias.subarray(1), row.counter), input.length);
+      assert.deepEqual(alias.subarray(1, input.length + 1), Uint8Array.from(row.xor));
+    }
+    ctx.destroy();
+    if (target.memory) assert(new Uint8Array(target.memory.buffer).every(byte => byte === 0));
+  }
+}
+assert.throws(() => createXChaCha20Xor(key, { modules: { chachaSimd: invalid } }), /supported/);
+const xFallback = createXChaCha20Xor(key, { modules: { chachaSimd: invalid, chacha: chacha.chacha } });
+assert.equal(xFallback.simd, false);
+assert.throws(() => xFallback.xor(xVectors[0].nonce, new Uint8Array(65), new Uint8Array(65), 0xffffffff), /counter/);
+assert.throws(() => xFallback.xor(new Uint8Array(12), new Uint8Array(0), new Uint8Array(0)), /nonce length/);
+xFallback.destroy();
+if (chacha.chachaSimd) {
+  const modules = { chachaSimd: chacha.chachaSimd, get chacha() { throw Error('unused XChaCha fallback'); } };
+  const single = createXChaCha20Xor(key, { modules });
+  assert(single.simd);
+  single.destroy();
+}
 assert.throws(() => createAESCipher('bad', key, { modules: {} }), /unknown/);
-console.log('Directional Wasm sessions:', checked, 'AES cases; module selection, shared erasure, raw ChaCha and fallback passed');
+console.log('Directional Wasm sessions:', checked, 'AES cases; module selection, shared erasure, raw ChaCha/XChaCha and fallback passed');

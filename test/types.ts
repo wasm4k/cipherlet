@@ -125,6 +125,7 @@ createAES(bytes, { backend: 'js' });
 
 import { createAESCipher, createAESDecipher } from '../src/aes-wasm-session.js';
 import { createChaCha20Xor } from '../src/chacha20-wasm-xor.js';
+import { createXChaCha20Xor } from '../src/xchacha20-wasm-xor.js';
 const onlyCBC = createAESCipher('cbc', bytes, { modules: { aes: bytes } });
 onlyCBC.encrypt(bytes, bytes, bytes);
 // @ts-expect-error an encryption session does not expose decryption
@@ -139,3 +140,7 @@ createChaCha20Xor(bytes, { modules: { chachaSimd: bytes } }).xor(bytes, bytes, b
 createChaCha20Xor(bytes, { instances: { chachaSimd: exact } });
 // @ts-expect-error a raw ChaCha session needs a scalar or SIMD kernel
 createChaCha20Xor(bytes, { modules: {} });
+createXChaCha20Xor(bytes, { modules: { chachaSimd: bytes } }).xor(new Uint8Array(24), bytes, bytes);
+createXChaCha20Xor(bytes, { instances: { chacha: exact, chachaSimd: exact } });
+// @ts-expect-error a raw XChaCha session needs a scalar or SIMD kernel
+createXChaCha20Xor(bytes, { modules: {} });

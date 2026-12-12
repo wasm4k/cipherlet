@@ -11,19 +11,29 @@
 #define VQR(a,b,c,d) do { a=ADD(a,b); d=R16(XOR(d,a)); c=ADD(c,d); b=ROL(XOR(b,c),12); a=ADD(a,b); d=R8(XOR(d,a)); c=ADD(c,d); b=ROL(XOR(b,c),7); } while(0)
 #define ROT(x,n) (((x)<<(n))|((x)>>(32-(n))))
 #define SCALAR_QR(a,b,c,d) do {a+=b;d=ROT(d^a,16);c+=d;b=ROT(b^c,12);a+=b;d=ROT(d^a,8);c+=d;b=ROT(b^c,7);}while(0)
-static __attribute__((noinline)) void small(u32 p,u32 n,u32 counter) {
+static __attribute__((noinline)) void small(u32 p,u32 n,u32 counter,int derive) {
   v128_t mask16=wasm_i8x16_const(2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13);
   v128_t mask8=wasm_i8x16_const(3,0,1,2,7,4,5,6,11,8,9,10,15,12,13,14);
-  v128_t k0=wasm_v128_load(KEY),k1=wasm_v128_load((const void *)16);
+  const u32 *key=derive?(const u32 *)224:KEY;
+  v128_t k0=wasm_v128_load(key),k1=wasm_v128_load(key+4);
   v128_t sigma=wasm_i32x4_const(0x61707865,0x3320646e,0x79622d32,0x6b206574);
-  v128_t nonce=wasm_i32x4_make(0,NONCE[0],NONCE[1],NONCE[2]);
+  v128_t nonce=derive?wasm_v128_load(NONCE):wasm_i32x4_make(0,NONCE[0],NONCE[1],NONCE[2]);
   for (u32 end=p+n;p<end;p+=64,counter++) {
-    v128_t last=wasm_i32x4_replace_lane(nonce,0,counter),a=sigma,b=k0,c=k1,d=last;
+    v128_t last=derive?nonce:wasm_i32x4_replace_lane(nonce,0,counter),a=sigma,b=k0,c=k1,d=last;
     for(u32 i=0;i<10;i++) {
       VQR(a,b,c,d);
       b=wasm_i32x4_shuffle(b,b,1,2,3,0); c=wasm_i32x4_shuffle(c,c,2,3,0,1); d=wasm_i32x4_shuffle(d,d,3,0,1,2);
       VQR(a,b,c,d);
       b=wasm_i32x4_shuffle(b,b,3,0,1,2); c=wasm_i32x4_shuffle(c,c,2,3,0,1); d=wasm_i32x4_shuffle(d,d,1,2,3,0);
+    }
+    if (derive) {
+      // HChaCha20 omits feed-forward and uses the first and last state rows.
+      wasm_v128_store((void *)0,a);
+      wasm_v128_store((void *)16,d);
+      *(u32 *)32=0;
+      ((u32 *)36)[0]=NONCE[4];
+      ((u32 *)36)[1]=NONCE[5];
+      return;
     }
     wasm_v128_store((void*)p,XOR(wasm_v128_load((void*)p),ADD(a,sigma)));
     wasm_v128_store((void*)(p+16),XOR(wasm_v128_load((void*)(p+16)),ADD(b,k0)));
@@ -104,5 +114,8 @@ EXPORT("r") void stream(u32 p,u32 n,u32 counter) {
     transpose(p+32,ADD(x8,k8),ADD(x9,k9),ADD(x10,k10),ADD(x11,k11));
     transpose(p+48,ADD(x12,k12),ADD(x13,k13),ADD(x14,k14),ADD(x15,k15));
   }
-  if(n)small(p,n,counter);
+  if(n)small(p,n,counter,0);
 }
+
+// Derive an XChaCha20 subkey and replace the 24-byte nonce with the IETF form.
+EXPORT("h") void derive_key(void) { small(0,64,0,1); }

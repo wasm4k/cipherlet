@@ -166,6 +166,16 @@
         "types": "./dist/cjs/chacha20-wasm-xor.d.ts",
         "default": "./dist/cjs/chacha20-wasm-xor.js"
       }
+    },
+    "./xchacha20-wasm-xor": {
+      "import": {
+        "types": "./dist/esm/xchacha20-wasm-xor.d.mts",
+        "default": "./dist/esm/xchacha20-wasm-xor.mjs"
+      },
+      "require": {
+        "types": "./dist/cjs/xchacha20-wasm-xor.d.ts",
+        "default": "./dist/cjs/xchacha20-wasm-xor.js"
+      }
     }
   },
   "files": [
@@ -241,6 +251,9 @@
       ],
       "chacha20-wasm-xor": [
         "dist/cjs/chacha20-wasm-xor.d.ts"
+      ],
+      "xchacha20-wasm-xor": [
+        "dist/cjs/xchacha20-wasm-xor.d.ts"
       ]
     }
   },

@@ -76,6 +76,7 @@ const publicEntries = {
   ...Object.fromEntries(Object.entries(algorithmEntries).map(([entry, value]) => [entry, value.factory])),
   prepare: 'prepareModules',
   'aes-js': 'aesJS', 'aes-wasm': 'aesWasm',
+  'xchacha20-wasm-xor': 'createXChaCha20Xor',
   'chacha-js': 'chachaJS', 'chacha-wasm': 'chachaWasm',
   'salsa-js': 'salsaJS', 'salsa-wasm': 'salsaWasm'
 };
@@ -91,9 +92,10 @@ for (const [entry, name] of Object.entries(publicEntries)) {
 }
 // Exercise the installed direction-specific entries in both module formats.
 const scopedProbe = join(scratch, 'scoped-entries.mjs');
-writeFileSync(scopedProbe, "export * from 'cipherlet/aes-wasm-session';\nexport * from 'cipherlet/chacha20-wasm-xor';\n");
+writeFileSync(scopedProbe, "export * from 'cipherlet/aes-wasm-session';\nexport * from 'cipherlet/chacha20-wasm-xor';\nexport * from 'cipherlet/xchacha20-wasm-xor';\n");
 const scopedESM = await import(pathToFileURL(scopedProbe));
-const scopedCJS = { ...require('cipherlet/aes-wasm-session'), ...require('cipherlet/chacha20-wasm-xor') };
+const scopedCJS = { ...require('cipherlet/aes-wasm-session'), ...require('cipherlet/chacha20-wasm-xor'),
+  ...require('cipherlet/xchacha20-wasm-xor') };
 // Keep fixture backend labels in the test harness; production APIs require imports.
 function fixtureAPI(api) {
   const result = { prepareModules: api.prepareModules };
@@ -258,6 +260,18 @@ function checkScoped(api, bytes, vectors) {
       ctx.destroy(); checks++;
     }
   }
+  for (const row of vectors.xchacha.filter(v => v.xor && [1, 255, 257, 65537].includes(v.input.length))) {
+    for (const field of ['chacha', 'chachaSimd']) {
+      if (!bytes[field] || !WebAssembly.validate(bytes[field])) continue;
+      const input = Uint8Array.from(row.input), output = new Uint8Array(input.length);
+      const ctx = api.createXChaCha20Xor(Uint8Array.from(row.key), {
+        modules: { [field]: bytes[field] }, capacity: Math.max(16, input.length)
+      });
+      if (ctx.xor(Uint8Array.from(row.nonce), input, output, row.counter) !== input.length ||
+        !output.every((v, i) => v === row.xor[i])) throw new Error('One-file XChaCha20 XOR');
+      ctx.destroy(); checks++;
+    }
+  }
   return checks;
 }
 function checkAlgorithm(entry, api, modules, vectors, backend) {
@@ -331,7 +345,8 @@ const browserHelpers = [fixtureAPI, checkAES, checkChaCha, checkSalsa, checkAESM
   "\nwindow.evalBlocked = false;\ntry { eval('1'); } catch (error) { window.evalBlocked = error instanceof EvalError; }\n";
 const browserImports = "import { createAESCipher, createAESDecipher } from '/dist/esm/aes-wasm-session.mjs';\n" +
   "import { createChaCha20Xor } from '/dist/esm/chacha20-wasm-xor.mjs';\n" +
-  "window.scopedAPI = { createAESCipher, createAESDecipher, createChaCha20Xor };\n" +
+  "import { createXChaCha20Xor as createXChaCha20XorScoped } from '/dist/esm/xchacha20-wasm-xor.mjs';\n" +
+  "window.scopedAPI = { createAESCipher, createAESDecipher, createChaCha20Xor, createXChaCha20Xor: createXChaCha20XorScoped };\n" +
   Object.entries(publicEntries).map(([entry, name]) =>
   "import { " + name + " } from '/dist/esm/" + entry + ".mjs';\n").join('') +
   moduleNames.map(name => "import " + field(name) + " from '/dist/esm/bytes/" + name + ".mjs';").join('\n') +

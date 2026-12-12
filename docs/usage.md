@@ -151,12 +151,19 @@ a SIMD-only request fails synchronously if the engine cannot use it.
 `xor(nonce, input, output, counter?)` provides no authentication. Use the
 regular ChaCha20 entry when you need Poly1305, and destroy the session after use.
 
-Raw IETF ChaCha20 XOR is the only stream operation with a public SIMD-only
-entry. For raw XChaCha20, ChaCha20-Poly1305 and XChaCha20-Poly1305, supply
-`chacha` and add `chachaSimd` to accelerate the stream. For Salsa20, XSalsa20 and
-secretbox, the equivalent pair is `salsa` and `salsaSimd`. The scalar file
-alone supports every operation in its family. With SIMD enabled it still
-handles short messages, extended-nonce setup or Poly1305 as the mode requires.
+For raw 24-byte-nonce XChaCha20, `cipherlet/xchacha20-wasm-xor` exports
+`createXChaCha20Xor(key, options)`. It can use `{ modules: { chachaSimd } }`
+alone; the SIMD kernel derives the HChaCha20 subkey and processes the stream.
+Add `chacha` as a scalar fallback when SIMD is unavailable. Its `xor` method
+provides no authentication; use the regular XChaCha20 entry when you need
+Poly1305, and destroy the session after use.
+
+Both raw stream entries use one fixed 64 KiB workspace page. For
+ChaCha20-Poly1305 and XChaCha20-Poly1305, supply `chacha` and add `chachaSimd`
+to accelerate the stream. For Salsa20, XSalsa20 and secretbox, the equivalent
+pair is `salsa` and `salsaSimd`. The scalar file alone supports every operation
+in its family. With SIMD enabled it still handles extended-nonce setup or
+Poly1305 as the mode requires.
 
 ### Caller-owned Wasm instances
 

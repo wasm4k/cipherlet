@@ -583,7 +583,7 @@ unchanged. The experimental sources and raw samples stay on the RAM disk.
 ### Focused XChaCha20 short-call remeasurement (2026-12-12)
 
 A longer paired run found a missed result in the one-block path. The
-4,091-byte standalone XChaCha20 SIMD candidate passed structural audits and
+4,065-byte standalone XChaCha20 SIMD candidate passed structural audits and
 correctness checks for both directions at 64, 255, 257, 4 KiB and 64 KiB + 1.
 Against the shipped backend, pinned native Node measured 1.23× throughput at
 64 B and 1.18–1.19× at 255 B. Two Chromium runs pooled to 1.22× at 64 B
@@ -592,8 +592,9 @@ throughput was near parity or slightly higher. At 64 KiB + 1 the native Node
 results were near parity; Chromium's pooled medians were about 0.99×, with
 intervals spanning parity.
 
-The one-block SIMD path is faster for short XChaCha20 calls, as expected, but
-these results do not establish a cross-engine no-regression result for large
-calls. The current WebKit installation could not launch because required host
-libraries are unavailable. Keep the finding experimental pending that check;
-do not claim the gain for WebKit or change the shipped backend on these data.
+The repeated short-call gain is retained as an explicit raw XChaCha20 XOR
+entry using the existing `chacha-simd.wasm` binary. HChaCha20 derivation and
+stream XOR share that module, so the entry needs no scalar module when SIMD is
+supported; callers can supply `chacha` as a fallback. Large-call comparisons
+remain within noise, and WebKit could not launch because host libraries are
+missing, so no broader performance claim is recorded.

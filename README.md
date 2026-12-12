@@ -106,6 +106,8 @@ If a Wasm session only encrypts or only decrypts, use
 [`createAESCipher` or `createAESDecipher`](docs/usage.md#one-mode-and-direction).
 CBC encryption, key wrapping, and scalar XTS encryption need only `aes.wasm`.
 For raw IETF ChaCha20, `createChaCha20Xor` can use `chacha-simd.wasm` alone.
+For raw XChaCha20, `cipherlet/xchacha20-wasm-xor` exports
+`createXChaCha20Xor` and can use the same SIMD binary alone.
 These opt-in entries use the existing binaries.
 
 Binary entry names match fields, using hyphens for SIMD, for example
