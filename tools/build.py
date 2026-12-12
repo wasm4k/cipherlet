@@ -39,7 +39,7 @@ def run(*args):
 
 def memory_pages(name):
     # New modules default to one page. AES modules also share GCM's GHASH page.
-    if name == "ghash":
+    if name in {"ghash", "aes-gcm"}:
         return 2, 2
     return 1, 2 if name in {"aes", "inverse", "ctr", "ctr-simd", "inverse-simd"} else 1
 
@@ -99,7 +99,7 @@ def main():
     env_tmp.mkdir(exist_ok=True)
     os.environ["TMPDIR"] = str(env_tmp)
     report = {}
-    names = ["aes", "inverse", "ctr", "ghash", "chacha", "salsa"]
+    names = ["aes", "inverse", "ctr", "ghash", "aes-ctr", "aes-gcm", "aes-inverse", "chacha", "salsa"]
     if "simd128" in features:
         names.extend(["ctr-simd", "forward-simd", "inverse-simd", "chacha-simd", "salsa-simd"])
     for name in names:

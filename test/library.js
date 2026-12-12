@@ -10,6 +10,7 @@ var salsa = require('../src/salsa20.js');
 var xsalsa = require('../src/xsalsa20.js');
 var aesJS = require('../src/aes-js.js').aesJS;
 var aesWasm = require('../src/aes-wasm.js').aesWasm;
+var aesSessions = require('../src/aes-wasm-session.js');
 var chachaJS = require('../src/chacha-js.js').chachaJS;
 var chachaWasm = require('../src/chacha-wasm.js').chachaWasm;
 var salsaJS = require('../src/salsa-js.js').salsaJS;
@@ -28,6 +29,8 @@ function select(factory, javascript, wasm) {
 }
 
 exports.createAES = select(aes.createAES, aesJS, aesWasm);
+exports.createAESCipher = aesSessions.createAESCipher;
+exports.createAESDecipher = aesSessions.createAESDecipher;
 exports.createAESXTS = select(xts.createAESXTS, aesJS, aesWasm);
 exports.createChaCha20 = select(chacha.createChaCha20, chachaJS, chachaWasm);
 exports.createXChaCha20 = select(xchacha.createXChaCha20, chachaJS, chachaWasm);

@@ -128,6 +128,18 @@ import { createChaCha20Xor } from '../src/chacha20-wasm-xor.js';
 import { createXChaCha20Xor } from '../src/xchacha20-wasm-xor.js';
 const onlyCBC = createAESCipher('cbc', bytes, { modules: { aes: bytes } });
 onlyCBC.encrypt(bytes, bytes, bytes);
+const oneFileCTR = createAESCipher('ctr', bytes, { modules: { kernel: bytes } });
+oneFileCTR.encrypt(bytes, bytes, bytes);
+const oneFileGCM = createAESDecipher('gcm', bytes, { modules: { kernel: bytes } });
+oneFileGCM.decrypt(bytes, bytes, bytes);
+const oneFileCBC = createAESDecipher('cbc', bytes, { instances: { kernel: exact } });
+oneFileCBC.decrypt(bytes, bytes, bytes);
+// @ts-expect-error CCM has no measured single-module kernel
+createAESCipher('ccm', bytes, { modules: { kernel: bytes } });
+// @ts-expect-error a single-module selection is exact and cannot include fallback kernels
+createAESCipher('ctr', bytes, { modules: { kernel: bytes, ctr: bytes } });
+// @ts-expect-error a single-instance selection is exact and cannot include fallback instances
+createAESCipher('ctr', bytes, { instances: { kernel: exact, aes: exact } });
 // @ts-expect-error an encryption session does not expose decryption
 onlyCBC.decrypt(bytes, bytes, bytes);
 // @ts-expect-error CBC decryption requires the inverse kernel

@@ -3,6 +3,7 @@
 var createAES = require('./aes.js').createAES;
 var createAESXTS = require('./aes-xts.js').createAESXTS;
 var aesWasm = require('./aes-wasm.js').aesWasm;
+var singleAESWasm = require('./aes-single-wasm.js').backendFor;
 var createSession = require('./wasm-session.js');
 
 function open(mode, key, options, encrypt) {
@@ -15,6 +16,13 @@ function open(mode, key, options, encrypt) {
   else if (mode === 'ctr') method = 'ctr';
   else if (wrap) method = mode + (encrypt ? 'Wrap' : 'Unwrap');
   else method = mode + (encrypt ? 'Encrypt' : 'Decrypt');
+  var single = options.modules && Object.prototype.hasOwnProperty.call(options.modules, 'kernel') ||
+    options.instances && Object.prototype.hasOwnProperty.call(options.instances, 'kernel');
+  if (single) {
+    if (xts || mode === 'ccm') throw new Error('single AES kernel is unavailable for this operation');
+    return createSession(createAES, singleAESWasm(mode, encrypt), key, options,
+      mode === 'gcm', method, direction);
+  }
   function backend(options, xts, owner) {
     var core = aesWasm.openSelected(options, xts, owner, inverse, counter,
       inverse && !wrap, xts && encrypt);

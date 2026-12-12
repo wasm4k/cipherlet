@@ -104,7 +104,11 @@ bundlers.
 
 If a Wasm session only encrypts or only decrypts, use
 [`createAESCipher` or `createAESDecipher`](docs/usage.md#one-mode-and-direction).
-CBC encryption, key wrapping, and scalar XTS encryption need only `aes.wasm`.
+Those sessions accept `{ modules: { kernel } }` to use one exact mode-specific
+binary without fallback: `aes-ctr.wasm`, `aes-gcm.wasm`, `aes.wasm` for CBC
+encryption and wrapping, or `aes-inverse.wasm` for CBC decryption and unwrap.
+CCM and XTS decryption retain their split module sets; XTS encryption already
+uses `aes.wasm` alone.
 For raw IETF ChaCha20, `createChaCha20Xor` can use `chacha-simd.wasm` alone.
 For raw XChaCha20, `cipherlet/xchacha20-wasm-xor` exports
 `createXChaCha20Xor` and can use the same SIMD binary alone.
@@ -112,7 +116,9 @@ These opt-in entries use the existing binaries.
 
 Binary entry names match fields, using hyphens for SIMD, for example
 `cipherlet/bytes/chacha-simd`. Optional SIMD is checked synchronously during
-setup and falls back to the required scalar Wasm when unsupported. Small
+setup and falls back to the required scalar Wasm when unsupported. Exact
+single-module selections do not fall back; a browser unable to instantiate the
+chosen module throws during setup. Small
 inputs and incomplete batches also use scalar code. `context.simd` reports
 whether an accelerator was selected.
 

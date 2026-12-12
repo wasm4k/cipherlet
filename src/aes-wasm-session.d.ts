@@ -5,7 +5,7 @@ import { WasmBinary, WasmInstances } from './prepare.js';
 /** Complete-message AES operations supported by directional Wasm sessions. */
 export type AESMode = 'ctr' | 'cbc' | 'gcm' | 'ccm' | 'kw' | 'kwp' | 'xts';
 
-/** Only the kernels used by this mode and direction. SIMD companions are optional. */
+/** Existing split kernels for this mode and direction. */
 export type AESOperationModules<M extends AESMode, D extends 'encrypt' | 'decrypt'> =
   M extends 'gcm' ? Pick<AESModules, 'aes' | 'ctr' | 'ctrSimd'> & { ghash: WasmBinary } :
   M extends 'ctr' | 'ccm' ? Pick<AESModules, 'aes' | 'ctr' | 'ctrSimd'> :
@@ -15,13 +15,46 @@ export type AESOperationModules<M extends AESMode, D extends 'encrypt' | 'decryp
   M extends 'cbc' ? Pick<AESModules, 'aes' | 'inverse' | 'inverseSimd'> :
     Pick<AESModules, 'aes' | 'inverse'>;
 
-/** Pass binaries or exact instances. Capacity is a logical message limit; GCM alone uses two pages. */
+/** One exact, mode-specific Wasm binary. No other kernel is loaded as a fallback. */
+export interface AESOperationKernel {
+  /** Exact one-file scalar binary matching this mode and direction. */
+  kernel: WasmBinary;
+  aes?: never;
+  inverse?: never;
+  ctr?: never;
+  ghash?: never;
+  ctrSimd?: never;
+  inverseSimd?: never;
+  forwardSimd?: never;
+}
+
+/** One caller-owned operation instance, with no split fallback instances. */
+export interface AESOperationKernelInstances {
+  /** Exact mode-specific scalar instance. */
+  kernel: WebAssembly.Instance;
+  /** Imported fixed memory, when the instance does not re-export it. */
+  memory?: WebAssembly.Memory;
+  /** Default: exclusive ownership. Shared keys take turns on the same memory. */
+  mode?: 'exclusive' | 'shared';
+  aes?: never;
+  inverse?: never;
+  ctr?: never;
+  ghash?: never;
+  ctrSimd?: never;
+  inverseSimd?: never;
+  forwardSimd?: never;
+}
+
+/** Pass exact module bytes or instances. GCM alone uses two pages. */
 export type AESOperationOptions<M extends AESMode, D extends 'encrypt' | 'decrypt'> = {
   /** Maximum plaintext bytes per call; defaults to 65536. KW/KWP keep their wrapping limit. */
   capacity?: number;
 } & (
   { modules: AESOperationModules<M, D>; instances?: never } |
-  { instances: WasmInstances<AESOperationModules<M, D>>; modules?: never }
+  { instances: WasmInstances<AESOperationModules<M, D>>; modules?: never } |
+  (M extends 'ccm' | 'xts' ? never :
+    { modules: AESOperationKernel; instances?: never } |
+    { instances: AESOperationKernelInstances; modules?: never })
 );
 
 type Encrypt<M extends AESMode> =
@@ -53,7 +86,7 @@ export interface AESDecipher<M extends AESMode> extends Session {
   /** Decrypt or unwrap one complete message. GCM never exposes unauthenticated plaintext. */
   readonly decrypt: Decrypt<M>;
 }
-/** Create an encryptor for one AES mode using only its selected Wasm kernels. */
+/** Create an encryptor for one AES mode. `modules: { kernel }` selects one exact binary with no fallback. */
 export function createAESCipher<M extends AESMode>(mode: M, key: Uint8Array, options: AESOperationOptions<M, 'encrypt'>): AESCipher<M>;
-/** Create a decryptor for one AES mode. CTR, CCM and GCM decryption use forward AES. */
+/** Create a decryptor for one AES mode. CTR, CCM and GCM use forward AES; `modules: { kernel }` has no fallback. */
 export function createAESDecipher<M extends AESMode>(mode: M, key: Uint8Array, options: AESOperationOptions<M, 'decrypt'>): AESDecipher<M>;

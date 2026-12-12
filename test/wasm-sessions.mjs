@@ -6,12 +6,12 @@ import { createChaCha20Xor } from '../src/chacha20-wasm-xor.js';
 import { createXChaCha20Xor } from '../src/xchacha20-wasm-xor.js';
 import { createAES } from '../src/aes.js';
 import { aesWasm } from '../src/aes-wasm.js';
-import { loadModules, loadChaChaModules } from '../tools/modules.mjs';
+import { loadModules, loadAESModeModules, loadChaChaModules } from '../tools/modules.mjs';
 import { aesModeVectors } from './aes-modes-vectors.mjs';
 import { chachaVectors } from './chacha-vectors.mjs';
 
 const build = process.env.CRYPTO4K_BUILD_DIR;
-const aes = loadModules(build), chacha = loadChaChaModules(build);
+const aes = loadModules(build), aesSingle = loadAESModeModules(build), chacha = loadChaChaModules(build);
 const forward = ['aes'], inverse = ['aes', 'inverse'], counter = ['aes', 'ctr'], gcm = [...counter, 'ghash'];
 const kernels = {
   ctr: { encrypt: counter, decrypt: counter, encryptSimd: 'ctrSimd', decryptSimd: 'ctrSimd' },
@@ -28,6 +28,20 @@ function exact(binaries, pages) {
     slot[name] = new WebAssembly.Instance(new WebAssembly.Module(binary), { e: { m: memory } });
   }
   return slot;
+}
+function nativeCTR(key, iv, input, bits) {
+  const mask = (1n << BigInt(bits)) - 1n;
+  const initial = BigInt('0x' + Buffer.from(iv).toString('hex'));
+  const output = new Uint8Array(input.length);
+  for (let offset = 0; offset < input.length; offset += 16) {
+    const value = (initial & ~mask) | ((initial + BigInt(offset / 16)) & mask);
+    const block = Buffer.from(value.toString(16).padStart(32, '0'), 'hex');
+    const cipher = createCipheriv('aes-' + key.length * 8 + '-ecb', key, null);
+    cipher.setAutoPadding(false);
+    const stream = cipher.update(block);
+    for (let i = 0; i < Math.min(16, input.length - offset); i++) output[offset + i] = input[offset + i] ^ stream[i];
+  }
+  return output;
 }
 
 const fixtures = aesModeVectors();
@@ -87,6 +101,75 @@ for (const mode of Object.keys(kernels)) for (const direction of ['encrypt', 'de
     checked += checkAES(mode, direction, accelerated, supplied);
   }
 }
+
+const singleKernel = (mode, direction) => {
+  if (mode === 'ctr') return aesSingle.aesCtr;
+  if (mode === 'gcm') return aesSingle.aesGcm;
+  if ((mode === 'cbc' || mode === 'kw' || mode === 'kwp') && direction === 'decrypt') return aesSingle.aesInverse;
+  if (mode === 'cbc' || mode === 'kw' || mode === 'kwp') return aes.aes;
+  throw new Error('no single AES kernel for ' + mode);
+};
+const singleFixtures = [...fixtures.filter(row => ['ctr', 'cbc', 'gcm'].includes(row.mode)),
+  ...aesModeVectors().filter(row => row.mode === 'kw' || row.mode === 'kwp')];
+let singleChecks = 0;
+for (const supplied of ['modules', 'instances']) {
+  for (const direction of ['encrypt', 'decrypt']) for (const mode of ['ctr', 'cbc', 'gcm', 'kw', 'kwp']) {
+    const rows = singleFixtures.filter(row => row.mode === mode);
+    for (const row of rows) {
+      const key = Uint8Array.from(row.key), nonce = Uint8Array.from(row.nonce || []);
+      const aad = Uint8Array.from(row.aad || []), encrypting = direction === 'encrypt';
+      const input = Uint8Array.from(encrypting ? row.input : row.cipher);
+      const expected = Uint8Array.from(encrypting ? row.cipher : row.input);
+      const binary = singleKernel(mode, direction), pages = mode === 'gcm' ? 2 : 1;
+      const target = supplied === 'modules' ? { kernel: binary } : exact({ kernel: binary }, pages);
+      const open = encrypting ? createAESCipher : createAESDecipher;
+      const ctx = open(mode, key, { [supplied]: target, capacity: Math.max(65536, input.length) });
+      assert.equal(ctx.simd, false);
+      const output = new Uint8Array(Math.max(input.length, expected.length) + 8).fill(73);
+      let written;
+      if (mode === 'kw' || mode === 'kwp') written = ctx[direction](input, output);
+      else if (mode === 'gcm') written = ctx[direction](nonce, input, output, aad, row.tagLength);
+      else if (mode === 'ctr') written = ctx[direction](nonce, input, output, 128);
+      else written = ctx[direction](nonce, input, output);
+      assert.equal(written, expected.length, mode + ' ' + direction + ' one-file length');
+      assert.deepEqual(output.subarray(0, written), expected, mode + ' ' + direction + ' one-file bytes');
+      assert(output.subarray(written).every(byte => byte === 73), 'one-file output suffix');
+      ctx.destroy();
+      if (target.memory) assert(new Uint8Array(target.memory.buffer).every(byte => byte === 0));
+      singleChecks++;
+    }
+  }
+}
+let counterChecks = 0;
+for (const keyLength of [16, 24, 32]) {
+  const key = new Uint8Array(keyLength).fill(37);
+  const ctx = createAESCipher('ctr', key, { modules: { kernel: aesSingle.aesCtr } });
+  for (const [bits, blocks] of [[1, 2], [7, 128], [8, 256], [31, 17], [32, 17], [64, 17], [128, 17]]) {
+    const iv = new Uint8Array(16).fill(255); iv[0] = 0xa9;
+    const input = Uint8Array.from({ length: blocks * 16 - 3 }, (_, i) => i * 31 + 9);
+    const output = new Uint8Array(input.length + 4).fill(73);
+    const expected = nativeCTR(key, iv, input, bits);
+    assert.equal(ctx.encrypt(iv, input, output, bits), input.length);
+    assert.deepEqual(output.subarray(0, input.length), expected, 'one-file CTR boundary ' + bits);
+    assert(output.subarray(input.length).every(byte => byte === 73));
+    const algorithm = { name: 'AES-CTR', counter: iv, length: bits };
+    const imported = await webcrypto.subtle.importKey('raw', key, 'AES-CTR', false, ['encrypt']);
+    assert.deepEqual(output.subarray(0, input.length), new Uint8Array(await webcrypto.subtle.encrypt(algorithm, imported, input)));
+    counterChecks += 2;
+  }
+  const iv = new Uint8Array(16).fill(255); iv[0] = 0xa9;
+  const input = Uint8Array.from({ length: 4093 }, (_, i) => i * 19 + 3), expected = nativeCTR(key, iv, input, 8);
+  const alias = new Uint8Array(input.length + 1); alias.set(input);
+  assert.equal(ctx.encrypt(iv, alias.subarray(0, input.length), alias.subarray(1), 8), input.length);
+  assert.deepEqual(alias.subarray(1), expected, 'one-file CTR overlapping output');
+  assert.throws(() => ctx.encrypt(iv, new Uint8Array(33), new Uint8Array(33), 1), /counter/);
+  ctx.destroy(); counterChecks += 2;
+}
+const singleTestKey = new Uint8Array(32);
+const invalidKernel = new Uint8Array([0, 17]);
+assert.throws(() => createAESCipher('ctr', singleTestKey, { modules: { kernel: invalidKernel, aes: aes.aes } }), /only the kernel/);
+assert.throws(() => createAESCipher('ctr', singleTestKey, { modules: { kernel: invalidKernel } }));
+assert.throws(() => createAESCipher('ccm', singleTestKey, { modules: { kernel: aesSingle.aesCtr } }), /unavailable/);
 
 // Switch between stream scratch, forward-only tables and full inverse tables in both setup orders.
 const slot = exact({ ...pick(['aes', 'inverse', 'ctr'], aes), ...chacha }, 1);
@@ -186,4 +269,5 @@ if (chacha.chachaSimd) {
   single.destroy();
 }
 assert.throws(() => createAESCipher('bad', key, { modules: {} }), /unknown/);
-console.log('Directional Wasm sessions:', checked, 'AES cases; module selection, shared erasure, raw ChaCha/XChaCha and fallback passed');
+console.log('Directional Wasm sessions:', checked, 'split AES cases and', singleChecks,
+  'single-kernel AES cases;', counterChecks, 'single-kernel CTR edge checks; module selection, shared erasure, raw ChaCha/XChaCha and fallback passed');

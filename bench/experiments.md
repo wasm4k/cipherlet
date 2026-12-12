@@ -598,3 +598,32 @@ stream XOR share that module, so the entry needs no scalar module when SIMD is
 supported; callers can supply `chacha` as a fallback. Large-call comparisons
 remain within noise, and WebKit could not launch because host libraries are
 missing, so no broader performance claim is recorded.
+
+### One-file mode reduction follow-up (2026-12-12)
+
+I rebuilt the standalone mode candidates and remeasured them against the
+mode-and-direction APIs using only the kernels needed by each baseline. The
+single-file candidates have no scalar fallback: SIMD binaries require a SIMD
+engine. All selected candidates passed the fixed-memory structural audit;
+7,734 public fixture groups and 411 export-count comparisons passed. Timings
+use retained keys at 64 B and 4 KiB, with AES scalar candidates also checked
+at all three key sizes. Node and Chromium were available; WebKit could not
+launch because its bundled MiniBrowser is missing `libatk-1.0.so.0`.
+
+| Operation | Current scalar / SIMD module count | One-file candidate | Result |
+| --- | ---: | --- | --- |
+| AES-CTR | 2 / 3 | Scalar, 3,241 B | Shipped as an exact one-kernel choice for either direction. Node and Chromium stayed near parity at 64 B and 4 KiB for all key sizes; a 256-bit public-API repeat at 64 KiB also stayed at parity. The one-file SIMD build showed a short-encryption loss in Chromium. |
+| AES-GCM | 3 / 4 | Scalar, 3,890 B, two pages | Shipped as an exact one-kernel choice for either direction. Node and Chromium stayed near parity at 64 B and 4 KiB for all key sizes; 256-bit public-API repeats at 64 KiB also stayed near parity. The one-file SIMD build lost roughly 12–20% on 64 B calls. |
+| AES-CBC decrypt; AES-KW/KWP unwrap | 2 / 3 for CBC; 2 for unwrap | Shared inverse-only scalar, 3,848 B | Shipped as an exact one-kernel choice. Node and Chromium repeats stayed near parity; short CBC decrypt samples varied by about 1% around parity. |
+| AES-CCM | 2 / 3 | Scalar, 3,722 B; SIMD, 4,063 B | Reject. Scalar one-file throughput was about 0.70× the split path at 4 KiB; SIMD was slower still. |
+| AES-XTS encrypt | 1 / 2 | SIMD, 3,965 B | Reject the SIMD merge. It measured about 0.40× at 64 B; scalar encryption already uses one file. |
+| AES-XTS decrypt | 2 / 3 | Scalar, 3,609 B; SIMD, 4,063 B | Reject. Both one-file candidates lost on 64 B calls; SIMD was also slower on 4 KiB in Node. |
+| ChaCha/XChaCha AEAD and Salsa secretbox | 1 / 2 | One-file SIMD variants, 3,741–3,855 B | Reject. Short calls improved, but Chromium measured repeatable 4–9% losses at 4 KiB and 4–7% at 64 KiB + 1. Scalar-only operation already needs one family module. |
+| Raw Salsa20/XSalsa20 | 1 / 2 | One-file SIMD variants, 2,539–2,738 B | Reject. Short calls improved, but Chromium measured about 5–10% lower throughput at 4 KiB and 6–9% at 64 KiB + 1. |
+| Raw ChaCha20/XChaCha20 | 1 / 2 | One SIMD module | Keep the existing raw IETF entry and the new raw XChaCha entry. Both have a no-fallback SIMD selection and passed the short/bulk no-regression checks; XChaCha's repeated short-call gain is recorded above. |
+
+The directional AES sessions accept `{ modules: { kernel } }` for these exact
+single-module selections, with no fallback. Existing module maps remain
+available for the other modes and optional split accelerators. This does not
+justify changing the authenticated stream paths, CCM, XTS or Salsa SIMD
+dispatch.

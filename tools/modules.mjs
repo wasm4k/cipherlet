@@ -12,6 +12,12 @@ export function loadModules(directory) {
     [key, new Uint8Array(readFileSync(resolve(directory, file + '.wasm')))]));
 }
 
+export function loadAESModeModules(directory) {
+  return Object.fromEntries(['aes-ctr', 'aes-gcm', 'aes-inverse'].map(name =>
+    [name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()),
+      new Uint8Array(readFileSync(resolve(directory, name + '.wasm')))]));
+}
+
 export function loadChaChaModules(directory) {
   const manifest = JSON.parse(readFileSync(resolve(directory, 'sizes.json'), 'utf8'));
   const modules = { chacha: new Uint8Array(readFileSync(resolve(directory, 'chacha.wasm'))) };

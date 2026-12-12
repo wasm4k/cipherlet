@@ -130,7 +130,7 @@ assert.throws(() => require('cipherlet/manifest.json'), { code: 'ERR_PACKAGE_PAT
 assert.throws(() => require('cipherlet/browser/cipherlet.js'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
 assert.equal(require('cipherlet/package.json').version, metadata.version);
 
-const moduleNames = ['aes', 'inverse', 'ctr', 'ghash', 'chacha', 'salsa',
+const moduleNames = ['aes', 'inverse', 'ctr', 'ghash', 'aes-ctr', 'aes-gcm', 'aes-inverse', 'chacha', 'salsa',
   'ctr-simd', 'forward-simd', 'inverse-simd', 'chacha-simd', 'salsa-simd'];
 const importProbe = "import { createRequire } from 'node:module';\n" +
   "const require = createRequire(import.meta.url);\n" +
@@ -246,7 +246,19 @@ function checkScoped(api, bytes, vectors) {
     if (decipher.decrypt(iv, output, output) !== input.length ||
       !input.every((v, i) => v === output[i])) throw new Error('Directional AES plaintext');
     decipher.destroy();
-    checks += 2;
+    const encryptKernel = mode === 'ctr' ? bytes.aesCtr : mode === 'gcm' ? bytes.aesGcm : bytes.aes;
+    const decryptKernel = mode === 'ctr' ? bytes.aesCtr : mode === 'gcm' ? bytes.aesGcm : bytes.aesInverse;
+    const singleCipher = api.createAESCipher(mode, key, { modules: { kernel: encryptKernel } });
+    const singleOutput = new Uint8Array(row.expected.length);
+    if (singleCipher.encrypt(iv, input, singleOutput) !== row.expected.length ||
+      !singleOutput.every((v, i) => v === row.expected[i])) throw new Error('Single-kernel AES ciphertext');
+    singleCipher.destroy();
+    const singleDecipher = api.createAESDecipher(mode, key, { modules: { kernel: decryptKernel } });
+    const singlePlain = new Uint8Array(row.expected.length);
+    if (singleDecipher.decrypt(iv, singleOutput, singlePlain) !== input.length ||
+      !input.every((v, i) => v === singlePlain[i])) throw new Error('Single-kernel AES plaintext');
+    singleDecipher.destroy();
+    checks += 4;
   }
   for (const row of vectors.chacha.filter(v => v.xor)) {
     for (const field of ['chacha', 'chachaSimd']) {

@@ -117,27 +117,44 @@ GCM decryption authenticates before it writes plaintext.
 
 ```js
 import { createAESCipher } from 'cipherlet/aes-wasm-session';
-import aes from 'cipherlet/bytes/aes';
+import aesCtr from 'cipherlet/bytes/aes-ctr';
 
-var cipher = createAESCipher('cbc', key, { modules: { aes } });
+var cipher = createAESCipher('ctr', key, { modules: { kernel: aesCtr } });
 try {
-  cipher.encrypt(iv, plaintext, paddedOutput);
+  cipher.encrypt(counter, plaintext, output);
 } finally {
   cipher.destroy();
 }
 ```
 
-| Mode | Encrypt: required kernels | Decrypt: required kernels | Optional accelerator |
-| --- | --- | --- | --- |
-| CTR, CCM | `aes`, `ctr` | `aes`, `ctr` | `ctrSimd` |
-| GCM | `aes`, `ctr`, `ghash` | `aes`, `ctr`, `ghash` | `ctrSimd` |
-| CBC | `aes` | `aes`, `inverse` | Decrypt: `inverseSimd` |
-| KW, KWP | `aes` | `aes`, `inverse` | None |
-| XTS | `aes` | `aes`, `inverse` | Encrypt: `forwardSimd`; decrypt: `inverseSimd` |
+For an exact single-module choice, pass `{ modules: { kernel } }` instead of
+the split module map. The selected scalar binary has no fallback. Invalid or
+incompatible modules throw during synchronous setup. The measured
+single-module choices are:
 
-All kernels in a session use the same memory. GCM needs two pages; all other
-sessions use one. You can use prepared modules or pass exact `instances`,
-including `mode: 'shared'`, as described below.
+| Operation | Exact module | Memory |
+| --- | --- | ---: |
+| CTR, either direction | `aes-ctr.wasm` | 1 page |
+| GCM, either direction | `aes-gcm.wasm` | 2 pages |
+| CBC encrypt; KW/KWP wrap | `aes.wasm` | 1 page |
+| CBC decrypt; KW/KWP unwrap | `aes-inverse.wasm` | 1 page |
+
+The same exact choice can use caller-owned instances with
+`{ instances: { kernel } }` instead of module bytes.
+
+```js
+import { createAESDecipher } from 'cipherlet/aes-wasm-session';
+import aesInverse from 'cipherlet/bytes/aes-inverse';
+
+var decipher = createAESDecipher('cbc', key, { modules: { kernel: aesInverse } });
+```
+
+CCM and XTS decryption retain their existing module sets; XTS encryption
+already uses `aes.wasm` alone. Split sessions accept prepared modules or exact
+`instances`. GCM uses two pages, and every other operation uses one.
+
+For the split path, use prepared modules or pass exact `instances`, including
+`mode: 'shared'`, as described below.
 
 The AES accelerators implement bulk operations. For example, `ctrSimd` runs
 eight counters together; the scalar kernels handle key and table setup, short
