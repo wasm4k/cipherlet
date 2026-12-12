@@ -579,3 +579,21 @@ bulk medians were below the existing SIMD path, and most confidence intervals
 were too wide to distinguish small changes from noise. No candidate met the
 no-regression bar across sizes and engines, so the shipped kernels remain
 unchanged. The experimental sources and raw samples stay on the RAM disk.
+
+### Focused XChaCha20 short-call remeasurement (2026-12-12)
+
+A longer paired run found a missed result in the one-block path. The
+4,091-byte standalone XChaCha20 SIMD candidate passed structural audits and
+correctness checks for both directions at 64, 255, 257, 4 KiB and 64 KiB + 1.
+Against the shipped backend, pinned native Node measured 1.23× throughput at
+64 B and 1.18–1.19× at 255 B. Two Chromium runs pooled to 1.22× at 64 B
+(95% intervals 1.20–1.27×); gains fell to about 1.1× at 257 B. At 4 KiB
+throughput was near parity or slightly higher. At 64 KiB + 1 the native Node
+results were near parity; Chromium's pooled medians were about 0.99×, with
+intervals spanning parity.
+
+The one-block SIMD path is faster for short XChaCha20 calls, as expected, but
+these results do not establish a cross-engine no-regression result for large
+calls. The current WebKit installation could not launch because required host
+libraries are unavailable. Keep the finding experimental pending that check;
+do not claim the gain for WebKit or change the shipped backend on these data.
