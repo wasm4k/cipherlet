@@ -529,3 +529,36 @@ shared GCM switch clears 53,824 bytes of scratch and restores 3,008 bytes
 of prepared state and the 65,536-byte GHASH table. In two 64 B profiles,
 activation and clearing accounted for about 73–74% of all samples; at 4 KiB
 their share fell to 21–22%. Consecutive calls on a resident key skip that work.
+
+### Standalone ChaCha and Salsa SIMD (2026-12-12)
+
+All four raw streams can use the released SIMD file for their family without
+a scalar Wasm instance. Only IETF ChaCha20 exposes this in the shipped API.
+For XChaCha20 and XSalsa20, the existing JS nonce code derives the subkey from
+one SIMD stream block. Salsa computes four blocks even when only one is
+needed: the XSalsa trial places these in idle payload space to preserve the
+master key. Both directions passed 168 fixture groups on prepared modules
+and exact instances, plus checks for changing nonces on one key and counter
+boundaries. See `262f636` on `experiments/standalone-stream-simd`.
+
+With retained, caller-owned instances, raw XChaCha20 measured 0.96–1.03×
+the split implementation at 4 KiB across Node, Chromium and WebKit. A
+separate Node run with private instances matched 107 raw vectors and measured
+0.89×/0.90× at 64 B and 0.98×/0.98× at 4 KiB. Raw XSalsa20 with the released
+SIMD file measured 0.35–0.66× at 64 B and 0.81–0.92× at 4 KiB across the
+three engines. Raw Salsa20 without subkey derivation fared better at 4 KiB
+(within 1% of split, above).
+
+The released SIMD files do not contain Poly1305. These prototypes included
+the authenticator in the same Wasm file. Ratios below are median encryption
+throughput relative to split SIMD in two warmed Node runs with opposite
+starting orders. Some samples were noisy; the file sizes are exact.
+
+| Authenticated operation | One-file prototype | 64 B | 4 KiB |
+| --- | ---: | ---: | ---: |
+| ChaCha20-Poly1305 | 3,888 B | 0.83× / 0.86× | 1.02× / 0.98× |
+| XChaCha20-Poly1305 | 3,744 B | 0.78× / 0.82× | 0.93× / 0.93× |
+| XSalsa20-Poly1305 (secretbox) | 3,847 B | 0.93× / 0.92× | 0.95× / 0.86× |
+
+Two longer secretbox repeats at 4 KiB measured 0.98× and 0.95×. These
+diagnostics support the feasibility of one file, not a general speed gain.
