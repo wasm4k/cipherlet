@@ -455,12 +455,16 @@ The longer runs used Windows Node 22, 15 adjacent pairs of at least
 Re-exporting the imported memory added nine bytes to each of the eleven Wasm
 files. Only the export section changed; the largest file is 3,991 bytes. With
 ordinary context creation, swapping just the old and new binaries measured
-1.02× and 0.98× for a fresh key and 1.00× in both retained-key runs. We kept the
-export so the caller can omit the memory argument and the backend can verify
-the binding. [Usage and ownership](../docs/usage.md#caller-owned-wasm-instances)
-and [external comparisons](../docs/performance.md#fresh-aes-256-gcm-keys).
+1.02× and 0.98× for a fresh key and 1.00× in both retained-key runs. The export
+lets callers omit the memory argument. Earlier code also checked memory
+identity; current code leaves identity and exclusivity to the caller.
+[Usage and ownership](../docs/usage.md#caller-owned-wasm-instances) and
+[external comparisons](../docs/performance.md#fresh-aes-256-gcm-keys).
 
-### Sharing a caller-owned slot between live keys (2026-12-11)
+### Retired shared-key instance experiment (2026-12-11)
+
+This API was removed. The measurements below describe a historical prototype;
+caller-owned instances now require the caller to keep each memory exclusive.
 
 Two retained AES-256-GCM keys used either two exclusive Wasm slots or one
 shared slot. A switch restores the incoming key's prepared state, including
@@ -607,13 +611,18 @@ single-file candidates have no scalar fallback: SIMD binaries require a SIMD
 engine. All selected candidates passed the fixed-memory structural audit;
 7,734 public fixture groups and 411 export-count comparisons passed. Timings
 use retained keys at 64 B and 4 KiB, with AES scalar candidates also checked
-at all three key sizes. Node and Chromium were available; WebKit could not
-launch because its bundled MiniBrowser is missing `libatk-1.0.so.0`.
+at all three key sizes. Node, Chromium and WebKit were available; the WebKit
+correctness suite passed with the supplied runner. A fresh WebKit matrix passed
+the idle gate and stayed near parity for CTR and CBC. The original 3,890-byte
+one-file GCM module still made separate AES and GHASH calls for each payload
+window, so its earlier 1.4% WebKit loss did not test call fusion. The first
+fused prototype was compared with split controls built using different
+optimization levels, so that result was not a valid no-regression comparison.
 
 | Operation | Current scalar / SIMD module count | One-file candidate | Result |
 | --- | ---: | --- | --- |
 | AES-CTR | 2 / 3 | Scalar, 3,241 B | Shipped as an exact one-kernel choice for either direction. Node and Chromium stayed near parity at 64 B and 4 KiB for all key sizes; a 256-bit public-API repeat at 64 KiB also stayed at parity. The one-file SIMD build showed a short-encryption loss in Chromium. |
-| AES-GCM | 3 / 4 | Scalar, 3,890 B, two pages | Shipped as an exact one-kernel choice for either direction. Node and Chromium stayed near parity at 64 B and 4 KiB for all key sizes; 256-bit public-API repeats at 64 KiB also stayed near parity. The one-file SIMD build lost roughly 12–20% on 64 B calls. |
+| AES-GCM | 3 / 4 | Scalar, 3,952 B, two pages | Keep the exact one-kernel choice for either direction. It fuses CTR and GHASH per encryption window and fuses single-window ciphertext authentication with decryption in the private buffer. Matched Node, Chromium and WebKit runs stayed within noise or improved at 4 KiB; browser runs improved at 64 B and stayed near parity at 64 KiB. The one-file SIMD build lost roughly 12–20% on 64 B calls. |
 | AES-CBC decrypt; AES-KW/KWP unwrap | 2 / 3 for CBC; 2 for unwrap | Shared inverse-only scalar, 3,848 B | Shipped as an exact one-kernel choice. Node and Chromium repeats stayed near parity; short CBC decrypt samples varied by about 1% around parity. |
 | AES-CCM | 2 / 3 | Scalar, 3,722 B; SIMD, 4,063 B | Reject. Scalar one-file throughput was about 0.70× the split path at 4 KiB; SIMD was slower still. |
 | AES-XTS encrypt | 1 / 2 | SIMD, 3,965 B | Reject the SIMD merge. It measured about 0.40× at 64 B; scalar encryption already uses one file. |
@@ -622,8 +631,79 @@ launch because its bundled MiniBrowser is missing `libatk-1.0.so.0`.
 | Raw Salsa20/XSalsa20 | 1 / 2 | One-file SIMD variants, 2,539–2,738 B | Reject. Short calls improved, but Chromium measured about 5–10% lower throughput at 4 KiB and 6–9% at 64 KiB + 1. |
 | Raw ChaCha20/XChaCha20 | 1 / 2 | One SIMD module | Keep the existing raw IETF entry and the new raw XChaCha entry. Both have a no-fallback SIMD selection and passed the short/bulk no-regression checks; XChaCha's repeated short-call gain is recorded above. |
 
+CTR has no per-message Wasm initialization or finalization. The split scalar path
+uses AES table and key-schedule entries during setup, then calls `ctr.r` once
+per payload window; the scalar `aes-ctr.wasm` option has the same runtime call
+count. The current 53,248-byte window means one call for 4 KiB and two for
+64 KiB. SIMD dispatch can make scalar-prefix, vector-body and scalar-tail calls
+within a window. A one-file SIMD candidate reduced that to one entry, but its
+short-encryption losses disqualify it.
+
+The retained scalar GCM module is 3,952 bytes and passes the fixed-memory audit.
+Its `g` entry performs CTR then GHASH for each encryption window; its `d` entry
+hashes ciphertext before decrypting a single-window message into private memory.
+The finalization mode on `r` encrypts `J0` and hashes the length block in one
+entry. At 4 KiB with 23 B of AAD, calls fall from five to three for both
+encryption and decryption. At 64 KiB, encryption falls from seven calls to four;
+decryption remains a two-pass operation so plaintext is not written before
+authentication, and falls from seven calls to six.
+
+I rebuilt split AES, CTR and GHASH controls from the same Clang `-O3` output
+using Binaryen `-Os`, then compared them with the fused module under serial,
+warmed, alternating paired Node, Chromium and WebKit runs. At 4 KiB, Node was
+at parity to about 2% faster across all key sizes and directions. Chromium
+repeated 2–5% gains for 64 B calls and stayed around parity at 4 KiB. WebKit
+repeated 9–19% gains for 64 B decryption and stayed near parity at 4 KiB. The
+AES-256 64 KiB runs stayed near parity in all three engines with wide sample
+spread. No loss repeated beyond measurement noise, so keep the fused module.
+
+### Follow-up call-count audit (2026-12-12)
+
+The ChaCha/Salsa stream and Poly1305 exports already share one scalar family
+module, while key-wrap rounds already loop inside Wasm. I tested four further
+call-count candidates against matched current modules. A scalar ChaCha payload
+export combines encryption and ciphertext authentication, saving one Wasm call
+per payload window at 4 KiB and above; it fits at 3,934 bytes. Scalar-only
+comparisons stayed near parity. With SIMD selected, Node measured 0.984× at
+1 MiB and Chromium 0.97× at 256 B. Reject it. Folding
+Poly1305's final length-block update into tag finalization saves one call per
+AEAD message and fits at 3,967 bytes. Chromium repeated short-message losses,
+so reject it. A first-window Salsa secretbox fusion fits at 3,608 bytes with
+`-Oz` and passed its vectors, but matched Node runs found 64 B raw decryption at
+0.958× and 64 KiB AEAD encryption at 0.988×, with intervals below parity;
+reject it. For large CBC decryption,
+decrypting and checking the padded tail window first saves one call at 64–128
+KiB. Correctness passed, but paired Node runs measured 3–4% slower at those
+sizes, so keep the existing validation pass. CCM, XTS, and earlier integrated
+SIMD ChaCha/Salsa kernels remain rejected under the measurements above; key-wrap
+rounds already loop inside Wasm.
+
 The directional AES sessions accept `{ modules: { kernel } }` for these exact
 single-module selections, with no fallback. Existing module maps remain
 available for the other modes and optional split accelerators. This does not
 justify changing the authenticated stream paths, CCM, XTS or Salsa SIMD
 dispatch.
+
+### Grouped scalar CTR retest (2026-12-12)
+
+I compared the current grouped `ctr.wasm` (2,553 bytes) with the pre-group
+kernel rebuilt from `b7d8b15` (2,983 bytes). Both pass the fixed-memory Wasm
+audit; each public-call pair used the same current AES and GHASH modules,
+retained key and output, and the processes alternated starting order. Two
+idle-gated Node and Chromium runs found no repeat of the earlier 11% AES-128
+1 MiB Chromium loss. Chromium AES-CTR stayed within 1% of parity at 1 MiB;
+Node AES-CTR and AES-GCM stayed near parity or improved by about 0–2% in bulk.
+
+The 16-byte AES-CTR control did show a small regression. Chromium repeated
+roughly 2–3.5% slower grouped calls across all key sizes, with intervals below
+parity; Node showed about 1–2% slower AES-192/256 calls, while AES-128 varied
+around parity. The grouped kernel saves 430 bytes and retains its bulk result,
+but it does not satisfy a strict short-call no-regression gate.
+
+A 2,581-byte prototype skips the group-end calculation when the final window
+has at most one block. It passes the fixed-memory audit and paired ciphertext
+checks. Chromium improves 16-byte AES-128/192 by roughly 1.5–4.5%, while
+AES-256 stays near parity; Node is mixed. WebKit stays near parity for short
+calls but repeats 1–2% losses at 4 KiB for AES-192/256 and at 1 MiB for
+AES-256. Reject this variant; no short-path implementation clears the
+all-engine gate, and production sources remain unchanged.

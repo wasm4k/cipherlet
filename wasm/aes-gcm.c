@@ -167,14 +167,27 @@ static __attribute__((noinline)) void counter(u32 p, u32 n, u32 nr, u32 bits) {
     }
   }
 }
-// GCM uses only forward AES and a 32-bit counter. Encrypting a single block
-// is CTR of zero using that block as the initial counter.
+// GCM uses only forward AES and a 32-bit counter. Mode 0 encrypts a block;
+// mode 1 runs CTR; mode 2 encrypts J0 and hashes the length block at SCRATCH.
 EXPORT("r") void gcm_run(u32 p,u32 n,u32 rounds,u32 mode) {
-  if (mode) { counter(p,n,rounds,32); return; }
+  if (mode == 1) { counter(p,n,rounds,32); return; }
   u32 *block=(u32 *)p;
   u32 v0=IV[0],v1=IV[1],v2=IV[2],v3=IV[3];
   IV[0]=block[0]; IV[1]=block[1]; IV[2]=block[2]; IV[3]=block[3];
   block[0]=block[1]=block[2]=block[3]=0;
   counter(p,16,rounds,32);
   IV[0]=v0; IV[1]=v1; IV[2]=v2; IV[3]=v3;
+  if (mode == 2) update((u32)SCRATCH,16);
+}
+
+// Encrypt and authenticate each GCM payload window in one Wasm entry.
+EXPORT("g") void gcm_payload(u32 p, u32 n, u32 rounds) {
+  counter(p, n, rounds, 32);
+  update(p, n);
+}
+
+// Authenticate ciphertext before decrypting it into the private window.
+EXPORT("d") void gcm_decrypt_payload(u32 p, u32 n, u32 rounds) {
+  update(p, n);
+  counter(p, n, rounds, 32);
 }

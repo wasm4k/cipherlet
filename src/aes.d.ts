@@ -1,10 +1,8 @@
 import { WasmBinary, WasmInstances } from './prepare.js';
 
-declare const backendBrand: unique symbol;
-
 /** Backend supplied by this release's matching JavaScript or Wasm entry; its internal ABI is private. */
 export interface AESBackend {
-  readonly [backendBrand]: true;
+  readonly __aesBackend: true;
 }
 
 /** Independently capped, freestanding Wasm binaries. Each must be at most 4096 bytes. */
@@ -42,7 +40,7 @@ export interface AESOptions {
   gcm?: boolean;
   /** Supply the scalar artifacts and optional SIMD bytes; all initialization is synchronous. */
   modules?: AESModules;
-  /** Exact Wasm instances instead of modules. Exclusive by default; mode: 'shared' allows other live keys. */
+  /** Exact caller-owned Wasm instances instead of module bytes. Memory ownership is the caller's responsibility. */
   instances?: WasmInstances<AESModules>;
 }
 
@@ -130,7 +128,7 @@ export interface AES {
    * @throws {Error} On authentication failure or a truncated tag. Discard output; it may contain unauthenticated plaintext.
    */
   ccmDecrypt(nonce: Uint8Array, input: Uint8Array, output: Uint8Array, aad?: Uint8Array, tagLength?: number): number;
-  /** Erase this key's state and disable calls. A shared workspace is wiped if this key is resident. Safe to repeat. */
+  /** Erase this key's state and disable calls. Safe to repeat. */
   destroy(): void;
 }
 

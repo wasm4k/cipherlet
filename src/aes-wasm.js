@@ -18,12 +18,12 @@ function openAES(options, xts, owner, inverse, counter, inverseAccelerator, forw
   var gcm = !xts && options.gcm !== false, pages = gcm ? 2 : 1;
   var kernels = wasm.kernels(options, pages, owner);
   var b = new Uint8Array(kernels.buffer), words = new Uint32Array(kernels.buffer), IV = 9184;
-  var enc = kernels.get('aes', 'tkrwmxa'), dec = inverse ? kernels.get('inverse', 'tkrw') : null;
-  var gh = gcm ? kernels.get('ghash', 'ku') : null;
-  var ctr = counter ? kernels.get('ctr', 'r') : null;
-  var simd = counter ? kernels.get('ctrSimd', 'kru', true) : null;
-  var inverseSimd = inverseAccelerator ? kernels.get('inverseSimd', 'kr', true) : null;
-  var forwardSimd = forwardAccelerator ? kernels.get('forwardSimd', 'kr', true) : null;
+  var enc = kernels.get('aes'), dec = inverse ? kernels.get('inverse') : null;
+  var gh = gcm ? kernels.get('ghash') : null;
+  var ctr = counter ? kernels.get('ctr') : null;
+  var simd = counter ? kernels.get('ctrSimd', true) : null;
+  var inverseSimd = inverseAccelerator ? kernels.get('inverseSimd', true) : null;
+  var forwardSimd = forwardAccelerator ? kernels.get('forwardSimd', true) : null;
   var counterRun = simd ? runCounter : ctr && ctr.r;
   if (owner) {
     owner.clear(b);

@@ -1,10 +1,8 @@
 import { WasmBinary, WasmInstances } from './prepare.js';
 
-declare const backendBrand: unique symbol;
-
 /** Backend from the matching JavaScript or Wasm entry; its callable ABI is private. */
 export interface ChaCha20Backend {
-  readonly [backendBrand]: true;
+  readonly __chacha20Backend: true;
 }
 
 /** Independently capped, freestanding ChaCha20/Poly1305 binary. */
@@ -27,7 +25,7 @@ export interface ChaCha20Options {
   capacity?: number;
   /** Module bytes loaded by the caller before setup. */
   modules?: ChaCha20Modules;
-  /** Exact Wasm instances on one page. Exclusive by default; mode: 'shared' allows other live keys. */
+  /** Exact caller-owned Wasm instances on one page. Memory ownership is the caller's responsibility. */
   instances?: WasmInstances<ChaCha20Modules>;
 }
 
@@ -64,7 +62,7 @@ export interface ChaCha20 {
    * Output needs input.length - 16 bytes. Nonce and AAD must match encryption.
    */
   decrypt(nonce: Uint8Array, input: Uint8Array, output: Uint8Array, aad?: Uint8Array): number;
-  /** Erase this key's state and disable calls. A shared workspace is wiped if this key is resident. Safe to repeat. */
+  /** Erase this key's state and disable calls. Safe to repeat. */
   destroy(): void;
 }
 

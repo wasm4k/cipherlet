@@ -3,24 +3,21 @@
 // Compiled code contains no context memory or keys. Keep its checked size with
 // it so reusing a module never bypasses the per-binary size limit.
 function PreparedModule(bytes, optional) {
-  if (!(bytes instanceof Uint8Array) || bytes.byteLength > 4096) throw new Error('Wasm module size');
+  if (bytes.byteLength > 4096) throw new Error('Wasm module size');
   this.byteLength = this.length = bytes.byteLength;
   var supported = !optional || (typeof WebAssembly.validate === 'function' && WebAssembly.validate(bytes));
   this.module = supported ? new WebAssembly.Module(bytes) : null;
+  this.__preparedWasmModule = true;
   Object.freeze(this);
 }
 
-/** @internal Validate the accepted binary representations. */
-exports.valid = function (value) {
-  return value instanceof Uint8Array || value instanceof PreparedModule;
-};
 /** @internal Resolve checked code or compile caller-provided bytes. */
 exports.module = function (value) {
-  return value instanceof PreparedModule ? value.module : new WebAssembly.Module(value);
+  return value && value.__preparedWasmModule === true ? value.module : new WebAssembly.Module(value);
 };
 /** @internal Test optional SIMD code once during setup. */
 exports.supported = function (value) {
-  return value instanceof PreparedModule ? !!value.module :
+  return value && value.__preparedWasmModule === true ? !!value.module :
     typeof WebAssembly.validate === 'function' && WebAssembly.validate(value);
 };
 /**
@@ -39,7 +36,8 @@ exports.prepareModules = function (modules) {
     bytes = modules[name];
     if (bytes !== undefined) {
       Object.defineProperty(result, name, {
-        value: bytes instanceof PreparedModule ? bytes : new PreparedModule(bytes, name.slice(-4) === 'Simd'),
+        value: bytes && bytes.__preparedWasmModule === true ? bytes :
+          new PreparedModule(bytes, name.slice(-4) === 'Simd'),
         enumerable: true
       });
     }

@@ -8,23 +8,9 @@ function backendFor(mode, encrypt) {
     ((mode === 'cbc' && !encrypt) || ((mode === 'kw' || mode === 'kwp') && !encrypt) ? 'inverse' : 'aes');
 
   function backend(options, xts, owner) {
-    var supplied, name;
-    if (options.modules) {
-      supplied = options.modules;
-      for (name in supplied) if (Object.prototype.hasOwnProperty.call(supplied, name) && name !== 'kernel')
-        throw new Error('single AES operation accepts only the kernel module');
-    }
-    if (options.instances) {
-      supplied = options.instances;
-      for (name in supplied) if (Object.prototype.hasOwnProperty.call(supplied, name) &&
-          name !== 'kernel' && name !== 'memory' && name !== 'mode')
-        throw new Error('single AES operation accepts only the kernel instance');
-    }
     var pages = mode === 'gcm' ? 2 : 1;
     var kernels = wasm.kernels(options, pages, owner);
-    var required = kind === 'ctr' ? 'tkr' : kind === 'gcm' ? 'tkrhu' :
-      kind === 'inverse' ? (mode === 'cbc' ? 'tlikd' : 'tlikdv') : 'tkrwmxa';
-    var kernel = kernels.get('kernel', required);
+    var kernel = kernels.get('kernel');
     var bytes = new Uint8Array(kernels.buffer), words = new Uint32Array(kernels.buffer);
 
     if (owner) owner.clear(bytes);
@@ -51,6 +37,8 @@ function backendFor(mode, encrypt) {
       r: run,
       h: kernel.h,
       u: kernel.u,
+      g: kernel.g,
+      gcmD: kernel.d,
       a: kernel.a,
       w: kernel.w,
       d: kernel.d,

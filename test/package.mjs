@@ -196,9 +196,20 @@ for (const name of moduleNames) {
 assert(!Object.keys(require.cache).some(file => file.endsWith(sep + 'base64.js') && !file.startsWith(installed)));
 const prepared = library.prepareModules(modules);
 assert.equal(library.prepareModules(prepared).chacha, prepared.chacha);
-assert.throws(() => esm.prepareModules(prepared), /size/, 'Prepared handles stay with their module format');
+const crossPrepared = esm.prepareModules(prepared);
+assert.equal(crossPrepared.chacha, prepared.chacha, 'Prepared handles cross module formats');
+const crossKey = new Uint8Array(32), crossNonce = new Uint8Array(12), crossInput = new Uint8Array(33);
+const crossOutput = new Uint8Array(49), crossContext = cjsAPI.createChaCha20(crossKey, {
+  backend: cjsAPI.chachaWasm, modules: crossPrepared
+});
+const crossLength = crossContext.encrypt(crossNonce, crossInput, crossOutput);
+const crossCipher = createCipheriv('chacha20-poly1305', crossKey, crossNonce, { authTagLength: 16 });
+const crossExpected = Buffer.concat([crossCipher.update(crossInput), crossCipher.final(), crossCipher.getAuthTag()]);
+assert.deepEqual(Buffer.from(crossOutput.subarray(0, crossLength)), crossExpected,
+  'CJS consumes an ESM prepared module');
+crossContext.destroy();
 
-// Reuse independent cipher vectors and the existing shared API assertions.
+// Reuse independent cipher vectors and the caller-owned instance checks.
 const choose = rows => rows.filter(row => [0, 1, 15, 16, 17, 255, 256, 257, 65537].includes(row.input.length));
 const vectors = {
   chacha: choose(chachaVectors()), xchacha: choose(chachaVectors(true)),
@@ -318,17 +329,6 @@ for (const [format, api] of Object.entries({ cjs: library, esm })) {
   }
   assert(new Uint8Array(ownedMemory.buffer).every(byte => byte === 0));
   nodeChecks[format]++;
-  const shared = vectors.aes.filter(row => row.mode === 'gcm').map(row => ({
-    row, ctx: api.createAES(new Uint8Array(row.key), { backend: 'wasm', instances: { ...ownedInstances, mode: 'shared' } })
-  }));
-  try {
-    for (const { row, ctx } of shared) {
-      const plain = new Uint8Array(row.input.length);
-      assert.equal(ctx.gcmDecrypt(new Uint8Array(row.iv), new Uint8Array(row.expected), plain), plain.length);
-      assert.deepEqual([...plain], row.input);
-      nodeChecks[format]++;
-    }
-  } finally { shared.forEach(entry => entry.ctx.destroy()); }
 }
 console.log('Installed independent Node builds:', nodeChecks);
 
@@ -339,7 +339,6 @@ writeFileSync(join(scratch, 'mixed.mts'), "import { prepareModules } from 'ciphe
   "import cjs = require('cipherlet/chacha20');\nimport wasm = require('cipherlet/chacha-wasm');\n" +
   "import chacha from 'cipherlet/bytes/chacha';\n" +
   "cjs.createChaCha20(new Uint8Array(32), { backend: wasm.chachaWasm, modules: { chacha } });\n" +
-  "// @ts-expect-error compiled handles belong to their format's runtime\n" +
   "cjs.createChaCha20(new Uint8Array(32), { backend: wasm.chachaWasm, modules: prepareModules({ chacha }) });\n");
 const tsc = args => execFileSync(process.execPath, [resolve(process.env.TSC), '--noEmit', '--strict', '--target', 'es5',
   '--lib', 'es5,es2015.core,dom', ...args], { cwd: scratch, stdio: 'inherit' });

@@ -107,6 +107,7 @@ If a Wasm session only encrypts or only decrypts, use
 Those sessions accept `{ modules: { kernel } }` to use one exact mode-specific
 binary without fallback: `aes-ctr.wasm`, `aes-gcm.wasm`, `aes.wasm` for CBC
 encryption and wrapping, or `aes-inverse.wasm` for CBC decryption and unwrap.
+GCM also accepts its split module set, which can use SIMD for larger messages.
 CCM and XTS decryption retain their split module sets; XTS encryption already
 uses `aes.wasm` alone.
 For raw IETF ChaCha20, `createChaCha20Xor` can use `chacha-simd.wasm` alone.
@@ -125,17 +126,16 @@ whether an accelerator was selected.
 For multiple independent key contexts, import `prepareModules` from
 `cipherlet/prepare`, call it once with the binary set, and pass the returned
 set as `options.modules`. It retains checked compiled code, not memory or
-keys. Keep prepared handles and their consuming backends in the same module
-format and package instance. ESM and CommonJS have independent runtimes;
-raw byte arrays work with either.
+keys. Prepared handles can cross CommonJS and ESM copies in the same JavaScript
+realm; use matching adapters and Wasm binaries from the same release. Raw byte
+arrays work with either format.
 
 In this checkout, Wasm factories also accept `options.instances` in place of
-`modules`. The application can choose an exact set of live kernels from its
-own pool and return it after `destroy()`. Ownership is exclusive by default.
-Set `instances.mode` to `'shared'` to let several live key contexts take turns
-on that same memory. See
-[caller-owned Wasm instances](docs/usage.md#caller-owned-wasm-instances)
-for the memory and ownership contract. This option is not in the published 0.1.0 package.
+`modules`. The application can choose an exact kernel set from its own pool and
+return it after `destroy()`. The library does not track instance or memory
+ownership; reusing a memory while a context is live is undefined behavior. See
+[caller-owned Wasm instances](docs/usage.md#caller-owned-wasm-instances) for
+the contract. This option is not in the published 0.1.0 package.
 
 Raw assets are available as `cipherlet/wasm/<name>.wasm`. Node applications can
 resolve them with `require.resolve('cipherlet/wasm/chacha.wasm')` and read them

@@ -8,7 +8,7 @@ var wasm = require('./wasm-instances.js');
  */
 function salsaWasm(options, extended, owner) {
   var kernels = wasm.kernels(options, 1, owner);
-  var scalar = kernels.get('salsa', 'rhkufbzc'), accelerated = kernels.get('salsaSimd', 'r', true);
+  var scalar = kernels.get('salsa'), accelerated = kernels.get('salsaSimd', true);
   var bytes = new Uint8Array(kernels.buffer);
   if (owner) owner.clear(bytes);
   function run(p, n, low, high) {

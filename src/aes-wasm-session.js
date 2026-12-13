@@ -29,6 +29,7 @@ function open(mode, key, options, encrypt) {
     core.extraModes = wrap || mode === 'ccm';
     return core;
   }
+  backend.withInstances = aesWasm.withInstances;
   backend.instanceName = 'aes';
   return createSession(xts ? createAESXTS : createAES, backend, key, options || {},
     mode === 'gcm', method, direction);

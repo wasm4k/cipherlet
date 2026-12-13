@@ -128,8 +128,8 @@ def main():
             raise RuntimeError(f"{name}: raw compiler output accesses a global/stack pointer")
         # Keep repeated SIMD constants in locals. O3 duplicates them in these
         # AES modules without improving measured native loops. Size-optimize
-        # ChaCha SIMD so its HChaCha export fits beside the bulk stream kernel.
-        binaryen_opt = "-Os" if name in {"ctr-simd", "forward-simd", "inverse-simd", "chacha-simd"} else "-O3"
+        # Size-optimize fused AES-GCM and ChaCha SIMD so their additional exports fit in 4 KiB.
+        binaryen_opt = "-Os" if name in {"aes-gcm", "ctr-simd", "forward-simd", "inverse-simd", "chacha-simd"} else "-O3"
         run(os.environ.get("WASM_OPT", "wasm-opt"), str(raw),
             *("--enable-" + FEATURES[feature] for feature in module_features), binaryen_opt, "--strip-debug",
             "--strip-producers", "--vacuum", "-o", str(final))

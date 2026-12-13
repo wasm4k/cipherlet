@@ -3,14 +3,16 @@
 ## Unreleased
 
 All Wasm cipher factories accept caller-owned kernel instances. An application
-can select a set for each context and reuse it for another key after destruction.
-The kernels re-export the memory they import. With `instances.mode: 'shared'`,
-multiple live keys can use the same slot. Switching keys restores prepared
-state; consecutive operations on the same key keep it in Wasm.
+can select a set for each context and reuse it after destruction. The library
+does not track instance or memory ownership; reusing memory while a context is
+live is undefined behavior.
 
 Directional Wasm AES sessions load only the kernels for the selected mode
 and direction. Raw ChaCha20 XOR can use a single scalar or SIMD instance.
 Both APIs reuse existing Wasm binaries and accept caller-owned memory.
+
+The single-kernel AES-GCM binary fuses payload counter and GHASH work. Its
+private kernel ABI changed; replace adapters and Wasm assets together.
 
 ## 0.1.0
 

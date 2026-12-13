@@ -48,8 +48,8 @@ try {
     let prior;
     for (const length of [16, 32]) {
       const key = crypto.getRandomValues(new Uint8Array(length)), iv = new Uint8Array(12), data = new Uint8Array(65);
-      const ctx = cipherlet.createAES(key, { backend: 'wasm', instances }), out = new Uint8Array(81);
       if (prior) prior.destroy();
+      const ctx = cipherlet.createAES(key, { backend: 'wasm', instances }), out = new Uint8Array(81);
       ctx.gcmEncrypt(iv, data, out);
       const imported = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);
       equal(out, new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, imported, data)));
@@ -57,20 +57,6 @@ try {
       if (!new Uint8Array(memory.buffer).every(value => value === 0)) throw new Error('instance memory not erased');
       checks++;
     }
-    const sharedSlot = { ...instances, mode: 'shared' }, iv = new Uint8Array(12), data = new Uint8Array(65);
-    const sharedKeys = [];
-    for (const length of [16, 32]) {
-      const key = crypto.getRandomValues(new Uint8Array(length));
-      const oracle = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);
-      const packet = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, oracle, data));
-      sharedKeys.push({ ctx: cipherlet.createAES(key, { backend: 'wasm', instances: sharedSlot }), packet });
-    }
-    for (const { ctx, packet } of [sharedKeys[0], sharedKeys[1], sharedKeys[0]]) {
-      const plain = new Uint8Array(data.length).fill(7);
-      if (ctx.gcmDecrypt(iv, packet, plain) !== data.length) throw new Error('shared key authentication failed');
-      equal(plain, data); checks++;
-    }
-    sharedKeys.forEach(entry => entry.ctx.destroy());
     // Fail if crypto setup or cipher calls touch any asynchronous API.
     const savedPromise = window.Promise, savedCompile = WebAssembly.compile, savedInstantiate = WebAssembly.instantiate;
     const forbidden = () => { throw new Error('asynchronous library initialization'); };

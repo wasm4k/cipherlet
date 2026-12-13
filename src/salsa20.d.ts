@@ -1,10 +1,8 @@
 import { WasmBinary, WasmInstances } from './prepare.js';
 
-declare const backendBrand: unique symbol;
-
 /** Backend from the matching JavaScript or Wasm entry; its callable ABI is private. */
 export interface Salsa20Backend {
-  readonly [backendBrand]: true;
+  readonly __salsa20Backend: true;
 }
 
 /** Freestanding Salsa20/XSalsa20 and Poly1305 module, at most 4096 bytes. */
@@ -25,7 +23,7 @@ export interface Salsa20Options {
   capacity?: number;
   /** Caller-loaded module bytes. */
   modules?: Salsa20Modules;
-  /** Exact Wasm instances on one page. Exclusive by default; mode: 'shared' allows other live keys. */
+  /** Exact caller-owned Wasm instances on one page. Memory ownership is the caller's responsibility. */
   instances?: WasmInstances<Salsa20Modules>;
 }
 /**
@@ -47,7 +45,7 @@ export interface Salsa20 {
    * Both default to zero; wrap past 2^64 blocks is rejected. Returns bytes written.
    */
   xor(nonce: Uint8Array, input: Uint8Array, output: Uint8Array, counterLow?: number, counterHigh?: number): number;
-  /** Erase this key's state and disable calls. A shared workspace is wiped if this key is resident. Safe to repeat. */
+  /** Erase this key's state and disable calls. Safe to repeat. */
   destroy(): void;
 }
 

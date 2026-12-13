@@ -56,23 +56,50 @@ function initializeAES(key, options, capacity, xts, core) {
       bits -= width; at--;
     }
   }
-  function crypt(input, output, n, bits, hash) {
+  function crypt(input, output, n, bits) {
     var pos, take;
     if (n <= windowSize) {
       io.load(input, 0, n); core.r(DATA, n, nr, 1, bits);
-      if (hash) core.u(DATA, n);
       return copyOut(output, n);
     }
     move(COUNTER, IV);
     input = io.source(input, output, n);
     for (pos = 0; pos < n; pos += take) {
       take = Math.min(windowSize, n - pos); io.load(input, pos, take);
-      counterAt(pos / 16, bits); core.r(DATA, take, nr, 1, bits);
-      if (hash) core.u(DATA, take);
+      counterAt(pos / 16, bits); core.r(DATA, take, nr, 1, bits); copyOut(output, take, pos);
+    }
+    return n;
+  }
+  function cryptGCMSeparate(input, output, n) {
+    var pos, take;
+    if (n <= windowSize) {
+      io.load(input, 0, n); core.r(DATA, n, nr, 1, 32); core.u(DATA, n);
+      return copyOut(output, n);
+    }
+    move(COUNTER, IV);
+    input = io.source(input, output, n);
+    for (pos = 0; pos < n; pos += take) {
+      take = Math.min(windowSize, n - pos); io.load(input, pos, take);
+      counterAt(pos / 16, 32); core.r(DATA, take, nr, 1, 32); core.u(DATA, take);
       copyOut(output, take, pos);
     }
     return n;
   }
+  function cryptGCMCombined(input, output, n) {
+    var pos, take;
+    if (n <= windowSize) {
+      io.load(input, 0, n); core.g(DATA, n, nr);
+      return copyOut(output, n);
+    }
+    move(COUNTER, IV);
+    input = io.source(input, output, n);
+    for (pos = 0; pos < n; pos += take) {
+      take = Math.min(windowSize, n - pos); io.load(input, pos, take);
+      counterAt(pos / 16, 32); core.g(DATA, take, nr); copyOut(output, take, pos);
+    }
+    return n;
+  }
+  var cryptGCM = core.g ? cryptGCMCombined : cryptGCMSeparate;
   function clear(p, n) { for (var i = p; i < p + n; i++) b[i] = 0; }
   function resetHash() { words[HS / 4] = words[HS / 4 + 1] = words[HS / 4 + 2] = words[HS / 4 + 3] = 0; }
   function length64(at, bytes) {
@@ -97,18 +124,48 @@ function initializeAES(key, options, capacity, xts, core) {
       resetHash();
     }
     for (var j = 0; j < 16; j++) b[MASK + j] = b[IV + j];
-    core.r(MASK, 16, nr, 0, 128);
+    if (!core.g) core.r(MASK, 16, nr, 0, 128);
     for (j = IV + 15; j >= IV + 12; j--) { b[j] = (b[j] + 1) & 255; if (b[j]) break; }
     if (aad) hashInput(aad);
   }
   function gcmFinish(aad, n) {
-    length64(SCRATCH, aad ? aad.length : 0); length64(SCRATCH + 8, n); core.u(SCRATCH, 16);
+    length64(SCRATCH, aad ? aad.length : 0); length64(SCRATCH + 8, n);
+    if (core.g) core.r(MASK, 16, nr, 2, 128); else core.u(SCRATCH, 16);
   }
   function tagBytes(bits) {
     if (bits === undefined) return 16;
     if (bits !== 32 && bits !== 64 && bits !== 96 && bits !== 104 && bits !== 112 && bits !== 120 && bits !== 128) throw new Error('tag length');
     return bits / 8;
   }
+  function decryptGCMSeparate(iv, input, output, aad, tagLength) {
+    var t = tagBytes(tagLength), n = input.length - t, bad = 0, i;
+    ready(Math.max(n, 0), output, Math.max(n, 0));
+    if (!gcm) throw new Error('GCM disabled');
+    if (n < 0) return -1;
+    gcmStart(iv, aad); hashInput(input, n); gcmFinish(aad, n);
+    for (i = 0; i < t; i++) bad |= input[n + i] ^ b[HS + i] ^ b[MASK + i];
+    if (bad) return -1;
+    if (n <= windowSize) { core.r(DATA, n, nr, 1, 32); return copyOut(output, n); }
+    return crypt(input, output, n, 32);
+  }
+  function decryptGCMCombined(iv, input, output, aad, tagLength) {
+    var t = tagBytes(tagLength), n = input.length - t, bad = 0, i, small = n <= windowSize;
+    ready(Math.max(n, 0), output, Math.max(n, 0));
+    if (!gcm) throw new Error('GCM disabled');
+    if (n < 0) return -1;
+    gcmStart(iv, aad);
+    if (small) { io.load(input, 0, n); core.gcmD(DATA, n, nr); }
+    else hashInput(input, n);
+    gcmFinish(aad, n);
+    for (i = 0; i < t; i++) bad |= input[n + i] ^ b[HS + i] ^ b[MASK + i];
+    if (bad) {
+      if (small) clear(DATA, (n + 15) & ~15);
+      return -1;
+    }
+    if (small) return copyOut(output, n);
+    return crypt(input, output, n, 32);
+  }
+  var decryptGCM = core.gcmD ? decryptGCMCombined : decryptGCMSeparate;
 
   var context = {
     /** Selected execution backend: 'wasm' or 'js'. @type {string} */
@@ -133,7 +190,7 @@ function initializeAES(key, options, capacity, xts, core) {
       var bits = counterBits === undefined ? 128 : counterBits, n = input.length;
       ready(n, output, n);
       if (bits !== (bits | 0) || bits < 1 || bits > 128 || (bits < 32 && Math.ceil(n / 16) > Math.pow(2, bits))) throw new Error('counter length');
-      iv16(counter); return crypt(input, output, n, bits, false);
+      iv16(counter); return crypt(input, output, n, bits);
     },
     /**
      * Encrypt AES-CBC with WebCrypto-compatible PKCS#7 padding.
@@ -202,7 +259,7 @@ function initializeAES(key, options, capacity, xts, core) {
     gcmEncrypt: function (iv, input, output, aad, tagLength) {
       var t = tagBytes(tagLength), n = input.length, i;
       ready(n, output, n + t); gcmStart(iv, aad);
-      crypt(input, output, n, 32, true); gcmFinish(aad, n);
+      cryptGCM(input, output, n); gcmFinish(aad, n);
       for (i = 0; i < t; i++) output[n + i] = b[HS + i] ^ b[MASK + i];
       return n + t;
     },
@@ -215,17 +272,7 @@ function initializeAES(key, options, capacity, xts, core) {
      * @param {number} [tagLength=128] Tag length in bits, matching encryption.
      * @returns {number} Plaintext length, or -1 on authentication failure; output is untouched on failure.
      */
-    gcmDecrypt: function (iv, input, output, aad, tagLength) {
-      var t = tagBytes(tagLength), n = input.length - t, bad = 0, i;
-      ready(Math.max(n, 0), output, Math.max(n, 0));
-      if (!gcm) throw new Error('GCM disabled');
-      if (n < 0) return -1;
-      gcmStart(iv, aad); hashInput(input, n); gcmFinish(aad, n);
-      for (i = 0; i < t; i++) bad |= input[n + i] ^ b[HS + i] ^ b[MASK + i];
-      if (bad) return -1;
-      if (n <= windowSize) { core.r(DATA, n, nr, 1, 32); return copyOut(output, n); }
-      return crypt(input, output, n, 32, false);
-    },
+    gcmDecrypt: decryptGCM,
     /** Erase the context's complete fixed buffer and permanently disable its operations. @returns {void} */
     destroy: function () {
       if (typeof b.fill === 'function') {

@@ -32,7 +32,7 @@ export interface XChaCha20 {
    * Returns plaintext length, or -1 on failure with output untouched.
    */
   decrypt(nonce: Uint8Array, input: Uint8Array, output: Uint8Array, aad?: Uint8Array): number;
-  /** Erase this key's state and disable calls. A shared workspace is wiped if this key is resident. Safe to repeat. */
+  /** Erase this key's state and disable calls. Safe to repeat. */
   destroy(): void;
 }
 

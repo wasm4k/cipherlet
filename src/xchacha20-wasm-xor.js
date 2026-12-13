@@ -17,9 +17,9 @@ exports.createXChaCha20Xor = function (key, options) {
   var supplied = options.instances || options.modules;
   function backend(options, variant, owner) {
     var kernels = wasm.kernels(options, 1, owner);
-    var simd = kernels.get('chachaSimd', 'rh', true);
+    var simd = kernels.get('chachaSimd', true);
     if (!simd && !supplied.chacha) throw new Error('supported XChaCha SIMD or scalar Wasm required');
-    var stream = simd || kernels.get('chacha', 'rh');
+    var stream = simd || kernels.get('chacha');
     var bytes = new Uint8Array(kernels.buffer);
     if (owner) owner.clear(bytes);
     return {
@@ -27,6 +27,7 @@ exports.createXChaCha20Xor = function (key, options) {
       words: new Uint32Array(kernels.buffer), r: stream.r, h: stream.h
     };
   }
+  backend.withInstances = wasm.withInstances;
   backend.instanceName = options.instances && options.instances.chachaSimd !== undefined ? 'chachaSimd' : 'chacha';
   return createSession(createXChaCha20, backend, key, options, false, 'xor', 'xor');
 };

@@ -125,7 +125,7 @@ const ownedContext = sandbox.exports.createAES(new Uint8Array(16), {
 ownedContext.destroy();
 assert.throws(() => sandbox.exports.prepareModules({ aes: new Uint8Array(4097) }), /size/);
 assert.throws(() => sandbox.exports.prepareModules({ aes: new Uint8Array([0]) }));
-assert.throws(() => sandbox.exports.prepareModules({ aes: {} }), /size/);
+assert.throws(() => sandbox.exports.prepareModules({ aes: {} }));
 assert.throws(() => sandbox.exports.prepareModules(null), /modules/);
 simdAllowed = false;
 const unsupportedCode = sandbox.exports.prepareModules(allModules);

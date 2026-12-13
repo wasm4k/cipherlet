@@ -34,8 +34,6 @@ export interface AESOperationKernelInstances {
   kernel: WebAssembly.Instance;
   /** Imported fixed memory, when the instance does not re-export it. */
   memory?: WebAssembly.Memory;
-  /** Default: exclusive ownership. Shared keys take turns on the same memory. */
-  mode?: 'exclusive' | 'shared';
   aes?: never;
   inverse?: never;
   ctr?: never;
@@ -86,7 +84,7 @@ export interface AESDecipher<M extends AESMode> extends Session {
   /** Decrypt or unwrap one complete message. GCM never exposes unauthenticated plaintext. */
   readonly decrypt: Decrypt<M>;
 }
-/** Create an encryptor for one AES mode. `modules: { kernel }` selects one exact binary with no fallback. */
+/** Create an encryptor for one AES mode. `modules: { kernel }` is exact and has no fallback. */
 export function createAESCipher<M extends AESMode>(mode: M, key: Uint8Array, options: AESOperationOptions<M, 'encrypt'>): AESCipher<M>;
-/** Create a decryptor for one AES mode. CTR, CCM and GCM use forward AES; `modules: { kernel }` has no fallback. */
+/** Create a decryptor for one AES mode. `modules: { kernel }` is exact and has no fallback. */
 export function createAESDecipher<M extends AESMode>(mode: M, key: Uint8Array, options: AESOperationOptions<M, 'decrypt'>): AESDecipher<M>;

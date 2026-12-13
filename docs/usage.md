@@ -100,11 +100,11 @@ try {
 }
 ```
 
-Keep prepared handles with the same package instance and module format as
-their backend. Handles prepared by CommonJS cannot be passed to the ESM
-runtime, or vice versa. Raw byte arrays work with either format. Importing
-optional SIMD is the caller's choice; omit its entry and field for scalar-only
-execution. No JavaScript fallback is imported by a Wasm backend.
+Prepared handles may be passed between CommonJS and ESM copies in the same
+JavaScript realm; use modules and adapters from the same release. Raw byte
+arrays work with either format. Importing optional SIMD is the caller's choice;
+omit its entry and field for scalar-only execution. No JavaScript fallback is
+imported by a Wasm backend.
 
 ### One mode and direction
 
@@ -129,8 +129,9 @@ try {
 
 For an exact single-module choice, pass `{ modules: { kernel } }` instead of
 the split module map. The selected scalar binary has no fallback. Invalid or
-incompatible modules throw during synchronous setup. The measured
-single-module choices are:
+incompatible modules throw during synchronous setup. GCM supports both its
+split module set and `aes-gcm.wasm`; the split set can use SIMD for larger
+messages. The measured single-module choices are:
 
 | Operation | Exact module | Memory |
 | --- | --- | ---: |
@@ -153,8 +154,8 @@ CCM and XTS decryption retain their existing module sets; XTS encryption
 already uses `aes.wasm` alone. Split sessions accept prepared modules or exact
 `instances`. GCM uses two pages, and every other operation uses one.
 
-For the split path, use prepared modules or pass exact `instances`, including
-`mode: 'shared'`, as described below.
+For the split path, use prepared modules or pass exact `instances` as described
+below.
 
 The AES accelerators implement bulk operations. For example, `ctrSimd` runs
 eight counters together; the scalar kernels handle key and table setup, short
@@ -215,57 +216,28 @@ function seal(key, nonce, input, output) {
 ```
 
 Use a dedicated unshared memory with equal initial and maximum page counts:
-two for AES with GCM, one otherwise. Instantiate all kernels in a slot with that
-same `e.m` import. Current kernels re-export it as `memory`, so the factory can
-check their identity and you can omit the `memory` field from the slot.
-For a compatible kernel that only imports memory, this field is required;
-the caller must ensure it is the actual import. Supply the scalar kernels even
-when adding SIMD instances; omit any accelerator the host cannot instantiate.
+two for AES with GCM, one otherwise. Instantiate every kernel in a slot with
+that same `e.m` import. Current kernels re-export the memory, so the factory
+can use it directly; for a kernel that only imports memory, include that
+memory in the instance set. Supply the scalar kernels even when adding SIMD
+instances; omit any accelerator the host cannot instantiate.
+If an options object contains both `instances` and `modules`, the instance set
+is selected and the module set is ignored.
 
 Anyone holding the memory or an instance that exports it can read or modify the
 key. Keep both inside trusted code. Supply keys, nonces, messages and outputs in
-separate buffers from the workspace. In the default exclusive mode, the entire
-workspace is cleared on open and on destruction; a second live context cannot
-use it. Do not grow the memory (even by zero pages) or instantiate another
-kernel into it while in use. The application owns exclusivity across package
-copies, module formats and direct kernel calls. A destroyed context stays unusable.
+separate buffers from the workspace. The library does not track ownership,
+check that supplied kernels use the same memory, or prevent a second live
+context from clearing or overwriting it. Reusing a memory while any context is
+live, growing it, or passing buffers backed by it is undefined behavior; the
+caller must manage these cases. The workspace is cleared on open and destroyed
+with its context. A destroyed context stays unusable.
 
 An instance does not expose its original binary. When you instantiate kernels
-yourself, use the matching release's audited artifacts; the factory can check
-exports and visible memory identity but cannot verify the original size or code.
-Passing bytes or prepared handles through `modules` retains the normal size checks.
-
-#### Several live keys on one slot
-
-Set `mode: 'shared'` on the instance set when several keys should stay live on
-the same unshared Wasm memory. Operations remain synchronous:
-
-```js
-var slot = { chacha: instance, mode: 'shared' };
-var a = createChaCha20(keyA, { backend: chachaWasm, instances: slot });
-var b;
-try {
-  b = createChaCha20(keyB, { backend: chachaWasm, instances: slot });
-  a.encrypt(nonceA, messageA, outputA);
-  b.encrypt(nonceB, messageB, outputB);
-  a.decrypt(nonceA, outputA, plaintextA);
-} finally {
-  a.destroy();
-  if (b) b.destroy();
-}
-```
-
-Each call processes a complete message. Consecutive calls on the resident key
-do not copy its key state. Switching keys restores the incoming key's prepared
-state and clears the previous key's scratch. The payload window stays in Wasm.
-Calls on the slot cannot overlap or re-enter, and an exclusive context cannot
-use it until every shared context is destroyed.
-
-Each ChaCha or Salsa context keeps a 32-byte key snapshot. AES keeps its
-expanded keys and, when enabled, a 64 KiB GHASH table per key; the public AES
-lookup tables are shared. Destroying a context wipes its snapshot and wipes the
-workspace if its key is resident. Destroying a parked context leaves the other
-key alone. Separate slots avoid switch costs when keys alternate frequently.
+yourself, use the matching release's audited artifacts. The factory cannot
+verify their exports, source bytes, or imported memory identity. Passing bytes
+or prepared handles through `modules` retains the 4096-byte size cap and native
+WebAssembly validation.
 
 Node can read raw Wasm files through package exports. This uses synchronous
 application I/O before synchronous context creation:

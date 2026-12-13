@@ -4,8 +4,6 @@ import { createCipheriv, webcrypto } from 'node:crypto';
 import { createAESCipher, createAESDecipher } from '../src/aes-wasm-session.js';
 import { createChaCha20Xor } from '../src/chacha20-wasm-xor.js';
 import { createXChaCha20Xor } from '../src/xchacha20-wasm-xor.js';
-import { createAES } from '../src/aes.js';
-import { aesWasm } from '../src/aes-wasm.js';
 import { loadModules, loadAESModeModules, loadChaChaModules } from '../tools/modules.mjs';
 import { aesModeVectors } from './aes-modes-vectors.mjs';
 import { chachaVectors } from './chacha-vectors.mjs';
@@ -66,7 +64,7 @@ function checkAES(mode, direction, accelerated, supplied) {
   const binaries = pick(active, aes), pages = mode === 'gcm' ? 2 : 1;
   const target = supplied === 'instances' ? exact(binaries, pages) : binaries;
   // Even probing an optional accelerator for the wrong operation is a failure.
-  const allowed = new Set(['memory', 'mode', ...active, optional]);
+  const allowed = new Set(['memory', ...active, optional]);
   const source = new Proxy(target, { get(object, name) {
     assert(allowed.has(name), 'unexpected kernel lookup: ' + String(name));
     return object[name];
@@ -167,44 +165,10 @@ for (const keyLength of [16, 24, 32]) {
 }
 const singleTestKey = new Uint8Array(32);
 const invalidKernel = new Uint8Array([0, 17]);
-assert.throws(() => createAESCipher('ctr', singleTestKey, { modules: { kernel: invalidKernel, aes: aes.aes } }), /only the kernel/);
 assert.throws(() => createAESCipher('ctr', singleTestKey, { modules: { kernel: invalidKernel } }));
 assert.throws(() => createAESCipher('ccm', singleTestKey, { modules: { kernel: aesSingle.aesCtr } }), /unavailable/);
 
-// Switch between stream scratch, forward-only tables and full inverse tables in both setup orders.
-const slot = exact({ ...pick(['aes', 'inverse', 'ctr'], aes), ...chacha }, 1);
-slot.mode = 'shared';
-const key = new Uint8Array(32).fill(43), iv = new Uint8Array(16), nonce = new Uint8Array(12);
-const input = new Uint8Array(10001).fill(27), output = new Uint8Array(input.length + 32);
-const memory = new Uint8Array(slot.memory.buffer);
-for (const first of ['forward', 'inverse']) {
-  const openCipher = () => createAESCipher('cbc', key, { instances: slot });
-  const openDecipher = () => createAESDecipher('cbc', key, { instances: slot });
-  const stream = createChaCha20Xor(key, { instances: slot });
-  let enc, dec;
-  if (first === 'forward') {
-    enc = openCipher();
-    stream.xor(nonce, input, output);
-    enc.encrypt(iv, new Uint8Array(0), output);
-    assert(memory.subarray(4608, 8704).every(byte => byte === 0), 'erase stream scratch in unused inverse table area');
-    dec = openDecipher();
-  } else { dec = openDecipher(); enc = openCipher(); }
-  const native = createCipheriv('aes-256-cbc', key, iv);
-  const packet = new Uint8Array(Buffer.concat([native.update(input), native.final()]));
-  const full = createAES(key, { backend: aesWasm, gcm: false, instances: slot });
-  for (let i = 0; i < 3; i++) {
-    stream.xor(nonce, input, output);
-    assert.equal(enc.encrypt(iv, input, output), packet.length);
-    assert.deepEqual(output.subarray(0, packet.length), packet);
-    assert.equal(dec.decrypt(iv, packet, output), input.length);
-    assert.deepEqual(output.subarray(0, input.length), input);
-    assert.equal(full.cbcDecrypt(iv, packet, output), input.length);
-    assert.deepEqual(output.subarray(0, input.length), input);
-  }
-  for (const ctx of [full, stream, enc, dec]) ctx.destroy();
-  assert(memory.every(byte => byte === 0));
-}
-
+const key = new Uint8Array(32).fill(43), nonce = new Uint8Array(12);
 const raw = new Uint8Array(65537).fill(27), oracle = createCipheriv('chacha20', key, new Uint8Array(16));
 const expected = new Uint8Array(Buffer.concat([oracle.update(raw), oracle.final()]));
 for (const field of Object.keys(chacha)) for (const supplied of ['modules', 'instances']) {
@@ -270,4 +234,4 @@ if (chacha.chachaSimd) {
 }
 assert.throws(() => createAESCipher('bad', key, { modules: {} }), /unknown/);
 console.log('Directional Wasm sessions:', checked, 'split AES cases and', singleChecks,
-  'single-kernel AES cases;', counterChecks, 'single-kernel CTR edge checks; module selection, shared erasure, raw ChaCha/XChaCha and fallback passed');
+  'single-kernel AES cases;', counterChecks, 'single-kernel CTR edge checks; module selection, caller-owned memory erasure, raw ChaCha/XChaCha and fallback passed');

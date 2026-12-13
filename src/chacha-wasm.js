@@ -8,7 +8,7 @@ var wasm = require('./wasm-instances.js');
  */
 function chachaWasm(options, extended, owner) {
   var kernels = wasm.kernels(options, 1, owner);
-  var scalar = kernels.get('chacha', 'rhkufb'), accelerated = kernels.get('chachaSimd', 'r', true);
+  var scalar = kernels.get('chacha'), accelerated = kernels.get('chachaSimd', true);
   var bytes = new Uint8Array(kernels.buffer);
   if (owner) owner.clear(bytes);
   function run(p, n, counter) {

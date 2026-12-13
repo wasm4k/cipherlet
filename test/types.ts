@@ -96,9 +96,8 @@ createChaCha20(new Uint8Array(32), { backend: chachaWasm, instances: { chacha: e
 createXChaCha20(new Uint8Array(32), { backend: chachaWasm, instances: { chacha: exact, chachaSimd: exact, memory: heap } });
 createXSalsa20(new Uint8Array(32), { backend: salsaWasm, instances: { salsa: exact } });
 createAES(bytes, { backend: aesWasm, instances: { aes: exact, inverse: exact, ctr: exact, ghash: exact } });
-createAES(bytes, { backend: aesWasm, instances: { aes: exact, inverse: exact, ctr: exact, ghash: exact, mode: 'shared' } });
-// @ts-expect-error only cooperative sharing or exclusive ownership is supported
-createChaCha20(bytes, { backend: chachaWasm, instances: { chacha: exact, mode: 'concurrent' } });
+// @ts-expect-error caller-owned instances have no shared-key mode
+createChaCha20(bytes, { backend: chachaWasm, instances: { chacha: exact, mode: 'shared' } });
 createAESXTS(new Uint8Array(64), { backend: aesWasm, instances: { aes: exact, inverse: exact } });
 // @ts-expect-error the scalar instance is mandatory, even with an accelerator
 createChaCha20(new Uint8Array(32), { backend: chachaWasm, instances: { chachaSimd: exact } });
@@ -145,6 +144,7 @@ onlyCBC.decrypt(bytes, bytes, bytes);
 // @ts-expect-error CBC decryption requires the inverse kernel
 createAESDecipher('cbc', bytes, { modules: { aes: bytes } });
 createAESDecipher('gcm', bytes, { modules: { aes: bytes, ctr: bytes, ghash: bytes } }).decrypt(bytes, bytes, bytes);
+// @ts-expect-error exact instances expose no shared-key mode
 createAESCipher('kw', bytes, { instances: { aes: exact, mode: 'shared' } }).encrypt(bytes, bytes);
 // @ts-expect-error KW takes no nonce or IV
 createAESDecipher('kw', bytes, { modules: { aes: bytes, inverse: bytes } }).decrypt(bytes, bytes, bytes);

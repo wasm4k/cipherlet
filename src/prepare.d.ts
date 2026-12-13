@@ -1,29 +1,24 @@
-declare const preparedModuleBrand: unique symbol;
-
 /** Opaque compiled code, created by prepareModules; contains no context memory or keys. */
 export interface PreparedWasmModule {
   /** Checked size of the original binary, at most 4096 bytes. */
   readonly byteLength: number;
-  readonly [preparedModuleBrand]: true;
+  /** Runtime marker for reuse across CommonJS and ESM package copies. */
+  readonly __preparedWasmModule: true;
 }
 
 /** Raw Wasm bytes or code synchronously compiled by prepareModules. */
 export type WasmBinary = Uint8Array | PreparedWasmModule;
 
 /**
- * Exact, caller-owned scalar and optional SIMD instances, under the same names
- * as the binaries. They must all import the same fixed, unshared memory.
+ * Caller-owned scalar and optional SIMD instances under the same names as the
+ * binaries. The caller must pass matching kernels that use the same fixed,
+ * unshared memory and must not reuse that memory while a context is live.
+ * Supplying instances selects them even when a modules field is also present.
  * Use kernels from the matching release; an Instance does not expose its source bytes.
  */
 export type WasmInstances<T> = { readonly [K in keyof T]: WebAssembly.Instance } & {
   /** Optional for kernels that export their imported memory; otherwise required. */
   readonly memory?: WebAssembly.Memory;
-  /**
-   * Default: 'exclusive', one live key per memory. With 'shared', multiple live
-   * keys take turns on the same unshared memory. A key switch restores prepared
-   * state. Calls are synchronous and must not re-enter the slot. Destroy every key.
-   */
-  readonly mode?: 'exclusive' | 'shared';
 };
 
 /** Preserve module names and optional entries while replacing bytes with compiled code. */

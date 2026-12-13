@@ -26,11 +26,12 @@ Use decrypted bytes only after successful authentication. GCM and Poly1305
 decryption return `-1` with output untouched on authentication failure. CCM
 throws and may leave unauthenticated plaintext in output, including aliased
 input; discard that output. `destroy()` disables further calls and erases the
-context's key material. For exclusive contexts it wipes the entire workspace.
-For a shared slot it wipes the private key snapshot and, if the key is resident,
-the entire workspace; other live keys keep their own snapshots.
-It does not erase separate caller input/output arrays. Only trusted code
-should hold caller-owned instances or their memory; they can expose key
+context's key material and workspace. It does not erase separate caller
+input/output arrays. Caller-owned Wasm instances have no ownership tracking:
+passing instances with mismatched memories, reusing memory while a context is
+live, or passing buffers backed by that memory is undefined behavior. The
+caller must keep each memory exclusive for the lifetime of its context. Only
+trusted code should hold caller-owned instances or their memory; they can expose key
 material throughout the life of the context.
 
 Use JavaScript adapters and all scalar/SIMD Wasm binaries from the same exact

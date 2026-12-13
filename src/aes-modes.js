@@ -135,7 +135,7 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear,
     }
     finish(); counter(nonce); b[IV + 15] = 1;
     if (n <= io.size) { core.r(DATA, n, nr, 1, (15 - nonce.length) * 8); copyOut(output, n); }
-    else crypt(input, output, n, (15 - nonce.length) * 8, false);
+    else crypt(input, output, n, (15 - nonce.length) * 8);
     for (i = 0; i < t; i++) output[n + i] = b[HS + i];
     return n + t;
   };
