@@ -13,7 +13,10 @@ export function loadModules(directory) {
 }
 
 export function loadAESModeModules(directory) {
-  return Object.fromEntries(['aes-ctr', 'aes-gcm', 'aes-inverse'].map(name =>
+  const manifest = JSON.parse(readFileSync(resolve(directory, 'sizes.json'), 'utf8'));
+  const names = ['aes-ctr', 'aes-gcm', 'aes-inverse'];
+  if (manifest['aes-ctr-simd']) names.push('aes-ctr-simd');
+  return Object.fromEntries(names.map(name =>
     [name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()),
       new Uint8Array(readFileSync(resolve(directory, name + '.wasm')))]));
 }

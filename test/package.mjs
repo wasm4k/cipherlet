@@ -131,7 +131,7 @@ assert.throws(() => require('cipherlet/browser/cipherlet.js'), { code: 'ERR_PACK
 assert.equal(require('cipherlet/package.json').version, metadata.version);
 
 const moduleNames = ['aes', 'inverse', 'ctr', 'ghash', 'aes-ctr', 'aes-gcm', 'aes-inverse', 'chacha', 'salsa',
-  'ctr-simd', 'forward-simd', 'inverse-simd', 'chacha-simd', 'salsa-simd'];
+  'ctr-simd', 'aes-ctr-simd', 'forward-simd', 'inverse-simd', 'chacha-simd', 'salsa-simd'];
 const importProbe = "import { createRequire } from 'node:module';\n" +
   "const require = createRequire(import.meta.url);\n" +
   "Object.defineProperty(globalThis, 'WebAssembly', { get() { throw new Error('Wasm accessed during import'); } });\n" +
@@ -269,6 +269,19 @@ function checkScoped(api, bytes, vectors) {
     if (singleDecipher.decrypt(iv, singleOutput, singlePlain) !== input.length ||
       !input.every((v, i) => v === singlePlain[i])) throw new Error('Single-kernel AES plaintext');
     singleDecipher.destroy();
+    if (mode === 'ctr') {
+      const simdCipher = api.createAESCipher(mode, key, { modules: { kernel: bytes.aesCtrSimd } });
+      const simdOutput = new Uint8Array(row.expected.length);
+      if (simdCipher.simd !== true || simdCipher.encrypt(iv, input, simdOutput) !== row.expected.length ||
+        !simdOutput.every((v, i) => v === row.expected[i])) throw new Error('Single-module SIMD CTR ciphertext');
+      simdCipher.destroy();
+      const simdDecipher = api.createAESDecipher(mode, key, { modules: { kernel: bytes.aesCtrSimd } });
+      const simdPlain = new Uint8Array(row.expected.length);
+      if (simdDecipher.simd !== true || simdDecipher.decrypt(iv, simdOutput, simdPlain) !== input.length ||
+        !input.every((v, i) => v === simdPlain[i])) throw new Error('Single-module SIMD CTR plaintext');
+      simdDecipher.destroy();
+      checks += 2;
+    }
     checks += 4;
   }
   for (const row of vectors.chacha.filter(v => v.xor)) {

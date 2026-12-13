@@ -117,9 +117,9 @@ GCM decryption authenticates before it writes plaintext.
 
 ```js
 import { createAESCipher } from 'cipherlet/aes-wasm-session';
-import aesCtr from 'cipherlet/bytes/aes-ctr';
+import aesCtrSimd from 'cipherlet/bytes/aes-ctr-simd';
 
-var cipher = createAESCipher('ctr', key, { modules: { kernel: aesCtr } });
+var cipher = createAESCipher('ctr', key, { modules: { kernel: aesCtrSimd } });
 try {
   cipher.encrypt(counter, plaintext, output);
 } finally {
@@ -128,14 +128,17 @@ try {
 ```
 
 For an exact single-module choice, pass `{ modules: { kernel } }` instead of
-the split module map. The selected scalar binary has no fallback. Invalid or
+the split module map. The selected binary has no fallback. Invalid or
 incompatible modules throw during synchronous setup. GCM supports both its
 split module set and `aes-gcm.wasm`; the split set can use SIMD for larger
-messages. The measured single-module choices are:
+messages. CTR callers can choose either exact `aes-ctr.wasm` or exact
+`aes-ctr-simd.wasm`; the SIMD choice requires SIMD support and throws during
+setup on unsupported browsers. The exact choices are:
 
 | Operation | Exact module | Memory |
 | --- | --- | ---: |
 | CTR, either direction | `aes-ctr.wasm` | 1 page |
+| CTR, SIMD required | `aes-ctr-simd.wasm` | 1 page |
 | GCM, either direction | `aes-gcm.wasm` | 2 pages |
 | CBC encrypt; KW/KWP wrap | `aes.wasm` | 1 page |
 | CBC decrypt; KW/KWP unwrap | `aes-inverse.wasm` | 1 page |

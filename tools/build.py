@@ -101,7 +101,7 @@ def main():
     report = {}
     names = ["aes", "inverse", "ctr", "ghash", "aes-ctr", "aes-gcm", "aes-inverse", "chacha", "salsa"]
     if "simd128" in features:
-        names.extend(["ctr-simd", "forward-simd", "inverse-simd", "chacha-simd", "salsa-simd"])
+        names.extend(["ctr-simd", "aes-ctr-simd", "forward-simd", "inverse-simd", "chacha-simd", "salsa-simd"])
     for name in names:
         simd = name.endswith("-simd")
         min_pages, max_pages = memory_pages(name)
@@ -111,25 +111,42 @@ def main():
             report[name] = audit(final, simd=simd, features=module_features)
             print(f"{name}: {report[name]['bytes']} / 4096 bytes; structural audit passed")
             continue
-        run(os.environ.get("CLANG", "clang"), "--target=wasm32-unknown-unknown", args.opt,
-            *("-m" + feature for feature in module_features),
-            *([] if simd else ["-mno-simd128"]),
-            "-std=c11", "-ffreestanding", "-nostdlib", "-fno-builtin", "-fno-stack-protector",
-            "-fno-delete-null-pointer-checks", "-fno-strict-aliasing", "-fvisibility=hidden",
-            "-fno-vectorize", "-fno-slp-vectorize", "-Wall", "-Wextra", "-Werror",
-            "-Wl,--no-entry", "-Xlinker", "--import-memory=e,m", "-Wl,--export-memory", "-Wl,-z,stack-size=0",
-            "-Wl,--stack-first", "-Wl,--global-base=0",
-            "-Wl,--initial-memory=" + str(min_pages * 65536),
-            "-Wl,--max-memory=" + str(max_pages * 65536),
-            "-Wl,--strip-all", str(ROOT / "wasm" / (name + ".c")), "-o", str(raw))
+        clang = os.environ.get("CLANG", "clang")
+        if name == "aes-ctr-simd":
+            common = ["--target=wasm32-unknown-unknown", "-msimd128", "-std=c11", "-ffreestanding",
+                      "-nostdlib", "-fno-builtin", "-fno-stack-protector", "-fno-delete-null-pointer-checks",
+                      "-fno-strict-aliasing", "-fvisibility=hidden", "-fno-vectorize", "-fno-slp-vectorize",
+                      "-Wall", "-Wextra", "-Werror", "-I", str(ROOT / "wasm")]
+            core_object, key_object = out / "aes-ctr-simd-core.o", out / "aes-ctr-simd-key.o"
+            run(clang, *common, args.opt, "-c", str(ROOT / "wasm" / "aes-ctr-simd.c"), "-o", str(core_object))
+            # Keep the tiny key-plane setup compact while retaining the O3 hot loop.
+            run(clang, *common, "-Oz", "-c", str(ROOT / "wasm" / "aes-ctr-simd-key.c"), "-o", str(key_object))
+            run(clang, "--target=wasm32-unknown-unknown", "-nostdlib", "-Wl,--no-entry",
+                "-Xlinker", "--import-memory=e,m", "-Wl,--export-memory", "-Wl,-z,stack-size=0",
+                "-Wl,--stack-first", "-Wl,--global-base=0",
+                "-Wl,--initial-memory=" + str(min_pages * 65536),
+                "-Wl,--max-memory=" + str(max_pages * 65536), "-Wl,--strip-all",
+                str(core_object), str(key_object), "-o", str(raw))
+        else:
+            run(clang, "--target=wasm32-unknown-unknown", args.opt,
+                *("-m" + feature for feature in module_features),
+                *([] if simd else ["-mno-simd128"]),
+                "-std=c11", "-ffreestanding", "-nostdlib", "-fno-builtin", "-fno-stack-protector",
+                "-fno-delete-null-pointer-checks", "-fno-strict-aliasing", "-fvisibility=hidden",
+                "-fno-vectorize", "-fno-slp-vectorize", "-Wall", "-Wextra", "-Werror",
+                "-Wl,--no-entry", "-Xlinker", "--import-memory=e,m", "-Wl,--export-memory", "-Wl,-z,stack-size=0",
+                "-Wl,--stack-first", "-Wl,--global-base=0",
+                "-Wl,--initial-memory=" + str(min_pages * 65536),
+                "-Wl,--max-memory=" + str(max_pages * 65536),
+                "-Wl,--strip-all", str(ROOT / "wasm" / (name + ".c")), "-o", str(raw))
         # Check before optimization too: constant folding must not hide a stack spill.
         raw_wat = run(os.environ.get("WASM2WAT", "wasm2wat"), str(raw))
         if re.search(r"\bglobal\.(get|set)\b", raw_wat):
             raise RuntimeError(f"{name}: raw compiler output accesses a global/stack pointer")
         # Keep repeated SIMD constants in locals. O3 duplicates them in these
         # AES modules without improving measured native loops. Size-optimize
-        # Size-optimize fused AES-GCM and ChaCha SIMD so their additional exports fit in 4 KiB.
-        binaryen_opt = "-Os" if name in {"aes-gcm", "ctr-simd", "forward-simd", "inverse-simd", "chacha-simd"} else "-O3"
+        # fused AES-GCM and SIMD modules so their exports fit in 4 KiB.
+        binaryen_opt = "-Os" if name in {"aes-gcm", "ctr-simd", "aes-ctr-simd", "forward-simd", "inverse-simd", "chacha-simd"} else "-O3"
         run(os.environ.get("WASM_OPT", "wasm-opt"), str(raw),
             *("--enable-" + FEATURES[feature] for feature in module_features), binaryen_opt, "--strip-debug",
             "--strip-producers", "--vacuum", "-o", str(final))

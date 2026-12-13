@@ -107,6 +107,7 @@ If a Wasm session only encrypts or only decrypts, use
 Those sessions accept `{ modules: { kernel } }` to use one exact mode-specific
 binary without fallback: `aes-ctr.wasm`, `aes-gcm.wasm`, `aes.wasm` for CBC
 encryption and wrapping, or `aes-inverse.wasm` for CBC decryption and unwrap.
+CTR can instead use `aes-ctr-simd.wasm` when the caller explicitly selects SIMD.
 GCM also accepts its split module set, which can use SIMD for larger messages.
 CCM and XTS decryption retain their split module sets; XTS encryption already
 uses `aes.wasm` alone.
@@ -116,7 +117,7 @@ For raw XChaCha20, `cipherlet/xchacha20-wasm-xor` exports
 These opt-in entries use the existing binaries.
 
 Binary entry names match fields, using hyphens for SIMD, for example
-`cipherlet/bytes/chacha-simd`. Optional SIMD is checked synchronously during
+`cipherlet/bytes/chacha-simd`. Optional split SIMD is checked synchronously during
 setup and falls back to the required scalar Wasm when unsupported. Exact
 single-module selections do not fall back; a browser unable to instantiate the
 chosen module throws during setup. Small

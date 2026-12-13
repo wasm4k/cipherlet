@@ -163,6 +163,34 @@ for (const keyLength of [16, 24, 32]) {
   assert.throws(() => ctx.encrypt(iv, new Uint8Array(33), new Uint8Array(33), 1), /counter/);
   ctx.destroy(); counterChecks += 2;
 }
+for (const supplied of ['modules', 'instances']) for (const keyLength of [16, 24, 32]) {
+  const key = new Uint8Array(keyLength).fill(37);
+  const target = supplied === 'modules' ? { kernel: aesSingle.aesCtrSimd } :
+    exact({ kernel: aesSingle.aesCtrSimd }, 1);
+  const ctx = createAESCipher('ctr', key, { [supplied]: target, capacity: 8192 });
+  assert.equal(ctx.simd, true, 'exact CTR SIMD selection');
+  for (const [bits, blocks] of [[1, 2], [7, 128], [8, 256], [31, 17], [32, 17], [64, 17], [128, 17]]) {
+    const iv = new Uint8Array(16).fill(255); iv[0] = 0xa9;
+    const input = Uint8Array.from({ length: blocks * 16 - 3 }, (_, i) => i * 31 + 9);
+    const output = new Uint8Array(input.length + 4).fill(73);
+    const expected = nativeCTR(key, iv, input, bits);
+    assert.equal(ctx.encrypt(iv, input, output, bits), input.length);
+    assert.deepEqual(output.subarray(0, input.length), expected, 'exact CTR SIMD boundary ' + bits);
+    assert(output.subarray(input.length).every(byte => byte === 73));
+    const algorithm = { name: 'AES-CTR', counter: iv, length: bits };
+    const imported = await webcrypto.subtle.importKey('raw', key, 'AES-CTR', false, ['encrypt']);
+    assert.deepEqual(output.subarray(0, input.length), new Uint8Array(await webcrypto.subtle.encrypt(algorithm, imported, input)));
+    counterChecks += 2;
+  }
+  const iv = new Uint8Array(16).fill(255); iv[0] = 0xa9;
+  const input = Uint8Array.from({ length: 4093 }, (_, i) => i * 19 + 3);
+  const expected = nativeCTR(key, iv, input, 8), alias = new Uint8Array(input.length + 1);
+  alias.set(input);
+  assert.equal(ctx.encrypt(iv, alias.subarray(0, input.length), alias.subarray(1), 8), input.length);
+  assert.deepEqual(alias.subarray(1), expected, 'exact CTR SIMD overlapping output');
+  ctx.destroy(); counterChecks++;
+  if (target.memory) assert(new Uint8Array(target.memory.buffer).every(byte => byte === 0));
+}
 const singleTestKey = new Uint8Array(32);
 const invalidKernel = new Uint8Array([0, 17]);
 assert.throws(() => createAESCipher('ctr', singleTestKey, { modules: { kernel: invalidKernel } }));

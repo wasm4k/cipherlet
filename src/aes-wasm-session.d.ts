@@ -17,7 +17,7 @@ export type AESOperationModules<M extends AESMode, D extends 'encrypt' | 'decryp
 
 /** One exact, mode-specific Wasm binary. No other kernel is loaded as a fallback. */
 export interface AESOperationKernel {
-  /** Exact one-file scalar binary matching this mode and direction. */
+  /** Exact one-file binary matching this mode and direction; CTR may select its SIMD binary. */
   kernel: WasmBinary;
   aes?: never;
   inverse?: never;
@@ -30,7 +30,7 @@ export interface AESOperationKernel {
 
 /** One caller-owned operation instance, with no split fallback instances. */
 export interface AESOperationKernelInstances {
-  /** Exact mode-specific scalar instance. */
+  /** Exact mode-specific instance; CTR may select its SIMD binary. */
   kernel: WebAssembly.Instance;
   /** Imported fixed memory, when the instance does not re-export it. */
   memory?: WebAssembly.Memory;

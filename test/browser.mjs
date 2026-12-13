@@ -6,14 +6,15 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { resolve, join } from 'node:path';
 import { createCipheriv } from 'node:crypto';
-import { loadModules, loadChaChaModules, loadSalsaModules } from '../tools/modules.mjs';
+import { loadModules, loadAESModeModules, loadChaChaModules, loadSalsaModules } from '../tools/modules.mjs';
 import { chachaVectors, checkChaCha } from './chacha-vectors.mjs';
 import { salsaVectors, checkSalsa } from './salsa-vectors.mjs';
 import { aesModeVectors, checkAESModes } from './aes-modes-vectors.mjs';
 
 const dir = process.env.CRYPTO4K_BUILD_DIR;
 assert(dir && process.env.PLAYWRIGHT, 'Set CRYPTO4K_BUILD_DIR, PLAYWRIGHT and a browser executable');
-const modules = Object.fromEntries(Object.entries({ ...loadModules(dir), ...loadChaChaModules(dir), ...loadSalsaModules(dir) }).map(([key, bytes]) => [key, [...bytes]]));
+const modules = Object.fromEntries(Object.entries({ ...loadModules(dir), ...loadAESModeModules(dir),
+  ...loadChaChaModules(dir), ...loadSalsaModules(dir) }).map(([key, bytes]) => [key, [...bytes]]));
 const aes192 = Object.fromEntries(['ctr', 'cbc', 'gcm'].map(mode => {
   const iv = new Uint8Array(mode === 'gcm' ? 12 : 16);
   const cipher = createCipheriv('aes-192-' + mode, new Uint8Array(24), iv);
@@ -114,6 +115,18 @@ try {
       equal(output, new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CTR', counter, length: 128 }, key, plain)));
       fallback.destroy(); checks++;
     }
+    const exactCtrKey = crypto.getRandomValues(new Uint8Array(32));
+    const exactCtr = cipherlet.createAESCipher('ctr', exactCtrKey, { modules: { kernel: modules.aesCtrSimd } });
+    if (!exactCtr.simd) throw new Error('exact CTR SIMD module was not selected');
+    for (const size of [1, 16, 128, 257, 4097]) {
+      const input = crypto.getRandomValues(new Uint8Array(size)), counter = crypto.getRandomValues(new Uint8Array(16));
+      const imported = await crypto.subtle.importKey('raw', exactCtrKey, 'AES-CTR', false, ['encrypt']);
+      const expected = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CTR', counter, length: 128 }, imported, input));
+      const output = new Uint8Array(size);
+      if (exactCtr.encrypt(counter, input, output) !== size) throw new Error('exact CTR SIMD length');
+      equal(output, expected); checks++;
+    }
+    exactCtr.destroy();
     window.Promise = forbidden; WebAssembly.compile = forbidden; WebAssembly.instantiate = forbidden;
     const chachaChecks = window.checkChaCha(cipherlet, { chacha: modules.chacha, chachaSimd: modules.chachaSimd }, chacha);
     const xchachaChecks = window.checkChaCha(cipherlet, { chacha: modules.chacha, chachaSimd: modules.chachaSimd }, xchacha, true);
