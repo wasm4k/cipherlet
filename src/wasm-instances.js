@@ -42,7 +42,13 @@ exports.kernels = function (options, pages, owner) {
     if (optional && !bytes) return null;
     if (bytes.byteLength > 4096) throw new Error('Wasm module size');
     if (optional && !wasmCode.supported(bytes)) return null;
-    return new WebAssembly.Instance(wasmCode.module(bytes), { e: { m: memory } }).exports;
+    try {
+      return new WebAssembly.Instance(wasmCode.module(bytes), { e: { m: memory } }).exports;
+    } catch (error) {
+      // A prior module may already have initialized data in this shared page.
+      wipe(new Uint8Array(memory.buffer));
+      throw error;
+    }
   }
   return { buffer: memory.buffer, get: get };
 };
