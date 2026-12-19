@@ -1,5 +1,5 @@
 # Performance against reference libraries and native APIs
 
-<!-- performance-inputs: 541b41772de6ff7c543834a4f4ab18d6d8583589272da35e537be8da77b2bdfd -->
+<!-- performance-inputs: f947c7f22380c5a6d4629c54dbe6a5e703f8b29f59f39adeee588975975ad364 -->
 
 **Not measured.** No current external comparisons are recorded for these inputs.

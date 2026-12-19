@@ -417,9 +417,17 @@ EXPORT("r") void run(u32 p, u32 n, u32 nr, u32 singleChunk) {
   u32 low = __builtin_bswap32(IV[3]);
   if (!n) return;
   u32 lane = low & 7;
-  if (singleChunk && p == (u32)DATA && n < 128 && n <= (8 - lane) * 16) {
-    vector_run(p, 128, nr, low);
-    return;
+  if (singleChunk && p == (u32)DATA && n < 128) {
+    // Avoid an eight-block padded SIMD batch for short requests. The scalar
+    // edge path stays within its cached counter-byte group.
+    if (n <= 64 && n <= (256 - (low & 255)) * 16) {
+      scalar_edge(p, n, nr, low);
+      return;
+    }
+    if (n <= (8 - lane) * 16) {
+      vector_run(p, 128, nr, low);
+      return;
+    }
   }
   // An edge reuses the upper counter bytes. Split even a short input if
   // it crosses a byte carry; each aligned batch stays within one byte.

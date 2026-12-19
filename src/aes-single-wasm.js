@@ -93,7 +93,8 @@ function simdCounterRun(kernel, bytes, p, n, rounds, bits) {
   if (n < 256 && bits >= 32 &&
       (bytes[IV + 12] !== 255 || bytes[IV + 13] !== 255 || bytes[IV + 14] !== 255 ||
        bytes[IV + 15] + blocks <= 256)) {
-    kernel.r(p, n, rounds);
+    if (n <= 64) kernel.r(p, n, rounds, 1);
+    else kernel.r(p, n, rounds);
     return;
   }
   low = bytes[IV + 12] * 16777216 + (bytes[IV + 13] << 16) +
