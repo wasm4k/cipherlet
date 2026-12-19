@@ -64,7 +64,7 @@ export function checkSalsa(lib, modules, vectors, variants) {
   for(const variant of variants || ['js','scalar',...(modules.salsaSimd?['simd']:[])]) for(const v of vectors)
     for(const capacity of [Math.max(16,v.input.length),...([255,256,257,8191,16383].includes(v.input.length)?[65536]:[])]) {
     const backend=variant==='js'?'js':'wasm';
-    const selected=variant==='scalar'?{salsa:modules.salsa}:modules;
+    const selected=variant==='scalar'?{salsa:modules.salsa}:variant==='simd'?{salsaSimd:modules.salsaSimd}:modules;
     const key=new Uint8Array(v.key),nonce=new Uint8Array(v.nonce),input=new Uint8Array(v.input),n=input.length;
     const ctx=lib[v.extended?'createXSalsa20':'createSalsa20'](key,{backend,modules:selected,capacity});
     if(ctx.backend!==backend||ctx.simd!==(variant==='simd'))throw new Error('backend selection');

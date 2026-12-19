@@ -95,34 +95,30 @@ read-only. Importing code or bytes does not compile Wasm, allocate context
 memory or initialize keys. Unused ESM entries and payloads can be removed by
 bundlers.
 
-| Context | Required `modules` fields | Optional SIMD fields |
+| General context | Required `modules` fields | Optional SIMD fields |
 | --- | --- | --- |
 | AES | `aes`, `inverse`, `ctr`, `ghash` (omit `ghash` with `gcm: false`) | `ctrSimd`, `inverseSimd` |
 | AES-XTS | `aes`, `inverse` | `forwardSimd`, `inverseSimd` |
-| ChaCha20/XChaCha20 | `chacha` | `chachaSimd` |
-| Salsa20/XSalsa20 | `salsa` | `salsaSimd` |
+| ChaCha20/XChaCha20 | Exactly one of `chacha`, `chachaSimd` | None |
+| Salsa20/XSalsa20 | `salsa` | None |
 
 If a Wasm session only encrypts or only decrypts, use
 [`createAESCipher` or `createAESDecipher`](docs/usage.md#one-mode-and-direction).
-Those sessions accept `{ modules: { kernel } }` to use one exact mode-specific
-binary without fallback: `aes-ctr.wasm`, `aes-gcm.wasm`, `aes.wasm` for CBC
-encryption and wrapping, or `aes-inverse.wasm` for CBC decryption and unwrap.
-CTR can instead use `aes-ctr-simd.wasm` when the caller explicitly selects SIMD.
-GCM also accepts its split module set, which can use SIMD for larger messages.
-CCM and XTS decryption retain their split module sets; XTS encryption already
-uses `aes.wasm` alone.
-For raw IETF ChaCha20, `createChaCha20Xor` can use `chacha-simd.wasm` alone.
-For raw XChaCha20, `cipherlet/xchacha20-wasm-xor` exports
-`createXChaCha20Xor` and can use the same SIMD binary alone.
-These opt-in entries use the existing binaries.
+Pass `{ modules: { kernel } }` to select one binary for the mode and direction.
+CTR and GCM each have standalone scalar and SIMD choices. CCM uses `aes.wasm`
+with either `aes-ctr.wasm` or `aes-ctr-simd.wasm`; the selected counter module
+has no fallback. GCM uses two fixed pages; other listed kernels use one. CBC
+encryption and key wrapping use `aes.wasm`. CBC decryption and key unwrapping
+use `aes-inverse.wasm`. XTS sessions use directional scalar modules
+`aes-xts-forward.wasm` and `aes-xts-decrypt.wasm`. ChaCha and Salsa kernels each
+include extended-nonce derivation and Poly1305 where applicable.
 
 Binary entry names match fields, using hyphens for SIMD, for example
-`cipherlet/bytes/chacha-simd`. Optional split SIMD is checked synchronously during
-setup and falls back to the required scalar Wasm when unsupported. Exact
-single-module selections do not fall back; a browser unable to instantiate the
-chosen module throws during setup. Small
-inputs and incomplete batches also use scalar code. `context.simd` reports
-whether an accelerator was selected.
+`cipherlet/bytes/chacha-simd`. Optional SIMD in the general AES context is
+checked synchronously during setup and falls back to scalar Wasm when unsupported.
+Mode-specific AES kernels and ChaCha/Salsa selections use only the supplied
+module. A browser unable to instantiate the selected SIMD module throws during
+setup. `context.simd` reports whether a SIMD kernel was selected.
 
 For multiple independent key contexts, import `prepareModules` from
 `cipherlet/prepare`, call it once with the binary set, and pass the returned
@@ -206,7 +202,7 @@ Compatibility depends on both the runtime and the module loader:
 | --- | --- |
 | JavaScript backend and embedded-byte decoder | ES5, `ArrayBuffer`, `Uint8Array`/`Uint32Array` with `set`/`subarray`, and a little-endian host. `Math.imul` and typed-array `fill` have fallbacks. |
 | Scalar Wasm backend | The above plus WebAssembly MVP and synchronous `Module`, `Instance` and `Memory` constructors. CSP must permit Wasm compilation. |
-| Optional SIMD | Fixed-width SIMD128. Unsupported accelerators fall back to the required scalar kernels during setup. |
+| Optional SIMD | Fixed-width SIMD128. Exact mode and stream selections throw on unsupported engines. The general AES context can select a supplied scalar kernel when its optional accelerator is unsupported. |
 | Module loading | CommonJS or a bundler for the ES5 files; native ESM support for `.mjs` files. Browsers need resolved URLs or a bundler/import map for bare package names. |
 | Node package paths | Node 14.19+ on the 14.x line, or Node 16.9+. The raw-Wasm export uses a [subpath pattern trailer](https://nodejs.org/api/packages.html#subpath-patterns). |
 

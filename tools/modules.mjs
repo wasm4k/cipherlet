@@ -14,8 +14,9 @@ export function loadModules(directory) {
 
 export function loadAESModeModules(directory) {
   const manifest = JSON.parse(readFileSync(resolve(directory, 'sizes.json'), 'utf8'));
-  const names = ['aes-ctr', 'aes-gcm', 'aes-inverse'];
+  const names = ['aes-ctr', 'aes-gcm', 'aes-inverse', 'aes-xts-forward', 'aes-xts-decrypt'];
   if (manifest['aes-ctr-simd']) names.push('aes-ctr-simd');
+  if (manifest['aes-gcm-simd']) names.push('aes-gcm-simd');
   return Object.fromEntries(names.map(name =>
     [name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()),
       new Uint8Array(readFileSync(resolve(directory, name + '.wasm')))]));
@@ -29,8 +30,5 @@ export function loadChaChaModules(directory) {
 }
 
 export function loadSalsaModules(directory) {
-  const manifest = JSON.parse(readFileSync(resolve(directory, 'sizes.json'), 'utf8'));
-  const modules = { salsa: new Uint8Array(readFileSync(resolve(directory, 'salsa.wasm'))) };
-  if (manifest['salsa-simd']) modules.salsaSimd = new Uint8Array(readFileSync(resolve(directory, 'salsa-simd.wasm')));
-  return modules;
+  return { salsa: new Uint8Array(readFileSync(resolve(directory, 'salsa.wasm'))) };
 }

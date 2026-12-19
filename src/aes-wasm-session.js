@@ -3,10 +3,12 @@
 var createAES = require('./aes.js').createAES;
 var createAESXTS = require('./aes-xts.js').createAESXTS;
 var aesWasm = require('./aes-wasm.js').aesWasm;
-var singleAESWasm = require('./aes-single-wasm.js').backendFor;
+var singleAESWasmTools = require('./aes-single-wasm.js');
+var singleAESWasm = singleAESWasmTools.backendFor;
 var createSession = require('./wasm-session.js');
 
 function open(mode, key, options, encrypt) {
+  options = options || {};
   var counter = mode === 'ctr' || mode === 'ccm' || mode === 'gcm';
   var wrap = mode === 'kw' || mode === 'kwp', xts = mode === 'xts';
   if (!counter && !wrap && !xts && mode !== 'cbc') throw new Error('unknown AES mode');
@@ -19,13 +21,22 @@ function open(mode, key, options, encrypt) {
   var single = options.modules && Object.prototype.hasOwnProperty.call(options.modules, 'kernel') ||
     options.instances && Object.prototype.hasOwnProperty.call(options.instances, 'kernel');
   if (single) {
-    if (xts || mode === 'ccm') throw new Error('single AES kernel is unavailable for this operation');
+    if (xts) {
+      return createSession(createAESXTS, singleAESWasmTools.xtsBackendFor(encrypt), key,
+        options, false, method, direction);
+    }
     return createSession(createAES, singleAESWasm(mode, encrypt), key, options,
       mode === 'gcm', method, direction);
   }
+  var selectedModules = options.modules || options.instances;
+  var hasCcmCtr = !!selectedModules && Object.prototype.hasOwnProperty.call(selectedModules, 'ctr');
+  var hasCcmCtrSimd = !!selectedModules && Object.prototype.hasOwnProperty.call(selectedModules, 'ctrSimd');
+  if (mode === 'ccm' && selectedModules && hasCcmCtr === hasCcmCtrSimd)
+    throw new Error('CCM requires exactly one CTR kernel');
+  var standaloneCtrSimd = mode === 'ccm' && hasCcmCtrSimd;
   function backend(options, xts, owner) {
     var core = aesWasm.openSelected(options, xts, owner, inverse, counter,
-      inverse && !wrap, xts && encrypt);
+      inverse && !wrap, xts && encrypt, standaloneCtrSimd, mode === 'ccm');
     core.extraModes = wrap || mode === 'ccm';
     return core;
   }

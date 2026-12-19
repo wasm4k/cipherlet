@@ -31,6 +31,8 @@ const f = fixture(algorithm === 'xts' ? keyBits * 2 : keyBits, size), output = n
 const modules = backend === 'wasm' ? (isAES ? loadModules : isSalsa ? loadSalsaModules : loadChaChaModules)(process.env.CRYPTO4K_BUILD_DIR) : undefined;
 if (modules && process.env.PROFILE_SCALAR === '1') {
   delete modules.ctrSimd; delete modules.forwardSimd; delete modules.inverseSimd; delete modules.chachaSimd; delete modules.salsaSimd;
+} else if (modules && modules.salsaSimd) {
+  delete modules.salsa;
 }
 let run, destroy, verify;
 function checkGCM() {

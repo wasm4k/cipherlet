@@ -21,7 +21,7 @@ function createAES(key, options) {
 
 function initializeAES(key, options, capacity, xts, core) {
   var b = core.bytes, words = core.words;
-  var backend = core.backend, useSimd = core.simd, gcm = options.gcm !== false, DATA = 11712;
+  var backend = core.backend, useSimd = core.simd, gcm = options.gcm !== false, DATA = 11824;
   var nr = key.length / 4 + 6, dead = false;
   var io = require('./buffer.js')(b, words, capacity, DATA, 53248), windowSize = io.size, copyOut = io.copy;
   // Wasm and this fixed-buffer JS backend use little-endian words.
@@ -57,16 +57,23 @@ function initializeAES(key, options, capacity, xts, core) {
     }
   }
   function crypt(input, output, n, bits) {
-    var pos, take;
+    var pos, take, direct = core.ctr;
     if (n <= windowSize) {
-      io.load(input, 0, n); core.r(DATA, n, nr, 1, bits);
+      io.load(input, 0, n);
+      if (direct && !core.simd) direct(DATA, n, nr, bits);
+      else if (direct && n < 256 && bits >= 32 &&
+          (b[IV + 12] !== 255 || b[IV + 13] !== 255 || b[IV + 14] !== 255 ||
+           b[IV + 15] + Math.ceil(n / 16) <= 256)) direct(DATA, n, nr, 1);
+      else core.r(DATA, n, nr, 1, bits);
       return copyOut(output, n);
     }
     move(COUNTER, IV);
     input = io.source(input, output, n);
     for (pos = 0; pos < n; pos += take) {
       take = Math.min(windowSize, n - pos); io.load(input, pos, take);
-      counterAt(pos / 16, bits); core.r(DATA, take, nr, 1, bits); copyOut(output, take, pos);
+      counterAt(pos / 16, bits);
+      if (direct && !core.simd) direct(DATA, take, nr, bits); else core.r(DATA, take, nr, 1, bits);
+      copyOut(output, take, pos);
     }
     return n;
   }
@@ -116,16 +123,19 @@ function initializeAES(key, options, capacity, xts, core) {
   function gcmStart(iv, aad) {
     if (!gcm) throw new Error('GCM disabled');
     if (!iv.length) throw new Error('IV length');
-    clear(IV, 16); resetHash();
-    if (iv.length === 12) { b.set(iv, IV); b[IV + 15] = 1; }
-    else {
+    resetHash();
+    if (iv.length === 12) {
+      b.set(iv, IV);
+      words[IV / 4 + 3] = 0x01000000;
+      move(MASK, IV);
+      words[IV / 4 + 3] = 0x02000000;
+    } else {
       hashInput(iv); clear(SCRATCH, 16); length64(SCRATCH + 8, iv.length); core.u(SCRATCH, 16);
-      for (var i = 0; i < 16; i++) b[IV + i] = b[HS + i];
+      move(MASK, HS); move(IV, HS);
+      for (var j = IV + 15; j >= IV + 12; j--) { b[j] = (b[j] + 1) & 255; if (b[j]) break; }
       resetHash();
     }
-    for (var j = 0; j < 16; j++) b[MASK + j] = b[IV + j];
     if (!core.g) core.r(MASK, 16, nr, 0, 128);
-    for (j = IV + 15; j >= IV + 12; j--) { b[j] = (b[j] + 1) & 255; if (b[j]) break; }
     if (aad) hashInput(aad);
   }
   function gcmFinish(aad, n) {

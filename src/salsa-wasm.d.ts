@@ -1,5 +1,5 @@
 import { Salsa20Backend } from './salsa20.js';
 
-/** Wasm backend; requires scalar modules and selects optional SIMD synchronously. Loads no JavaScript fallback.
+/** Select exactly one complete Wasm kernel: salsa or salsaSimd. Unsupported SIMD throws at setup.
  * Pass as options.backend to the matching cipher factory. Uses fixed memory. */
 export const salsaWasm: Salsa20Backend;

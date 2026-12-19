@@ -73,19 +73,18 @@ try {
 }
 ```
 
-To reuse compiled code across keys and enable optional SIMD, include both the
-scalar and SIMD bytes in `prepareModules`. It compiles synchronously and retains
-code without retaining keys or context memory. Each context still owns its
-state. Unsupported SIMD selects the scalar kernel during setup:
+To reuse compiled code across keys, prepare the kernel you intend to select.
+Preparation compiles synchronously and retains code without retaining keys or
+context memory. Each context still owns its state. Scalar and SIMD selections
+are separate, and unsupported SIMD throws during setup:
 
 ```js
 import { createChaCha20 } from 'cipherlet/chacha20';
 import { chachaWasm } from 'cipherlet/chacha-wasm';
 import { prepareModules } from 'cipherlet/prepare';
-import chacha from 'cipherlet/bytes/chacha';
 import chachaSimd from 'cipherlet/bytes/chacha-simd';
 
-var modules = prepareModules({ chacha: chacha, chachaSimd: chachaSimd });
+var modules = prepareModules({ chachaSimd: chachaSimd });
 var keyA = crypto.getRandomValues(new Uint8Array(32));
 var keyB = crypto.getRandomValues(new Uint8Array(32));
 var first = createChaCha20(keyA, { backend: chachaWasm, modules: modules });
@@ -93,7 +92,7 @@ var second;
 try {
   second = createChaCha20(keyB, { backend: chachaWasm, modules: modules });
   // Use each context's encrypt/decrypt methods with its own nonce and outputs.
-  // first.simd and second.simd report the selected accelerator.
+  // first.simd and second.simd report the selected kernel.
 } finally {
   first.destroy();
   if (second) second.destroy();
@@ -127,24 +126,25 @@ try {
 }
 ```
 
-For an exact single-module choice, pass `{ modules: { kernel } }` instead of
-the split module map. The selected binary has no fallback. Invalid or
-incompatible modules throw during synchronous setup. GCM supports both its
-split module set and `aes-gcm.wasm`; the split set can use SIMD for larger
-messages. CTR callers can choose either exact `aes-ctr.wasm` or exact
-`aes-ctr-simd.wasm`; the SIMD choice requires SIMD support and throws during
-setup on unsupported browsers. The exact choices are:
+For a mode that has a standalone kernel, pass `{ modules: { kernel } }` instead
+of the split module map. The selected binary has no fallback, and unsupported
+SIMD throws during synchronous setup. Import only the selected entries from
+`cipherlet/bytes/<name>`:
 
-| Operation | Exact module | Memory |
-| --- | --- | ---: |
-| CTR, either direction | `aes-ctr.wasm` | 1 page |
-| CTR, SIMD required | `aes-ctr-simd.wasm` | 1 page |
-| GCM, either direction | `aes-gcm.wasm` | 2 pages |
-| CBC encrypt; KW/KWP wrap | `aes.wasm` | 1 page |
-| CBC decrypt; KW/KWP unwrap | `aes-inverse.wasm` | 1 page |
+| Operation | Scalar | SIMD | Pages |
+| --- | --- | --- | ---: |
+| CTR, either direction | `aes-ctr` | `aes-ctr-simd` | 1 |
+| CCM, either direction | `aes` + `aes-ctr` | `aes` + `aes-ctr-simd` | 1 |
+| GCM, either direction | `aes-gcm` | `aes-gcm-simd` | 2 |
+| CBC encrypt; KW/KWP wrap | `aes` | None | 1 |
+| CBC decrypt | `aes-inverse` | None | 1 |
+| KW/KWP unwrap | `aes-inverse` | None | 1 |
+| XTS encrypt | `aes-xts-forward` | None | 1 |
+| XTS decrypt | `aes-xts-decrypt` | None | 1 |
 
-The same exact choice can use caller-owned instances with
-`{ instances: { kernel } }` instead of module bytes.
+Standalone kernels also accept caller-owned instances with
+`{ instances: { kernel } }` instead of module bytes. CCM uses the listed split
+module fields under `instances`.
 
 ```js
 import { createAESDecipher } from 'cipherlet/aes-wasm-session';
@@ -153,38 +153,33 @@ import aesInverse from 'cipherlet/bytes/aes-inverse';
 var decipher = createAESDecipher('cbc', key, { modules: { kernel: aesInverse } });
 ```
 
-CCM and XTS decryption retain their existing module sets; XTS encryption
-already uses `aes.wasm` alone. Split sessions accept prepared modules or exact
-`instances`. GCM uses two pages, and every other operation uses one.
-
-For the split path, use prepared modules or pass exact `instances` as described
-below.
-
-The AES accelerators implement bulk operations. For example, `ctrSimd` runs
-eight counters together; the scalar kernels handle key and table setup, short
-inputs and counter-field boundaries. Those kernels are used on SIMD-capable
-engines too. GCM and CCM decryption use forward AES and never require `inverse`.
+CCM is the two-module case and does not accept `{ kernel }`. Pass
+`{ aes, ctr: aesCtr }` or `{ aes, ctrSimd: aesCtrSimd }` with the matching fused
+CTR binary. AES-CTR processes its counter loop inside Wasm. Selecting `ctrSimd`
+requires SIMD support and throws during setup when unavailable; no fallback is
+initialized.
+GCM can use either the scalar `aes-gcm` module or the standalone SIMD
+`aes-gcm-simd` module. Both use two fixed memory pages for AES state and the
+GHASH table. GCM and CCM decryption use forward AES and never require `inverse`.
 
 For raw 12-byte-nonce ChaCha20, `cipherlet/chacha20-wasm-xor` exports
-`createChaCha20Xor(key, options)`. Supply `{ modules: { chachaSimd } }` to
-require SIMD, or also supply `chacha` as a fallback. Setup selects one kernel;
-a SIMD-only request fails synchronously if the engine cannot use it.
+`createChaCha20Xor(key, options)`. Supply exactly one of
+`{ modules: { chacha } }` or `{ modules: { chachaSimd } }`. The setup initializes
+only the selected kernel, and unsupported SIMD throws synchronously.
 `xor(nonce, input, output, counter?)` provides no authentication. Use the
 regular ChaCha20 entry when you need Poly1305, and destroy the session after use.
 
 For raw 24-byte-nonce XChaCha20, `cipherlet/xchacha20-wasm-xor` exports
-`createXChaCha20Xor(key, options)`. It can use `{ modules: { chachaSimd } }`
-alone; the SIMD kernel derives the HChaCha20 subkey and processes the stream.
-Add `chacha` as a scalar fallback when SIMD is unavailable. Its `xor` method
-provides no authentication; use the regular XChaCha20 entry when you need
-Poly1305, and destroy the session after use.
+`createXChaCha20Xor(key, options)`. It accepts exactly one of
+`{ modules: { chacha } }` or `{ modules: { chachaSimd } }`. The SIMD kernel
+derives the HChaCha20 subkey and processes the stream. Unsupported SIMD throws synchronously.
+Its `xor` method provides no authentication; use the regular XChaCha20 entry
+when you need Poly1305, and destroy the session after use.
 
-Both raw stream entries use one fixed 64 KiB workspace page. For
-ChaCha20-Poly1305 and XChaCha20-Poly1305, supply `chacha` and add `chachaSimd`
-to accelerate the stream. For Salsa20, XSalsa20 and secretbox, the equivalent
-pair is `salsa` and `salsaSimd`. The scalar file alone supports every operation
-in its family. With SIMD enabled it still handles extended-nonce setup or
-Poly1305 as the mode requires.
+The full ChaCha20 and XChaCha20 factories also accept exactly one kernel,
+including for Poly1305. Salsa20, XSalsa20 and secretbox use the scalar `salsa`
+module in this package. Each stream kernel uses one fixed 64 KiB page and
+handles its own short inputs, tails and extended nonces.
 
 ### Caller-owned Wasm instances
 
@@ -222,8 +217,8 @@ Use a dedicated unshared memory with equal initial and maximum page counts:
 two for AES with GCM, one otherwise. Instantiate every kernel in a slot with
 that same `e.m` import. Current kernels re-export the memory, so the factory
 can use it directly; for a kernel that only imports memory, include that
-memory in the instance set. Supply the scalar kernels even when adding SIMD
-instances; omit any accelerator the host cannot instantiate.
+memory in the instance set. For an exact selection, supply only the chosen
+instance. Split AES contexts still require their scalar kernels.
 If an options object contains both `instances` and `modules`, the instance set
 is selected and the module set is ignored.
 

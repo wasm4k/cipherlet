@@ -56,8 +56,11 @@ function initializeChaCha(key, options, capacity, nonceFactory, core) {
     if (n > io.size) input = io.source(input, output, n);
     for (var pos = 0, take; pos < n; pos += take) {
       take = Math.min(io.size, n - pos); io.load(input, pos, take);
-      core.r(256, take, counter + pos / 64);
-      if (authenticate) padded(take);
+      if (authenticate && core.e) core.e(take, counter + pos / 64);
+      else {
+        core.r(256, take, counter + pos / 64);
+        if (authenticate) padded(take);
+      }
       copyOut(output, take, pos);
     }
     return n;
@@ -71,7 +74,7 @@ function initializeChaCha(key, options, capacity, nonceFactory, core) {
   return {
     /** Selected execution backend. @type {string} */
     backend: backend,
-    /** Whether the optional SIMD stream accelerator was selected at setup. @type {boolean} */
+    /** Whether a SIMD Wasm kernel was selected at setup. @type {boolean} */
     simd: useSimd,
     /** Maximum plaintext/stream bytes per operation. @type {number} */
     capacity: capacity,

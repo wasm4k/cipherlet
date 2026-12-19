@@ -8,7 +8,9 @@ export type AESMode = 'ctr' | 'cbc' | 'gcm' | 'ccm' | 'kw' | 'kwp' | 'xts';
 /** Existing split kernels for this mode and direction. */
 export type AESOperationModules<M extends AESMode, D extends 'encrypt' | 'decrypt'> =
   M extends 'gcm' ? Pick<AESModules, 'aes' | 'ctr' | 'ctrSimd'> & { ghash: WasmBinary } :
-  M extends 'ctr' | 'ccm' ? Pick<AESModules, 'aes' | 'ctr' | 'ctrSimd'> :
+  M extends 'ccm' ? Pick<AESModules, 'aes'> &
+    ({ ctr: WasmBinary; ctrSimd?: never } | { ctr?: never; ctrSimd: WasmBinary }) :
+  M extends 'ctr' ? Pick<AESModules, 'aes' | 'ctr' | 'ctrSimd'> :
   M extends 'xts' ? (D extends 'encrypt' ? Pick<AESXTSModules, 'aes' | 'forwardSimd'> :
     Pick<AESXTSModules, 'aes' | 'inverse' | 'inverseSimd'>) :
   D extends 'encrypt' ? Pick<AESModules, 'aes'> :
@@ -17,7 +19,7 @@ export type AESOperationModules<M extends AESMode, D extends 'encrypt' | 'decryp
 
 /** One exact, mode-specific Wasm binary. No other kernel is loaded as a fallback. */
 export interface AESOperationKernel {
-  /** Exact one-file binary matching this mode and direction; CTR may select its SIMD binary. */
+  /** Scalar or SIMD binary for the requested mode and direction. */
   kernel: WasmBinary;
   aes?: never;
   inverse?: never;
@@ -30,7 +32,7 @@ export interface AESOperationKernel {
 
 /** One caller-owned operation instance, with no split fallback instances. */
 export interface AESOperationKernelInstances {
-  /** Exact mode-specific instance; CTR may select its SIMD binary. */
+  /** Scalar or SIMD instance for the requested mode and direction. */
   kernel: WebAssembly.Instance;
   /** Imported fixed memory, when the instance does not re-export it. */
   memory?: WebAssembly.Memory;
@@ -43,16 +45,15 @@ export interface AESOperationKernelInstances {
   forwardSimd?: never;
 }
 
-/** Pass exact module bytes or instances. GCM alone uses two pages. */
+/** Pass exact module bytes or instances. GCM uses two pages; exact CBC decryption and XTS kernels use one. */
 export type AESOperationOptions<M extends AESMode, D extends 'encrypt' | 'decrypt'> = {
-  /** Maximum plaintext bytes per call; defaults to 65536. KW/KWP keep their wrapping limit. */
+  /** Maximum bytes per call; defaults to 65536 bytes with bounded working windows. */
   capacity?: number;
 } & (
   { modules: AESOperationModules<M, D>; instances?: never } |
   { instances: WasmInstances<AESOperationModules<M, D>>; modules?: never } |
-  (M extends 'ccm' | 'xts' ? never :
-    { modules: AESOperationKernel; instances?: never } |
-    { instances: AESOperationKernelInstances; modules?: never })
+  (M extends 'ccm' ? never : { modules: AESOperationKernel; instances?: never }) |
+  (M extends 'ccm' ? never : { instances: AESOperationKernelInstances; modules?: never })
 );
 
 type Encrypt<M extends AESMode> =

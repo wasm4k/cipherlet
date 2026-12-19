@@ -17,10 +17,11 @@ typedef unsigned long long u64;
 #define MASK ((u32 *)9232)
 #define SCRATCH ((u8 *)9248)
 // Page one: tables/keys, mode state, bitplanes, then the in-place payload.
+// The 112-byte gap after the AES bitplanes permits aligned SIMD prefixes.
 // Page two is reserved exclusively for the position-specific GHASH table.
 #define GH ((u64 *)65536)
 #define BK ((u8 *)9792)
-#define DATA ((u8 *)11712)
+#define DATA ((u8 *)11824)
 INLINE u32 rot(u32 x, u32 n) { return (x << n) | (x >> (32 - n)); }
 INLINE u32 xt(u32 x) { return (x << 1) ^ ((x >> 7) * 0x11b); }
 INLINE u32 sub(u32 x) {

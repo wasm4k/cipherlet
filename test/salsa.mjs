@@ -3,17 +3,18 @@ import lib from './library.js';
 import { loadSalsaModules } from '../tools/modules.mjs';
 import { salsaOracle, salsaVectors, checkSalsa } from './salsa-vectors.mjs';
 const modules=loadSalsaModules(process.env.CRYPTO4K_BUILD_DIR),vectors=salsaVectors();
+const scalarModules={salsa:modules.salsa},simdModules=modules.salsaSimd?{salsaSimd:modules.salsaSimd}:null;
 const count=checkSalsa(lib,modules,vectors);
 // Published TweetNaCl secretbox vectors, including an empty and partial message.
 for(const row of [
   ['givKPH4F/eDcIEUZcws1+BIWqcnx35Ul4qkA7Ilxj1c=','crkCCNKADjatFscwlBoDjXw62dhwMNMp','','ebNFUe0iT6F8tkYMy5Cg2Q=='],
   ['hHMQ5Z8jKNzdADMt+jxhYF5437On2tZcokdNX4h5nxI=','qem0uDdL2JT2ObMjonw0UUqOfWTMg7le','1Q==','VJViVugBhKeaOvfSlHkTzUQ=']]) {
   const [key,nonce,input,expected]=row.map(x=>new Uint8Array(Buffer.from(x,'base64')));
-  for(const backend of ['js','wasm']){const c=lib.createXSalsa20(key,{backend,modules});const out=new Uint8Array(expected.length);c.encrypt(nonce,input,out);assert.deepEqual(out,expected);c.destroy();}
+  for(const backend of ['js','wasm']){const selected=backend==='wasm'&&simdModules?simdModules:scalarModules;const c=lib.createXSalsa20(key,{backend,modules:selected});const out=new Uint8Array(expected.length);c.encrypt(nonce,input,out);assert.deepEqual(out,expected);c.destroy();}
 }
 for(const backend of ['js','wasm']) for(const extended of [false,true]) {
   const key=new Uint8Array(32).fill(7),nonce=new Uint8Array(extended?24:8).fill(3),input=new Uint8Array(130433).fill(0x81);
-  const ctx=lib[extended?'createXSalsa20':'createSalsa20'](key,{backend,modules,capacity:130433}),out=new Uint8Array(130433);
+  const ctx=lib[extended?'createXSalsa20':'createSalsa20'](key,{backend,modules:scalarModules,capacity:130433}),out=new Uint8Array(130433);
   for(const [lo,hi] of [[0xffffffff,0],[0xfffffffe,3],[0,0xffffffff]]) {
     ctx.xor(nonce,input,out,lo,hi);assert.deepEqual(out,salsaOracle(key,nonce,input,lo,hi));
   }
@@ -28,14 +29,14 @@ for(const backend of ['js','wasm']) for(const extended of [false,true]) {
 }
 for(const backend of ['js','wasm']) {
   const key=new Uint8Array(32).fill(7),nonce=new Uint8Array(24).fill(1),input=new Uint8Array(65).fill(9),out=new Uint8Array(81),expected=new Uint8Array(81);
-  const c=lib.createXSalsa20(key,{backend,modules,capacity:65});c.encrypt(nonce,input,expected);
+  const c=lib.createXSalsa20(key,{backend,modules:scalarModules,capacity:65});c.encrypt(nonce,input,expected);
   out.set(nonce);c.encrypt(out.subarray(0,24),input,out);assert.deepEqual(out,expected);
   c.destroy();
 }
-const invalid=lib.createXSalsa20(new Uint8Array(32),{backend:'wasm',modules:{...modules,salsaSimd:new Uint8Array([0])}});
-assert.equal(invalid.simd,false);invalid.destroy();
+assert.throws(()=>lib.createXSalsa20(new Uint8Array(32),{backend:'wasm',modules:{salsaSimd:new Uint8Array([0])}}));
+assert.throws(()=>lib.createXSalsa20(new Uint8Array(32),{backend:'wasm',modules:{salsa:modules.salsa,salsaSimd:modules.salsa}}),/exactly one/);
 assert.throws(()=>lib.createSalsa20(new Uint8Array(16)),/key/);
 assert.throws(()=>lib.createSalsa20(new Uint8Array(32),{backend:'wasm'}),/modules/);
-assert.throws(()=>lib.createSalsa20(new Uint8Array(32),{modules:{...modules,salsaSimd:new Uint8Array(4097)}}),/size/);
+assert.throws(()=>lib.createSalsa20(new Uint8Array(32),{modules:{salsaSimd:new Uint8Array(4097)}}),/size/);
 for(const capacity of [15,-1,NaN,Infinity,0x80000000])assert.throws(()=>lib.createSalsa20(new Uint8Array(32),{capacity}),/capacity/);
 console.log(`Salsa20/XSalsa20/secretbox: ${count} API checks, published vectors and 64-bit counter boundaries passed`);

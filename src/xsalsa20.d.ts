@@ -1,5 +1,5 @@
 import { Salsa20Options } from './salsa20.js';
-export { Salsa20Modules, Salsa20Options } from './salsa20.js';
+export { Salsa20Instances, Salsa20Modules, Salsa20Options } from './salsa20.js';
 
 /**
  * XSalsa20 with 24-byte nonces and NaCl/libsodium secretbox compatibility.
@@ -10,7 +10,7 @@ export { Salsa20Modules, Salsa20Options } from './salsa20.js';
 export interface XSalsa20 {
   /** Selected execution backend. */
   readonly backend: 'wasm' | 'js';
-  /** Whether the optional Salsa SIMD stream accelerator was selected. False for JS. */
+  /** Whether the exact Salsa SIMD kernel was selected. False for JS and scalar Wasm. */
   readonly simd: boolean;
   /** Maximum plaintext/stream bytes per call. */
   readonly capacity: number;

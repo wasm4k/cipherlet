@@ -68,9 +68,35 @@ static void vector_run(u32 p,u32 n,u32 nr,u32 low) {
 // Requires a counter aligned to eight, whole batches, no low-word wrap.
 EXPORT("b") __attribute__((noinline)) void vector_run(u32 p,u32 n,u32 nr,u32 low) {
   v128_t shiftMask=wasm_i8x16_const(0,5,10,15,4,9,14,3,8,13,2,7,12,1,6,11);
+#ifndef CRYPTO4K_GCM
+  u32 lane=low&7, mask0=__builtin_rotateright32(0xaaaaaaaau,lane)&255;
+  u32 mask1=__builtin_rotateright32(0xccccccccu,lane)&255;
+  u32 mask2=__builtin_rotateright32(0xf0f0f0f0u,lane)&255;
+#endif
   v128_t counter=wasm_v128_load(IV);
   for(u32 pos=0;pos<n;pos+=128,low+=8) {
     counter=wasm_i32x4_replace_lane(counter,3,__builtin_bswap32(low));
+#ifdef CRYPTO4K_GCM_FUSED
+    v128_t zero = wasm_i32x4_splat(0);
+    v128_t q0=wasm_i8x16_eq(wasm_v128_and(counter,wasm_i8x16_splat(1)),wasm_i8x16_splat(1));
+    v128_t q1=wasm_i8x16_eq(wasm_v128_and(counter,wasm_i8x16_splat(2)),wasm_i8x16_splat(2));
+    v128_t q2=wasm_i8x16_lt(wasm_i32x4_shl(counter,5),zero);
+    v128_t q3=wasm_i8x16_lt(wasm_i32x4_shl(counter,4),zero);
+    v128_t q4=wasm_i8x16_lt(wasm_i32x4_shl(counter,3),zero);
+    v128_t q5=wasm_i8x16_lt(wasm_i32x4_shl(counter,2),zero);
+    v128_t q6=wasm_i8x16_lt(wasm_i32x4_shl(counter,1),zero);
+    v128_t q7=wasm_i8x16_lt(counter,zero);
+#elif defined(CRYPTO4K_GCM)
+    v128_t zero = wasm_i32x4_splat(0);
+    v128_t q0=wasm_i8x16_lt(wasm_i32x4_shl(counter,7),zero);
+    v128_t q1=wasm_i8x16_lt(wasm_i32x4_shl(counter,6),zero);
+    v128_t q2=wasm_i8x16_lt(wasm_i32x4_shl(counter,5),zero);
+    v128_t q3=wasm_i8x16_lt(wasm_i32x4_shl(counter,4),zero);
+    v128_t q4=wasm_i8x16_lt(wasm_i32x4_shl(counter,3),zero);
+    v128_t q5=wasm_i8x16_lt(wasm_i32x4_shl(counter,2),zero);
+    v128_t q6=wasm_i8x16_lt(wasm_i32x4_shl(counter,1),zero);
+    v128_t q7=wasm_i8x16_lt(counter,zero);
+#else
     v128_t q0=wasm_i8x16_eq(wasm_v128_and(counter,wasm_i8x16_splat(1)),wasm_i8x16_splat(1));
     v128_t q1=wasm_i8x16_eq(wasm_v128_and(counter,wasm_i8x16_splat(2)),wasm_i8x16_splat(2));
     v128_t q2=wasm_i8x16_eq(wasm_v128_and(counter,wasm_i8x16_splat(4)),wasm_i8x16_splat(4));
@@ -79,10 +105,17 @@ EXPORT("b") __attribute__((noinline)) void vector_run(u32 p,u32 n,u32 nr,u32 low
     v128_t q5=wasm_i8x16_eq(wasm_v128_and(counter,wasm_i8x16_splat(32)),wasm_i8x16_splat(32));
     v128_t q6=wasm_i8x16_eq(wasm_v128_and(counter,wasm_i8x16_splat(64)),wasm_i8x16_splat(64));
     v128_t q7=wasm_i8x16_eq(wasm_v128_and(counter,wasm_i8x16_splat(-128)),wasm_i8x16_splat(-128));
+#endif
     // The low three counter bits enumerate lanes 0..7 as 0xaa/0xcc/0xf0.
+#ifdef CRYPTO4K_GCM
     q0=wasm_i8x16_replace_lane(q0,15,-86);
     q1=wasm_i8x16_replace_lane(q1,15,-52);
     q2=wasm_i8x16_replace_lane(q2,15,-16);
+#else
+    q0=wasm_i8x16_replace_lane(q0,15,mask0);
+    q1=wasm_i8x16_replace_lane(q1,15,mask1);
+    q2=wasm_i8x16_replace_lane(q2,15,mask2);
+#endif
 #endif
     q0=XOR(q0,wasm_v128_load(BK+0));
     q1=XOR(q1,wasm_v128_load(BK+16));
@@ -344,6 +377,7 @@ EXPORT("b") __attribute__((noinline)) void vector_run(u32 p,u32 n,u32 nr,u32 low
   u32 z = ROUND(c, d, a, b) ^ EK[(r) + 2], w = ROUND(d, a, b, c) ^ EK[(r) + 3]; \
   a = x; b = y; c = z; d = w; \
 } while(0)
+#ifndef CRYPTO4K_GCM
 static void scalar_edge(u32 p, u32 n, u32 nr, u32 low) {
   __builtin_assume(nr == 10 || nr == 12 || nr == 14);
   u32 c0 = IV[0], c1 = IV[1], c2 = IV[2];
@@ -367,8 +401,7 @@ static void scalar_edge(u32 p, u32 n, u32 nr, u32 low) {
     u32 v = first ^ WORD(__builtin_bswap32(low) ^ EK[3], 22, 3584);
     u32 a = t0 ^ WORD(v << 2, 0, 512), b = t1 ^ WORD(v, 22, 3584);
     u32 c = t2 ^ WORD(v, 14, 2560), d = t3 ^ WORD(v, 6, 1536);
-    STEP(12);
-    for (u32 r = 16; r < 4 * nr; r += 4) STEP(r);
+    for (u32 r = 12; r < 4 * nr; r += 4) STEP(r);
     u32 x = LAST(a, b, c, d) ^ EK[4 * nr];
     u32 y = LAST(b, c, d, a) ^ EK[4 * nr + 1];
     u32 z = LAST(c, d, a, b) ^ EK[4 * nr + 2];
@@ -380,12 +413,16 @@ static void scalar_edge(u32 p, u32 n, u32 nr, u32 low) {
     save(q + 12, load(q + 12) ^ w);
   }
 }
-EXPORT("r") void run(u32 p, u32 n, u32 nr) {
+EXPORT("r") void run(u32 p, u32 n, u32 nr, u32 singleChunk) {
   u32 low = __builtin_bswap32(IV[3]);
-  if (n < 128) {
-    if (n) scalar_edge(p, n, nr, low);
+  if (!n) return;
+  u32 lane = low & 7;
+  if (singleChunk && p == (u32)DATA && n < 128 && n <= (8 - lane) * 16) {
+    vector_run(p, 128, nr, low);
     return;
   }
+  // An edge reuses the upper counter bytes. Split even a short input if
+  // it crosses a byte carry; each aligned batch stays within one byte.
   u32 first = ((8 - (low & 7)) & 7) * 16;
   if (first > n) first = n;
   if (first) scalar_edge(p, first, nr, low);
@@ -397,3 +434,5 @@ EXPORT("r") void run(u32 p, u32 n, u32 nr) {
   }
   if (remain > body) scalar_edge(p + first + body, remain - body, nr, low);
 }
+
+#endif

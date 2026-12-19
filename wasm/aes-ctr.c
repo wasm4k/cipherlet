@@ -1,5 +1,6 @@
 #include "layout.h"
 
+#ifndef CRYPTO4K_CCM
 // The data segment begins at address zero. No linker-reserved prefix or C stack.
 static const u8 box[256] = {
   0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
@@ -41,8 +42,7 @@ EXPORT("k") void key(u32 nk) {
     EK[i] = EK[i - nk] ^ t;
   }
 }
-
-#include "layout.h"
+#endif
 
 #define WORD(x,shift,base) (*(u32 *)(base + (((x) >> (shift)) & 1020)))
 #define ROUND(a,b,c,d) (WORD((a)<<2,0,512) ^ WORD(b,6,1536) ^ WORD(c,14,2560) ^ WORD(d,22,3584))
@@ -58,7 +58,11 @@ INLINE u32 mask(u32 bits, u32 start) {
 
 // Only the low counter word changes on the common path. Higher words remain
 // in AES byte order, avoiding repeated whole-counter byte swaps.
+#ifdef CRYPTO4K_CCM
+static void run(u32 p, u32 n, u32 nr, u32 bits) {
+#else
 EXPORT("r") void run(u32 p, u32 n, u32 nr, u32 bits) {
+#endif
   __builtin_assume(nr == 10 || nr == 12 || nr == 14);
   u32 c0 = IV[0], c1 = IV[1], c2 = IV[2], low = __builtin_bswap32(IV[3]);
   u32 m0 = mask(bits,0), m1 = mask(bits,32), m2 = mask(bits,64), m3 = mask(bits,96);

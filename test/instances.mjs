@@ -23,6 +23,8 @@ function kernels(mem, names) {
   return result;
 }
 const simdBuild = 'ctr-simd' in JSON.parse(readFileSync(join(dir, 'sizes.json')));
+const chachaSimdBuild = 'chacha-simd' in JSON.parse(readFileSync(join(dir, 'sizes.json')));
+const salsaSimdBuild = 'salsa-simd' in JSON.parse(readFileSync(join(dir, 'sizes.json')));
 const input = Uint8Array.from({ length: 4113 }, (_, i) => 31 * i);
 const aad = new Uint8Array([1, 3, 5]);
 const plainKey = new Uint8Array(32).fill(7);
@@ -33,11 +35,13 @@ function native(name, key, iv, authenticated) {
 }
 
 for (const accelerated of simdBuild ? [false, true] : [false]) {
+  const chachaKernel = accelerated && chachaSimdBuild ? 'chachaSimd' : 'chacha';
+  const salsaKernel = accelerated && salsaSimdBuild ? 'salsaSimd' : 'salsa';
   for (const [family, primary, required, optional, pages] of [
     ['aes', 'aes', ['aes', 'inverse', 'ctr', 'ghash'], ['ctrSimd', 'inverseSimd'], 2],
     ['xts', 'aes', ['aes', 'inverse'], ['inverseSimd', 'forwardSimd'], 1],
-    ['chacha', 'chacha', ['chacha'], ['chachaSimd'], 1],
-    ['salsa', 'salsa', ['salsa'], ['salsaSimd'], 1]
+    ['chacha', chachaKernel, [chachaKernel], [], 1],
+    ['salsa', salsaKernel, [salsaKernel], [], 1]
   ]) {
     const mem = memory(pages), bytes = new Uint8Array(mem.buffer);
     const instances = kernels(mem, required.concat(accelerated ? optional : []));
@@ -51,7 +55,8 @@ for (const accelerated of simdBuild ? [false, true] : [false]) {
         family === 'chacha' ? (extended ? 'createXChaCha20' : 'createChaCha20') : (extended ? 'createXSalsa20' : 'createSalsa20');
       bytes.fill(0xa9);
       const ctx = lib[name](key, options);
-      assert.equal(ctx.simd, optional.some(n => n in instances));
+      assert.equal(ctx.simd, family === 'salsa' ? primary === 'salsaSimd' :
+        family === 'chacha' ? primary === 'chachaSimd' : optional.some(n => n in instances));
       const iv = new Uint8Array(extended && (family === 'chacha' || family === 'salsa') ? 24 :
         family === 'xts' ? 16 : family === 'salsa' ? 8 : 12).fill(pass + 3);
       let expected, sealed, opened;
@@ -89,6 +94,20 @@ for (const accelerated of simdBuild ? [false, true] : [false]) {
       assert.throws(() => sealed(packet), /destroyed/);
     }
   }
+}
+
+if (salsaSimdBuild) {
+  const mem = memory(1), bytes = new Uint8Array(mem.buffer), instances = kernels(mem, ['salsaSimd']);
+  const context = lib.createXSalsa20(plainKey, { backend: 'wasm', instances });
+  assert.equal(context.simd, true);
+  assert.deepEqual(Object.keys(instances), ['salsaSimd']);
+  const nonce = new Uint8Array(24).fill(5), packet = new Uint8Array(input.length + 16), plain = new Uint8Array(input.length);
+  assert.equal(context.encrypt(nonce, input, packet), packet.length);
+  assert.deepEqual(packet, secretboxOracle(plainKey, nonce, input));
+  assert.equal(context.decrypt(nonce, packet, plain), plain.length);
+  assert.deepEqual(plain, input);
+  context.destroy();
+  assert(bytes.every(value => value === 0));
 }
 
 // Setup failures after memory is touched still erase the workspace.

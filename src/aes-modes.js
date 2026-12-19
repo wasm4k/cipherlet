@@ -94,7 +94,9 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear,
     var l = 15 - nonce.length, a = aad ? aad.length : 0;
     if (l < 2 || l > 8) throw new Error('CCM nonce length');
     if (l < 4 && n >= Math.pow(256, l)) throw new Error('CCM message length');
-    counter(nonce); move(MASK, IV, 16); enc(MASK);
+    counter(nonce);
+    if (core.ccmPayload) { move(COUNTER, IV, 16); b[COUNTER + 15] = 1; }
+    move(MASK, IV, 16); enc(MASK);
     move(S, IV, 16); b[S] |= (a ? 64 : 0) | ((t - 2) << 2); putBE(S + 16 - l, l, n); enc(S); move(IV, S, 16);
     if (a) {
       clear(S, 16);
@@ -118,6 +120,16 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear,
   function finish() {
     for (var i = 0; i < 16; i++) b[HS + i] = b[IV + i] ^ b[MASK + i];
   }
+  function payload(input, output, n, decrypt) {
+    if (n > io.size) input = io.source(input, output, n);
+    for (var pos = 0, take; pos < n; pos += take) {
+      take = Math.min(io.size, n - pos);
+      io.load(input, pos, take);
+      core.ccmPayload(take, nr, pos / 16, decrypt);
+      copyOut(output, take, pos);
+    }
+    finish();
+  }
   /**
    * Encrypt AES-CCM and append its authentication tag.
    * @param {Uint8Array} nonce Unique 7..13-byte nonce; length limits the message size.
@@ -130,12 +142,15 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear,
   context.ccmEncrypt = function (nonce, input, output, aad, tagLength) {
     var n = input.length, t = tagBytes(tagLength), i, pos, take;
     ready(n, output, n + t); start(nonce, n, aad, t);
-    for (pos = 0; pos < n; pos += take) {
-      take = Math.min(io.size, n - pos); io.load(input, pos, take); mac(take);
+    if (core.ccmPayload) payload(input, output, n, 0);
+    else {
+      for (pos = 0; pos < n; pos += take) {
+        take = Math.min(io.size, n - pos); io.load(input, pos, take); mac(take);
+      }
+      finish(); counter(nonce); b[IV + 15] = 1;
+      if (n <= io.size) { core.r(DATA, n, nr, 1, (15 - nonce.length) * 8); copyOut(output, n); }
+      else crypt(input, output, n, (15 - nonce.length) * 8);
     }
-    finish(); counter(nonce); b[IV + 15] = 1;
-    if (n <= io.size) { core.r(DATA, n, nr, 1, (15 - nonce.length) * 8); copyOut(output, n); }
-    else crypt(input, output, n, (15 - nonce.length) * 8);
     for (i = 0; i < t; i++) output[n + i] = b[HS + i];
     return n + t;
   };
@@ -154,16 +169,20 @@ module.exports = function (context, b, w, core, DATA, nr, ready, copyOut, clear,
     var t = tagBytes(tagLength), n = input.length - t, i, bad = 0, pos, take, bits = (15 - nonce.length) * 8;
     ready(Math.max(0, n), output, Math.max(0, n));
     if (n < 0) throw new Error('CCM authentication failed');
-    start(nonce, n, aad, t); move(MAC, IV, 16); counter(nonce); b[IV + 15] = 1; move(COUNTER, IV, 16);
+    start(nonce, n, aad, t);
     // Save the tag before overlapping output or the source memmove can overwrite it.
     for (i = 0; i < t; i++) b[TAG + i] = input[n + i];
-    if (n > io.size) input = io.source(input, output, n);
-    for (pos = 0; pos < n; pos += take) {
-      take = Math.min(io.size, n - pos); io.load(input, pos, take); counterAt(pos / 16, bits);
-      core.r(DATA, take, nr, 1, bits); move(IV, MAC, 16); mac(take); move(MAC, IV, 16);
-      copyOut(output, take, pos);
+    if (core.ccmPayload) payload(input, output, n, 1);
+    else {
+      move(MAC, IV, 16); counter(nonce); b[IV + 15] = 1; move(COUNTER, IV, 16);
+      if (n > io.size) input = io.source(input, output, n);
+      for (pos = 0; pos < n; pos += take) {
+        take = Math.min(io.size, n - pos); io.load(input, pos, take); counterAt(pos / 16, bits);
+        core.r(DATA, take, nr, 1, bits); move(IV, MAC, 16); mac(take); move(MAC, IV, 16);
+        copyOut(output, take, pos);
+      }
+      move(IV, MAC, 16); finish();
     }
-    move(IV, MAC, 16); finish();
     for (i = 0; i < t; i++) bad |= b[TAG + i] ^ b[HS + i];
     if (bad) { clear(DATA, Math.min(n, io.size)); throw new Error('CCM authentication failed'); }
     return n;

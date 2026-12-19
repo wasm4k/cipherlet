@@ -1,9 +1,9 @@
 import { XChaCha20 } from './xchacha20.js';
 import { WasmBinary, WasmInstances } from './prepare.js';
 
-/** Supply at least one kernel. When both are supplied, setup selects exactly one. */
+/** Supply exactly one kernel. Unsupported SIMD throws during synchronous setup. */
 export type XChaChaXorModules =
-  { chachaSimd: WasmBinary; chacha?: WasmBinary } | { chacha: WasmBinary; chachaSimd?: WasmBinary };
+  { chachaSimd: WasmBinary; chacha?: never } | { chacha: WasmBinary; chachaSimd?: never };
 /** Import the scalar or SIMD implementation explicitly; a SIMD-only request requires a supported engine. */
 export type XChaChaXorOptions = {
   /** Maximum plaintext bytes per call; defaults to 65536. The workspace is one fixed page. */

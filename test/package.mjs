@@ -131,7 +131,8 @@ assert.throws(() => require('cipherlet/browser/cipherlet.js'), { code: 'ERR_PACK
 assert.equal(require('cipherlet/package.json').version, metadata.version);
 
 const moduleNames = ['aes', 'inverse', 'ctr', 'ghash', 'aes-ctr', 'aes-gcm', 'aes-inverse', 'chacha', 'salsa',
-  'ctr-simd', 'aes-ctr-simd', 'forward-simd', 'inverse-simd', 'chacha-simd', 'salsa-simd'];
+  'aes-xts-forward', 'aes-xts-decrypt',
+  'ctr-simd', 'aes-ctr-simd', 'aes-gcm-simd', 'forward-simd', 'inverse-simd', 'chacha-simd'];
 const importProbe = "import { createRequire } from 'node:module';\n" +
   "const require = createRequire(import.meta.url);\n" +
   "Object.defineProperty(globalThis, 'WebAssembly', { get() { throw new Error('Wasm accessed during import'); } });\n" +
@@ -200,7 +201,7 @@ const crossPrepared = esm.prepareModules(prepared);
 assert.equal(crossPrepared.chacha, prepared.chacha, 'Prepared handles cross module formats');
 const crossKey = new Uint8Array(32), crossNonce = new Uint8Array(12), crossInput = new Uint8Array(33);
 const crossOutput = new Uint8Array(49), crossContext = cjsAPI.createChaCha20(crossKey, {
-  backend: cjsAPI.chachaWasm, modules: crossPrepared
+  backend: cjsAPI.chachaWasm, modules: { chacha: crossPrepared.chacha }
 });
 const crossLength = crossContext.encrypt(crossNonce, crossInput, crossOutput);
 const crossCipher = createCipheriv('chacha20-poly1305', crossKey, crossNonce, { authTagLength: 16 });
@@ -242,6 +243,45 @@ function checkAES(library, modules, rows, selected = ['js', 'wasm']) {
 // Use the same installed-package checks in Node (both formats) and the browser.
 function checkScoped(api, bytes, vectors) {
   let checks = 0;
+  for (const row of vectors.aesModes.filter(v => v.mode === 'ccm' && v.input.length === 17 &&
+    v.nonce.length === 12 && v.tagLength === 128)) {
+    const key = Uint8Array.from(row.key), nonce = Uint8Array.from(row.nonce);
+    const input = Uint8Array.from(row.input), aad = Uint8Array.from(row.aad);
+    const expected = Uint8Array.from(row.cipher), output = new Uint8Array(expected.length);
+    const cipher = api.createAESCipher('ccm', key, { modules: { aes: bytes.aes, ctr: bytes.aesCtr } });
+    if (cipher.encrypt(nonce, input, output, aad, row.tagLength) !== expected.length ||
+      !output.every((value, index) => value === expected[index])) throw new Error('AES plus CTR CCM ciphertext');
+    cipher.destroy();
+    const decipher = api.createAESDecipher('ccm', key, { modules: { aes: bytes.aes, ctr: bytes.aesCtr } });
+    const plain = new Uint8Array(input.length);
+    if (decipher.decrypt(nonce, expected, plain, aad, row.tagLength) !== input.length ||
+      !plain.every((value, index) => value === input[index])) throw new Error('AES plus CTR CCM plaintext');
+    decipher.destroy();
+    checks += 2;
+  }
+  for (const row of vectors.aesModes.filter(v => v.mode === 'xts' && v.input.length === 17)) {
+    for (const variant of [
+      { direction: 'encrypt', field: 'aesXtsForward', simd: false },
+      { direction: 'decrypt', field: 'aesXtsDecrypt', simd: false },
+      { direction: 'encrypt', field: 'aesXtsForwardSimd', simd: true },
+      { direction: 'decrypt', field: 'aesXtsDecryptSimd', simd: true }
+    ]) {
+      if (!bytes[variant.field] || variant.simd && !WebAssembly.validate(bytes[variant.field])) continue;
+      const encrypting = variant.direction === 'encrypt';
+      const input = Uint8Array.from(encrypting ? row.input : row.cipher);
+      const expected = Uint8Array.from(encrypting ? row.cipher : row.input);
+      const open = encrypting ? api.createAESCipher : api.createAESDecipher;
+      const context = open('xts', Uint8Array.from(row.key), {
+        modules: { kernel: bytes[variant.field] }, capacity: 65536
+      });
+      const output = new Uint8Array(input.length);
+      if (context.simd !== variant.simd || context[variant.direction](
+        Uint8Array.from(row.nonce), input, output) !== expected.length ||
+        !output.every((value, index) => value === expected[index]))
+        throw new Error('Standalone XTS ' + variant.field);
+      context.destroy(); checks++;
+    }
+  }
   for (const row of vectors.aes) {
     const mode = row.mode, key = Uint8Array.from(row.key), iv = Uint8Array.from(row.iv);
     const input = Uint8Array.from(row.input), output = new Uint8Array(row.expected.length);
@@ -283,6 +323,24 @@ function checkScoped(api, bytes, vectors) {
       checks += 2;
     }
     checks += 4;
+  }
+  for (const row of vectors.aes.filter(v => v.mode === 'gcm')) {
+    const key = Uint8Array.from(row.key), iv = Uint8Array.from(row.iv);
+    const input = Uint8Array.from(row.input), expected = Uint8Array.from(row.expected);
+    const output = new Uint8Array(expected.length);
+    const cipher = api.createAESCipher('gcm', key, { modules: { kernel: bytes.aesGcmSimd } });
+    if (cipher.simd !== true || cipher.encrypt(iv, input, output) !== expected.length ||
+      !output.every((value, index) => value === expected[index])) throw new Error('Single-module SIMD GCM ciphertext');
+    cipher.destroy();
+    const decipher = api.createAESDecipher('gcm', key, { modules: { kernel: bytes.aesGcmSimd } });
+    const plain = new Uint8Array(input.length);
+    if (decipher.simd !== true || decipher.decrypt(iv, expected, plain) !== input.length ||
+      !plain.every((value, index) => value === input[index])) throw new Error('Single-module SIMD GCM plaintext');
+    const tampered = Uint8Array.from(expected); tampered[tampered.length - 1] ^= 1;
+    plain.fill(73);
+    if (decipher.decrypt(iv, tampered, plain) !== -1 || !plain.every(value => value === 73))
+      throw new Error('Single-module SIMD GCM authentication');
+    decipher.destroy(); checks += 2;
   }
   for (const row of vectors.chacha.filter(v => v.xor)) {
     for (const field of ['chacha', 'chachaSimd']) {

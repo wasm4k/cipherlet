@@ -1,20 +1,21 @@
-import { WasmBinary, WasmInstances } from './prepare.js';
+import { WasmBinary } from './prepare.js';
 
 /** Backend from the matching JavaScript or Wasm entry; its callable ABI is private. */
 export interface Salsa20Backend {
   readonly __salsa20Backend: true;
 }
 
-/** Freestanding Salsa20/XSalsa20 and Poly1305 module, at most 4096 bytes. */
-export interface Salsa20Modules {
-  /** Caller-loaded salsa.wasm; no imports except fixed memory. */
-  salsa: WasmBinary;
-  /**
-   * Optional four-block salsa-simd.wasm accelerator, at most 4096 bytes. Scalar salsa remains required.
-   * Validated once at setup; unsupported or invalid bytes select scalar. Stream chunks below 256 bytes and tails use scalar.
-   */
-  salsaSimd?: WasmBinary;
-}
+/** Freestanding Salsa20/XSalsa20 and Poly1305 kernel, at most 4096 bytes. */
+export type Salsa20Modules =
+  /** Caller-loaded scalar salsa.wasm; selected alone. */
+  { salsa: WasmBinary; salsaSimd?: never } |
+  /** Caller-supplied complete SIMD kernel; selected alone. Setup throws if the browser cannot use it. */
+  { salsaSimd: WasmBinary; salsa?: never };
+
+/** Caller-owned instance for exactly one complete Salsa kernel on a fixed page. */
+export type Salsa20Instances =
+  { salsa: WebAssembly.Instance; salsaSimd?: never; memory?: WebAssembly.Memory } |
+  { salsaSimd: WebAssembly.Instance; salsa?: never; memory?: WebAssembly.Memory };
 /** Options read only during explicit synchronous Salsa setup. */
 export interface Salsa20Options {
   /** Explicitly imported JavaScript or Wasm backend. No backend is loaded implicitly. */
@@ -23,8 +24,8 @@ export interface Salsa20Options {
   capacity?: number;
   /** Caller-loaded module bytes. */
   modules?: Salsa20Modules;
-  /** Exact caller-owned Wasm instances on one page. Memory ownership is the caller's responsibility. */
-  instances?: WasmInstances<Salsa20Modules>;
+  /** Exact caller-owned scalar or SIMD Wasm instance on one page; memory ownership is the caller's responsibility. */
+  instances?: Salsa20Instances;
 }
 /**
  * Salsa20/20 with a 32-byte key and 8-byte nonces. Calls are synchronous and allocate no data buffers.
@@ -35,7 +36,7 @@ export interface Salsa20Options {
 export interface Salsa20 {
   /** Selected execution backend. */
   readonly backend: 'wasm' | 'js';
-  /** Whether the optional Salsa SIMD stream accelerator was selected. False for JS. */
+  /** Whether the exact Salsa SIMD kernel was selected. False for JS and scalar Wasm. */
   readonly simd: boolean;
   /** Maximum stream bytes per call. */
   readonly capacity: number;

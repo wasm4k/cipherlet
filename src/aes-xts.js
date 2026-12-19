@@ -20,11 +20,12 @@ exports.createAESXTS = function (key, options) {
 };
 
 function initializeXTS(key, options, capacity, xts, core) {
+  if (core.xtsKernel) return initializeXTSKernel(key, capacity, core);
   var half = key.length / 2, b = core.bytes, w = core.words;
   var buffer = b.buffer;
   var backend = core.backend, inverseSimd = core.inverseSimd, forwardSimd = core.forwardSimd, dead = false;
   var useSimd = core.simd;
-  var DATA = 11712, IV = 9184, T = 9200, INITIAL = 9232, S = 9248, nr = half / 4 + 6;
+  var DATA = 11824, IV = 9184, T = 9200, INITIAL = 9232, S = 9248, nr = half / 4 + 6;
   var io = require('./buffer.js')(b, w, capacity, DATA, 53248);
   var tweakKey = new Uint8Array(buffer, 9280, 240), dataKey = new Uint8Array(buffer, 9520, 240);
   var expanded = new Uint8Array(buffer, 8704, 240);
@@ -145,4 +146,38 @@ function initializeXTS(key, options, capacity, xts, core) {
       dead = true;
     }
   };
+}
+
+function initializeXTSKernel(key, capacity, core) {
+  var b = core.bytes, rounds = key.length / 8 + 6, dead = false;
+  var io = require('./buffer.js')(b, core.words, capacity, 11824, 53248);
+  core.xtsSetup(key);
+
+  function run(tweak, input, output) {
+    var n = input.length, pos, take;
+    if (dead) throw new Error('destroyed');
+    if (n < 16 || n > capacity || output.length < n) throw new Error('XTS length');
+    if (tweak.length !== 16) throw new Error('XTS tweak length');
+    b.set(tweak, 9200);
+    if (n > io.size) input = io.source(input, output, n);
+    for (pos = 0; pos < n; pos += take) {
+      take = Math.min(n - pos, io.size);
+      // Keep the final complete block with its ciphertext-stealing partner.
+      if (n - pos > take && n - pos - take < 16) take -= 16;
+      io.load(input, pos, take);
+      core.xtsKernel(take, rounds, pos === 0 ? 1 : 0);
+      io.copy(output, take, pos);
+    }
+    return n;
+  }
+
+  function destroy() {
+    if (typeof b.fill === 'function') b.fill(0);
+    else for (var i = 0; i < b.length; i++) b[i] = 0;
+    dead = true;
+  }
+
+  var context = { backend: 'wasm', simd: core.simd, capacity: capacity, destroy: destroy };
+  context[core.xtsEncrypt ? 'encrypt' : 'decrypt'] = run;
+  return context;
 }

@@ -55,24 +55,28 @@ function initializeSalsa(key, options, capacity, nonceFactory, core) {
       // Secretbox reserves the first 32 stream bytes for the Poly1305 key.
       // Finish the first window at a block boundary before advancing the counter.
       take = Math.min(n, n > io.size ? io.size - 32 : io.size);
-      load(input, from, take); clear(256, 32); stream(256, take + 32, 0, 0);
-      if (authenticate) {
-        if (backend === 'wasm') {
-          core.c();
-        } else {
+      load(input, from, take); clear(256, 32);
+      if (authenticate && core.e) core.e(take, 0);
+      else {
+        stream(256, take + 32, 0, 0);
+        if (authenticate && backend === 'wasm') core.c();
+        else if (authenticate) {
           for (i = 0; i < 32; i++) b[64 + i] = b[256 + i];
           core.k();
         }
+        if (!authenticate || backend !== 'wasm') clear(256, 32);
+        if (authenticate) auth(take);
       }
-      if (!authenticate || backend !== 'wasm') clear(256, 32);
-      if (authenticate) auth(take);
       io.copy(output, take, to); pos = take;
     }
     for (; pos < n; pos += take) {
       take = Math.min(io.size, n - pos); load(input, from + pos, take);
       nextLow = low + (pos + (secret ? 32 : 0)) / 64;
-      stream(288, take, nextLow >>> 0, (high + Math.floor(nextLow / 4294967296)) >>> 0);
-      if (authenticate) auth(take);
+      if (authenticate && core.e) core.e(take, nextLow);
+      else {
+        stream(288, take, nextLow >>> 0, (high + Math.floor(nextLow / 4294967296)) >>> 0);
+        if (authenticate) auth(take);
+      }
       io.copy(output, take, to + pos);
     }
     return n;
@@ -98,7 +102,13 @@ function initializeSalsa(key, options, capacity, nonceFactory, core) {
       ready(n, output, n);
       if (low !== (low >>> 0) || high !== (high >>> 0) ||
           (high === 4294967295 && low + Math.ceil(n / 64) > 4294967296)) throw new Error('counter');
-      prepareNonce(iv); return crypt(input, output, n, low, high, 0, 0, false, false);
+      prepareNonce(iv);
+      if (n <= io.size) {
+        b.set(input, 288);
+        stream(288, n, low, high);
+        return io.copy(output, n);
+      }
+      return crypt(input, output, n, low, high, 0, 0, false, false);
     },
     /** Erase all fixed storage and permanently disable operations. Safe to repeat. @returns {void} */
     destroy: function () {

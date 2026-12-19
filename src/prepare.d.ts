@@ -16,14 +16,17 @@ export type WasmBinary = Uint8Array | PreparedWasmModule;
  * Supplying instances selects them even when a modules field is also present.
  * Use kernels from the matching release; an Instance does not expose its source bytes.
  */
-export type WasmInstances<T> = { readonly [K in keyof T]: WebAssembly.Instance } & {
+export type WasmInstances<T> = {
+  readonly [K in keyof T]: T[K] extends undefined ? never : WebAssembly.Instance
+} & {
   /** Optional for kernels that export their imported memory; otherwise required. */
   readonly memory?: WebAssembly.Memory;
 };
 
 /** Preserve module names and optional entries while replacing bytes with compiled code. */
 export type PreparedModules<T> = {
-  readonly [K in keyof T]: T[K] extends WasmBinary ? PreparedWasmModule : PreparedWasmModule | undefined;
+  readonly [K in keyof T]: T[K] extends undefined ? never :
+    T[K] extends WasmBinary ? PreparedWasmModule : PreparedWasmModule | undefined;
 };
 
 /**

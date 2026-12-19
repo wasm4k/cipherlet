@@ -110,7 +110,16 @@ export function measureRuns(runs, options) {
   runs = runs.filter(r => selected.has(r.name));
   const byName = Object.fromEntries(runs.map(r => [r.name, r]));
   const timings = Object.fromEntries(runs.map(r => [r.name, []]));
-  for (const run of options.reverse ? runs.slice().reverse() : runs) timeSync(run.fn, warmup);
+  // Warm both implementations in alternating slices. Warming one backend
+  // completely before the other can specialize shared JS call sites for the
+  // second backend and bias the later paired measurements.
+  const initialWarmupOrder = options.reverse ? runs.slice().reverse() : runs.slice();
+  const warmupSlices = Math.max(1, Math.ceil(warmup / 20));
+  const warmupSlice = warmup / warmupSlices;
+  for (let slice = 0; slice < warmupSlices; slice++) {
+    const order = slice % 2 === 0 ? initialWarmupOrder : initialWarmupOrder.slice().reverse();
+    for (const run of order) timeSync(run.fn, warmupSlice);
+  }
   for (let sample = 0; sample < samples; sample++) {
     for (let j = 0; j < comparisons.length; j++) {
       const c = comparisons[(sample + j) % comparisons.length];

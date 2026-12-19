@@ -13,14 +13,15 @@ if (!['--check', '--reset'].includes(command) || process.argv.length > 4)
 
 // A docs-only commit or a CRLF checkout does not change a measurement. A
 // change to the code timed, its build, the adapters or the statistic does.
-const inputs = runtimeSources(root).concat([
+// Instance construction and failure cleanup are outside timed cipher calls.
+const inputs = runtimeSources(root).filter(name => name !== 'src/wasm-instances.js').concat([
   'tools/build.py', 'tools/modules.mjs', 'tools/bundle.mjs', 'tools/browser.mjs',
   'tools/runtime-bundle.mjs', 'tools/runtime-esm.mjs', 'tools/ci/setup.mjs',
   'tools/ci/package.json', 'tools/ci/package-lock.json',
   'test/library.js', 'test/chacha-vectors.mjs', 'test/salsa-vectors.mjs',
   'bench/aes.mjs', 'bench/browser.mjs', 'bench/cases.mjs', 'bench/extra.mjs',
   'bench/extra-cases.mjs', 'bench/chacha.mjs', 'bench/chacha-cases.mjs', 'bench/gcm-lifetime.mjs', 'bench/measure.mjs',
-  'bench/references.mjs', 'bench/sodium.c', 'bench/idle.py', 'bench/wasm-sessions.mjs'
+  'bench/references.mjs', 'bench/sodium.c', 'bench/wasm-sessions.mjs'
 ]);
 const hash = createHash('sha256');
 for (const name of inputs.sort()) {

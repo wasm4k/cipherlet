@@ -11,7 +11,7 @@
 #define VQR(a,b,c,d) do { a=ADD(a,b); d=R16(XOR(d,a)); c=ADD(c,d); b=ROL(XOR(b,c),12); a=ADD(a,b); d=R8(XOR(d,a)); c=ADD(c,d); b=ROL(XOR(b,c),7); } while(0)
 #define ROT(x,n) (((x)<<(n))|((x)>>(32-(n))))
 #define SCALAR_QR(a,b,c,d) do {a+=b;d=ROT(d^a,16);c+=d;b=ROT(b^c,12);a+=b;d=ROT(d^a,8);c+=d;b=ROT(b^c,7);}while(0)
-static __attribute__((noinline)) void small(u32 p,u32 n,u32 counter,int derive) {
+static __attribute__((noinline, minsize)) void small(u32 p,u32 n,u32 counter,int derive) {
   v128_t mask16=wasm_i8x16_const(2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13);
   v128_t mask8=wasm_i8x16_const(3,0,1,2,7,4,5,6,11,8,9,10,15,12,13,14);
   const u32 *key=derive?(const u32 *)224:KEY;
@@ -20,6 +20,7 @@ static __attribute__((noinline)) void small(u32 p,u32 n,u32 counter,int derive) 
   v128_t nonce=derive?wasm_v128_load(NONCE):wasm_i32x4_make(0,NONCE[0],NONCE[1],NONCE[2]);
   for (u32 end=p+n;p<end;p+=64,counter++) {
     v128_t last=derive?nonce:wasm_i32x4_replace_lane(nonce,0,counter),a=sigma,b=k0,c=k1,d=last;
+    #pragma clang loop unroll(disable)
     for(u32 i=0;i<10;i++) {
       VQR(a,b,c,d);
       b=wasm_i32x4_shuffle(b,b,1,2,3,0); c=wasm_i32x4_shuffle(c,c,2,3,0,1); d=wasm_i32x4_shuffle(d,d,3,0,1,2);
@@ -50,7 +51,12 @@ static inline __attribute__((always_inline)) void transpose(u32 p,v128_t a,v128_
   wasm_v128_store((void*)(p+128),XOR(wasm_v128_load((void*)(p+128)),wasm_i32x4_shuffle(w,x,0,1,4,5)));
   wasm_v128_store((void*)(p+192),XOR(wasm_v128_load((void*)(p+192)),wasm_i32x4_shuffle(w,x,2,3,6,7)));
 }
+static __attribute__((noinline)) void store_group(u32 p, v128_t a, v128_t b, v128_t c, v128_t d) {
+  transpose(p, a, b, c, d);
+}
+
 EXPORT("r") void stream(u32 p,u32 n,u32 counter) {
+  if (n < 256) { small(p, n, counter, 0); return; }
   v128_t mask16=wasm_i8x16_const(2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13);
   v128_t mask8=wasm_i8x16_const(3,0,1,2,7,4,5,6,11,8,9,10,15,12,13,14);
   v128_t k0=wasm_i32x4_splat(0x61707865);
@@ -98,24 +104,44 @@ EXPORT("r") void stream(u32 p,u32 n,u32 counter) {
     v128_t x14=d2;
     v128_t x15=d3;
     VQR(x0,x4,x8,x12);
-    VQR(x0,x5,x10,x15);VQR(x1,x6,x11,x12);VQR(x2,x7,x8,x13);VQR(x3,x4,x9,x14);
-    for(u32 i=0;i<9;i++) {
-      VQR(x0,x4,x8,x12);
-      VQR(x1,x5,x9,x13);
-      VQR(x2,x6,x10,x14);
-      VQR(x3,x7,x11,x15);
+    for (u32 round = 0; ; round++) {
       VQR(x0,x5,x10,x15);
       VQR(x1,x6,x11,x12);
       VQR(x2,x7,x8,x13);
       VQR(x3,x4,x9,x14);
+      if (round == 9) break;
+      VQR(x0,x4,x8,x12);
+      VQR(x1,x5,x9,x13);
+      VQR(x2,x6,x10,x14);
+      VQR(x3,x7,x11,x15);
     }
     transpose(p+0,ADD(x0,k0),ADD(x1,k1),ADD(x2,k2),ADD(x3,k3));
     transpose(p+16,ADD(x4,k4),ADD(x5,k5),ADD(x6,k6),ADD(x7,k7));
-    transpose(p+32,ADD(x8,k8),ADD(x9,k9),ADD(x10,k10),ADD(x11,k11));
-    transpose(p+48,ADD(x12,k12),ADD(x13,k13),ADD(x14,k14),ADD(x15,k15));
+    store_group(p+32,ADD(x8,k8),ADD(x9,k9),ADD(x10,k10),ADD(x11,k11));
+    store_group(p+48,ADD(x12,k12),ADD(x13,k13),ADD(x14,k14),ADD(x15,k15));
   }
   if(n)small(p,n,counter,0);
 }
 
 // Derive an XChaCha20 subkey and replace the 24-byte nonce with the IETF form.
 EXPORT("h") void derive_key(void) { small(0,64,0,1); }
+
+#undef EXPORT
+#define EXPORT(name) __attribute__((export_name(name), minsize))
+#define COMPACT_POLY
+__attribute__((noinline)) void auth_key(void);
+#include "poly1305.h"
+
+EXPORT("b") void begin(void) {
+  wasm_v128_store(PK, wasm_i32x4_splat(0));
+  wasm_v128_store(PK + 4, wasm_i32x4_splat(0));
+  small(64, 64, 0, 0);
+  auth_key();
+}
+
+EXPORT("e") __attribute__((minsize)) void encrypt(u32 n, u32 counter) {
+  stream(256, n, counter);
+  u32 padded = (n + 15) & ~15u;
+  for (u32 i = n; i < padded; i++) ((u8 *)256)[i] = 0;
+  auth_update(256, padded);
+}

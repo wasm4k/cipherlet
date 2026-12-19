@@ -1,21 +1,21 @@
-import { WasmBinary, WasmInstances } from './prepare.js';
+import { WasmBinary } from './prepare.js';
 
 /** Backend from the matching JavaScript or Wasm entry; its callable ABI is private. */
 export interface ChaCha20Backend {
   readonly __chacha20Backend: true;
 }
 
-/** Independently capped, freestanding ChaCha20/Poly1305 binary. */
-export interface ChaCha20Modules {
-  /** Combined scalar ChaCha20 and Poly1305 module; at most 4096 bytes. */
-  chacha: WasmBinary;
-  /**
-   * Optional chacha-simd.wasm stream accelerator; scalar chacha remains required.
-   * Validated once at setup; unsupported/invalid bytes select scalar Wasm.
-   * Modules above 4096 bytes are rejected. Inputs below 256 bytes use scalar.
-   */
-  chachaSimd?: WasmBinary;
-}
+/** Independently capped, freestanding ChaCha20/Poly1305 binaries. */
+export type ChaCha20Modules =
+  /** Exact scalar kernel. */
+  { chacha: WasmBinary; chachaSimd?: never } |
+  /** Exact SIMD kernel. No scalar module is loaded; unsupported SIMD throws. */
+  { chachaSimd: WasmBinary; chacha?: never };
+
+/** Caller-owned instances for either the scalar path or an exact SIMD kernel. */
+export type ChaCha20Instances =
+  { chacha: WebAssembly.Instance; chachaSimd?: never; memory?: WebAssembly.Memory } |
+  { chachaSimd: WebAssembly.Instance; chacha?: never; memory?: WebAssembly.Memory };
 
 /** Options evaluated only during explicit synchronous setup. */
 export interface ChaCha20Options {
@@ -23,10 +23,10 @@ export interface ChaCha20Options {
   backend: ChaCha20Backend;
   /** Logical maximum plaintext/stream bytes; minimum 16, default 65536. Memory stays at one 64 KiB page. */
   capacity?: number;
-  /** Module bytes loaded by the caller before setup. */
+  /** One module loaded by the caller before setup. */
   modules?: ChaCha20Modules;
-  /** Exact caller-owned Wasm instances on one page. Memory ownership is the caller's responsibility. */
-  instances?: WasmInstances<ChaCha20Modules>;
+  /** One caller-owned instance on one page. */
+  instances?: ChaCha20Instances;
 }
 
 /**
@@ -39,7 +39,7 @@ export interface ChaCha20Options {
 export interface ChaCha20 {
   /** Selected execution backend. */
   readonly backend: 'wasm' | 'js';
-  /** Whether a supported SIMD accelerator was selected. False for JS. */
+  /** Whether a SIMD Wasm kernel was selected. False for JS and scalar Wasm. */
   readonly simd: boolean;
   /** Maximum plaintext/stream bytes accepted per call. */
   readonly capacity: number;

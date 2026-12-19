@@ -50,9 +50,11 @@ export function runChaCha(libraries, modules, candidateModules, vectors, options
   const names = [...new Set(comparisons.flatMap(c => [c.baseline, c.candidate]))];
   const core = salsa ? 'salsa' : 'chacha';
   const scalar = bytes => ({ backend: 'wasm', modules: { [core]: bytes[core] } });
-  const specifications = { js: { backend: 'js' }, wasm: { backend: 'wasm', modules }, scalar: scalar(modules) };
+  const accelerated = bytes => ({ backend: 'wasm',
+    modules: bytes[core + 'Simd'] ? { [core + 'Simd']: bytes[core + 'Simd'] } : bytes });
+  const specifications = { js: { backend: 'js' }, wasm: accelerated(modules), scalar: scalar(modules) };
   if (candidateModules) {
-    specifications.candidateWasm = { backend: 'wasm', modules: candidateModules };
+    specifications.candidateWasm = accelerated(candidateModules);
     specifications.candidateScalar = scalar(candidateModules);
   }
   for (const [name, spec] of Object.entries(specifications))
