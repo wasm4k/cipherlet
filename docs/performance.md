@@ -104,4 +104,19 @@ the public-operation matrix. It is exercised indirectly by the authenticated
 ChaCha and Salsa rows. The internal kernel harness can compare it with awasm's
 scalar Poly1305 target when kernel-level diagnostics are needed.
 
+## Profile findings and optimization decisions
+
+Profiles keep the remaining work focused on kernels rather than wrappers. Wasm
+AES-GCM spends about 73% of samples in SIMD CTR and 19% in GHASH. ChaCha AEAD
+spends about 44% in SIMD Poly1305 and 42% in the stream kernel. Salsa spends
+about 84% in its SIMD stream kernel, with transfers around 13%. CCM spends
+about 68% in CBC-MAC AES and 29% in CTR. XTS spends about 93% in the forward
+SIMD AES kernel, with transfers near 3%.
+
+The Salsa SIMD plus Poly1305 fusion candidate fit at 4,013 bytes but measured
+about 1.00x in isolated A/B tests. Smaller unroll variants were slower and
+larger variants exceeded the 4,096-byte module limit. These candidates were
+discarded because none cleared the 20% repeatable-gain gate without a
+regression.
+
 Runtime source SHA-256: `72a1baf7bd9f2aaad2f01c9c628fbcaab5e2595fcca98ddf207ba8924fd19787`.
