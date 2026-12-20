@@ -65,20 +65,20 @@ The measurements are Node release-CI diagnostics. The browser suite validates
 these APIs in Chromium, but it does not provide a matching browser throughput
 matrix for every row.
 
-| Algorithm/backend | noble | awasm | native |
-| --- | --- | --- | --- |
-| AES-CTR/js | Node / Chromium | — | Node / OpenSSL |
-| AES-CTR/scalar | — | Node / Chromium, scalar target | Node / OpenSSL |
-| AES-CTR/SIMD | — | Node / Chromium, awasm scalar target | Node / OpenSSL |
-| AES-CBC/js | Node / Chromium | — | Node / OpenSSL |
-| AES-CBC/scalar + SIMD | — | Node / Chromium, scalar target | Node / OpenSSL |
-| AES-GCM/js | Node / Chromium | — | Node / OpenSSL, SubtleCrypto |
-| AES-GCM/SIMD | — | Node / Chromium, SIMD target | Node / OpenSSL, SubtleCrypto |
-| ChaCha/XChaCha/Salsa/XSalsa/js | Node / Chromium | — | OpenSSL ChaCha only, libsodium unavailable |
-| ChaCha/XChaCha/Salsa/XSalsa/SIMD | — | Node / Chromium, SIMD target | OpenSSL ChaCha only, libsodium unavailable |
-| AES-KW/KWP/js | Node / Chromium | — | Node / OpenSSL optional |
-| AES-KW/KWP/scalar | — | Node / Chromium, scalar target | Node / OpenSSL optional |
-| AES-CCM/XTS/SIMD | — | — | Node / OpenSSL |
+| Algorithm | Candidate | API | noble | awasm | native |
+| --- | --- | --- | --- | --- | --- |
+| AES-CTR | JS | one-shot | Node / Chromium | — | Node / OpenSSL |
+| AES-CTR | scalar Wasm | prepared streaming | — | Node / Chromium, scalar target | Node / OpenSSL |
+| AES-CTR | SIMD Wasm | prepared streaming | — | Node / Chromium, awasm scalar target | Node / OpenSSL |
+| AES-CBC | JS | one-shot | Node / Chromium | — | Node / OpenSSL |
+| AES-CBC | scalar + SIMD Wasm | prepared streaming | — | Node / Chromium, scalar target | Node / OpenSSL |
+| AES-GCM | JS | one-shot | Node / Chromium | — | Node / OpenSSL, SubtleCrypto |
+| AES-GCM | SIMD Wasm | prepared streaming | — | Node / Chromium, SIMD target | Node / OpenSSL, SubtleCrypto |
+| ChaCha/XChaCha/Salsa/XSalsa | JS | one-shot | Node / Chromium | — | OpenSSL ChaCha only, libsodium unavailable |
+| ChaCha/XChaCha/Salsa/XSalsa | SIMD Wasm | prepared streaming | — | Node / Chromium, SIMD target | OpenSSL ChaCha only, libsodium unavailable |
+| AES-KW/KWP | JS | one-shot | Node / Chromium | — | Node / OpenSSL optional |
+| AES-KW/KWP | scalar Wasm | prepared streaming | — | Node / Chromium, scalar target | Node / OpenSSL optional |
+| AES-CCM/XTS | SIMD Wasm | prepared streaming | — | — | Node / OpenSSL |
 
 ### Noble-ciphers one-shot baseline in Node and Chromium
 
