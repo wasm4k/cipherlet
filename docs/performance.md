@@ -40,7 +40,16 @@ Wasm module set SHA-256: `ef4eb5c300b87144f8611591eba62c43a342042efdc2381ca8b29c
 
 ## Baseline coverage and interpretation
 
-The comparison set is selected per algorithm rather than forcing one library into every row. Noble-ciphers 2.4.0 is the portable JavaScript baseline for AES-CTR, AES-CBC, AES-GCM, AES-KW, AES-KWP, ChaCha20, XChaCha20, Salsa20, XSalsa20, and their authenticated APIs. awasm-noble 0.1.4 is the Wasm baseline for the same families where its public API exposes the operation. Node 22 uses OpenSSL 3.x for AES-CTR, AES-CBC, AES-GCM, AES-CCM, AES-KW, AES-KWP, AES-XTS, and ChaCha20-Poly1305. Native libsodium is an optional baseline for XChaCha20, Salsa20, XSalsa20, and secretbox when the local adapter and shared library are installed. This environment did not provide a libsodium library, so those optional native comparisons were not measured rather than substituted with an unrelated API. asmCrypto 2.3.2 and StableLib 2.0.1 are retained as optional secondary AES JavaScript references, but were not enabled for this release run.
+The comparison set is selected per algorithm rather than forcing one library into every row. Noble-ciphers 2.4.0 is the portable JavaScript baseline for AES-CTR, AES-CBC, AES-GCM, AES-KW, AES-KWP, ChaCha20, XChaCha20, Salsa20, XSalsa20, and their authenticated APIs. awasm-noble 0.1.4 is the Wasm baseline for the same families where its public API exposes the operation. Node 22 uses OpenSSL 3.x for AES-CTR, AES-CBC, AES-GCM, AES-CCM, AES-KW, AES-KWP, AES-XTS, and ChaCha20-Poly1305. Native libsodium is an optional baseline for XChaCha20, Salsa20, XSalsa20, and secretbox when the local adapter and shared library are installed. This environment did not provide a libsodium library, so those optional native comparisons were not measured rather than substituted with an unrelated API. asmCrypto 2.3.2 and StableLib 2.0.1 are retained as optional secondary AES JavaScript references.
+
+Separate 15-by-80 ms probes measured the optional AES references at 4 KiB and
+64 KiB. StableLib ratios ranged from 1.83x to 1.95x for JS CTR, 7.26x to
+8.32x for Wasm CTR, 4.55x to 4.65x for JS GCM and 18.33x to 19.86x for Wasm
+GCM. asmCrypto ratios ranged from 2.53x to 2.54x for JS CTR, 10.37x to
+11.30x for Wasm CTR, 5.34x to 5.45x for JS GCM and 22.33x to 23.61x for Wasm
+GCM. These are separate diagnostic probes because the libraries use different
+key and destination lifetime policies, and they are not part of the bounded
+release-CI matrix.
 
 BearSSL, RustCrypto, BoringSSL, AWS-LC, LibreSSL, Mbed TLS, Zig, and rust-aes-wasm are retained as implementation and optimization references. Their APIs, memory models, or build targets differ from this package, so they are not presented as throughput baselines. hash-wasm publishes hashes, HMAC, and KDFs without AES or stream-cipher modes, so it has no comparable cipher row.
 
@@ -50,8 +59,8 @@ The long-run AES tables above use independent warmed processes and 21 adjacent p
 
 The release-CI matrix covers every public algorithm at 4 KiB and 64 KiB where
 the operation supports both sizes. The following diagnostic medians summarize
-that run. Each `enc/dec` pair is
-encryption followed by decryption. `JS/noble` compares the handwritten backend
+that run. Each `enc/dec` pair is encryption followed by decryption. `JS/noble`
+compares the handwritten backend
 with noble-ciphers. `Wasm/ref` compares the SIMD-enabled Wasm build with
 awasm-noble for stream and AES modes, and with Node/OpenSSL for CCM and XTS.
 Values above 1 favor cipherlet. These short nine-pair measurements are for
@@ -94,8 +103,8 @@ Reference packages are `@noble/ciphers@2.4.0` and `@awasm/noble@0.1.4`.
 Native comparisons use OpenSSL 3.x through Node crypto. OpenSSL adapters for
 AES-KW, AES-KWP and ChaCha20-Poly1305 are available but were not selected in
 this release matrix, whose reported rows for those modes use noble or awasm.
-The audited awasm
-targets are scalar for AES-CTR, AES-CBC, AES-KW and AES-KWP, and SIMD for
+The audited awasm targets are scalar for AES-CTR, AES-CBC, AES-KW and AES-KWP,
+and SIMD for
 AES-GCM, ChaCha, XChaCha, Salsa and XSalsa. The benchmark records this feature
 set instead of labeling scalar awasm binaries as SIMD references.
 
