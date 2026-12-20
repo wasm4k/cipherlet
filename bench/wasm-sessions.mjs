@@ -45,7 +45,7 @@ function side(name, mode, data) {
   if (name === 'session' || name === 'general') {
     const scoped = name === 'session';
     if (mode === 'xor') {
-      context = scoped ? createChaCha20Xor(key, { modules: { chachaSimd: chacha.chachaSimd } }) :
+      context = scoped ? createChaCha20Xor(key, { modules: { chacha: chacha.chacha, chachaSimd: chacha.chachaSimd } }) :
         createChaCha20(key, { backend: chachaWasm, modules: chacha });
       encrypt = () => context.xor(iv, input, output);
     } else {
