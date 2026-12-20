@@ -61,6 +61,14 @@ if (names.includes('awasm') || names.includes('awasmClone')) {
 }
 const references = referenceMetadata(entries), load = salsa ? loadSalsaModules : loadChaChaModules;
 const modules = load(dir), vectors = {};
+const compareSimdWasmToAwasm = comparisons.some(c => c.candidate === 'wasm' &&
+  (c.baseline === 'awasm' || c.baseline === 'awasmClone'));
+if (compareSimdWasmToAwasm) {
+  if (options.modes.includes('xor'))
+    assert.equal(references.awasm.backendSimd?.xor, true, 'awasm-noble stream target must contain SIMD instructions');
+  if (options.modes.includes('aead'))
+    assert.equal(references.awasm.backendSimd?.aead, true, 'awasm-noble AEAD target must contain SIMD instructions');
+}
 let candidateModules, moduleHashes;
 if (names.includes('candidateWasm') || names.includes('candidateScalar')) {
   assert(process.env.BENCH_CANDIDATE_DIR, 'Set BENCH_CANDIDATE_DIR to a second audited Wasm build');
@@ -114,6 +122,8 @@ if (!browserMode) {
     libraries.sodium = sodium.run.bind(sodium, id);
   }
   ({ results, selectedSimd } = runChaCha(libraries, modules, candidateModules, vectors, options)); engine = process.version;
+  if (compareSimdWasmToAwasm) assert.equal(selectedSimd.wasm, true,
+    'awasm comparison requires a cipherlet SIMD build selected during setup');
 } else {
   assert(process.env.ESBUILD && process.env.PLAYWRIGHT, 'Set browser/bundler tool paths');
   const esbuild = await import(pathToFileURL(resolve(process.env.ESBUILD)));
@@ -144,6 +154,8 @@ if (!browserMode) {
     }, { options, bytes: serialize(modules), candidate: serialize(candidateModules),
       vectors: Object.fromEntries(Object.entries(vectors).map(([k, b]) => [k, Buffer.from(b).toString('base64')])) });
     ({ results, engine, selectedSimd } = report);
+    if (compareSimdWasmToAwasm) assert.equal(selectedSimd.wasm, true,
+      'awasm comparison requires a cipherlet SIMD build selected during setup');
   } finally { await browser.close(); server.close(); }
 }
 writeFileSync(join(dir, algorithm + (browserMode ? '-browser-benchmark.json' : '-benchmark.json')), JSON.stringify({ engine, openssl: names.includes('native') ? process.versions.openssl : undefined, options, references, selectedSimd, moduleHashes,

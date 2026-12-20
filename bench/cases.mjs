@@ -28,9 +28,16 @@ export function makeRun(name, contexts, libraries, args) {
   let fn, dispose;
   if (contexts[name]) {
     const ctx = contexts[name];
-    fn = mode === 'ctr' ? () => ctx.ctr(iv, source, output)
-      : mode === 'cbc' ? () => ctx[direction === 'encrypt' ? 'cbcEncrypt' : 'cbcDecrypt'](iv, source, output)
-      : () => ctx[direction === 'encrypt' ? 'gcmEncrypt' : 'gcmDecrypt'](iv, source, output, aad);
+    if (name === 'mergedScalar') {
+      fn = mode === 'gcm' ? () => ctx[direction](iv, source, output, aad) :
+        () => ctx[direction](iv, source, output);
+    } else if (mode === 'ctr') {
+      fn = () => ctx.ctr(iv, source, output);
+    } else if (mode === 'cbc') {
+      fn = () => ctx[direction === 'encrypt' ? 'cbcEncrypt' : 'cbcDecrypt'](iv, source, output);
+    } else {
+      fn = () => ctx[direction === 'encrypt' ? 'gcmEncrypt' : 'gcmDecrypt'](iv, source, output, aad);
+    }
   } else if (name === 'native') {
     fn = () => libraries.native(args);
   } else if (name === 'noble' || name === 'awasm' || name === 'awasmJs') {

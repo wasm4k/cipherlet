@@ -29,11 +29,10 @@ cipher.ctr(bytes, bytes);
 void length;
 void simd;
 const chachaModules: ChaCha20Modules = { chacha: bytes };
-// @ts-expect-error exactly one kernel is selected per context
 const mixedChachaModules: ChaCha20Modules = { chacha: bytes, chachaSimd: bytes };
 void mixedChachaModules;
 const chacha: ChaCha20 = createChaCha20(new Uint8Array(32), { backend: chachaWasm, modules: chachaModules, capacity: 65536 });
-const exactChachaSimd: ChaCha20Modules = { chachaSimd: bytes };
+const exactChachaSimd: ChaCha20Modules = { chacha: bytes, chachaSimd: bytes };
 createChaCha20(new Uint8Array(32), { backend: chachaWasm, modules: exactChachaSimd });
 chacha.xor(new Uint8Array(12), bytes, bytes, 0xffffffff);
 chacha.encrypt(new Uint8Array(12), bytes, new Uint8Array(32), bytes);
@@ -59,7 +58,7 @@ import { createSalsa20, Salsa20Modules, Salsa20 } from '../src/salsa20.js';
 import { createXSalsa20, XSalsa20 } from '../src/xsalsa20.js';
 import { createAESXTS, AESXTS } from '../src/aes-xts.js';
 const salsaModules: Salsa20Modules = { salsa: bytes };
-const salsaSimdModules: Salsa20Modules = { salsaSimd: bytes };
+const salsaSimdModules: Salsa20Modules = { salsa: bytes, salsaSimd: bytes };
 const salsa: Salsa20 = createSalsa20(new Uint8Array(32), { backend: salsaWasm, modules: salsaModules });
 salsa.xor(new Uint8Array(8), bytes, bytes, 0xffffffff, 3);
 salsa.destroy();
@@ -69,9 +68,7 @@ xsalsa.encrypt(new Uint8Array(24), bytes, new Uint8Array(32));
 xsalsa.decrypt(new Uint8Array(24), new Uint8Array(32), bytes);
 xsalsa.destroy();
 createXSalsa20(new Uint8Array(32), { backend: salsaWasm, modules: salsaSimdModules });
-// @ts-expect-error exact Salsa setup accepts one selected kernel only
 const salsaBoth: Salsa20Modules = { salsa: bytes, salsaSimd: bytes };
-// @ts-expect-error exact Salsa setup accepts one selected kernel only
 createSalsa20(new Uint8Array(32), { backend: salsaWasm, modules: { salsa: bytes, salsaSimd: bytes } });
 // @ts-expect-error secretbox does not accept AAD
 xsalsa.encrypt(bytes, bytes, bytes, bytes);
@@ -104,12 +101,12 @@ createChaCha20(new Uint8Array(32), { backend: chachaWasm, modules: prepareModule
 declare const exact: WebAssembly.Instance;
 declare const heap: WebAssembly.Memory;
 createChaCha20(new Uint8Array(32), { backend: chachaWasm, instances: { chacha: exact } });
+createChaCha20(new Uint8Array(32), { backend: chachaWasm, instances: { chacha: exact, chachaSimd: exact } });
+// @ts-expect-error a SIMD instance requires the scalar fallback instance
 createChaCha20(new Uint8Array(32), { backend: chachaWasm, instances: { chachaSimd: exact } });
-// @ts-expect-error select only one ChaCha kernel
 createXChaCha20(new Uint8Array(32), { backend: chachaWasm, instances: { chacha: exact, chachaSimd: exact, memory: heap } });
 createXSalsa20(new Uint8Array(32), { backend: salsaWasm, instances: { salsa: exact } });
-createXSalsa20(new Uint8Array(32), { backend: salsaWasm, instances: { salsaSimd: exact } });
-// @ts-expect-error exact Salsa instances accept one selected kernel only
+createXSalsa20(new Uint8Array(32), { backend: salsaWasm, instances: { salsa: exact, salsaSimd: exact } });
 createSalsa20(new Uint8Array(32), { backend: salsaWasm, instances: { salsa: exact, salsaSimd: exact } });
 createAES(bytes, { backend: aesWasm, instances: { aes: exact, inverse: exact, ctr: exact, ghash: exact } });
 // @ts-expect-error caller-owned instances have no shared-key mode
@@ -147,19 +144,31 @@ const oneFileGCM = createAESDecipher('gcm', bytes, { modules: { kernel: bytes } 
 oneFileGCM.decrypt(bytes, bytes, bytes);
 const oneFileCBC = createAESDecipher('cbc', bytes, { instances: { kernel: exact } });
 oneFileCBC.decrypt(bytes, bytes, bytes);
+createAESDecipher('cbc', bytes, { instances: { kernel: exact, kernelSimd: exact } });
+createAESDecipher('cbc', bytes, { modules: { kernel: bytes, kernelSimd: bytes } });
 const oneFileXTSEncrypt = createAESCipher('xts', new Uint8Array(32), { modules: { kernel: bytes } });
 oneFileXTSEncrypt.encrypt(bytes, bytes, bytes);
 const oneFileXTSDecrypt = createAESDecipher('xts', new Uint8Array(32), { instances: { kernel: exact } });
 oneFileXTSDecrypt.decrypt(bytes, bytes, bytes);
 createAESCipher('ccm', bytes, { modules: { aes: bytes, ctr: bytes } }).encrypt(bytes, bytes, bytes);
-createAESDecipher('ccm', bytes, { modules: { aes: bytes, ctrSimd: bytes } }).decrypt(bytes, bytes, bytes);
+createAESDecipher('ccm', bytes, { modules: { aes: bytes, ctr: bytes, ctrSimd: bytes } }).decrypt(bytes, bytes, bytes);
 // @ts-expect-error CCM requires AES CBC-MAC alongside fused CTR.
 createAESCipher('ccm', bytes, { modules: { kernel: bytes } });
-// @ts-expect-error CCM cannot request a scalar CTR fallback with its SIMD kernel.
-createAESDecipher('ccm', bytes, { modules: { aes: bytes, ctr: bytes, ctrSimd: bytes } });
-// @ts-expect-error a single-module selection is exact and cannot include fallback kernels
+// @ts-expect-error CCM SIMD requires a scalar CTR fallback.
+createAESDecipher('ccm', bytes, { modules: { aes: bytes, ctrSimd: bytes } });
+createAESCipher('ctr', bytes, { modules: { kernel: bytes, kernelSimd: bytes } });
+createAESDecipher('gcm', bytes, { instances: { kernel: exact, kernelSimd: exact, memory: heap } });
+// @ts-expect-error CBC encryption has no exact SIMD replacement.
+createAESCipher('cbc', bytes, { modules: { kernel: bytes, kernelSimd: bytes } });
+// @ts-expect-error KW does not use a SIMD kernel.
+createAESDecipher('kw', bytes, { modules: { kernel: bytes, kernelSimd: bytes } });
+// @ts-expect-error KW does not use a SIMD instance.
+createAESDecipher('kw', bytes, { instances: { kernel: exact, kernelSimd: exact } });
+// @ts-expect-error standalone XTS modules do not provide a SIMD replacement.
+createAESCipher('xts', new Uint8Array(32), { modules: { kernel: bytes, kernelSimd: bytes } });
+// @ts-expect-error an exact operation cannot include unrelated split kernels
 createAESCipher('ctr', bytes, { modules: { kernel: bytes, ctr: bytes } });
-// @ts-expect-error a single-instance selection is exact and cannot include fallback instances
+// @ts-expect-error an exact operation cannot include unrelated split instances
 createAESCipher('ctr', bytes, { instances: { kernel: exact, aes: exact } });
 // @ts-expect-error an encryption session does not expose decryption
 onlyCBC.decrypt(bytes, bytes, bytes);
@@ -170,16 +179,10 @@ createAESDecipher('gcm', bytes, { modules: { aes: bytes, ctr: bytes, ghash: byte
 createAESCipher('kw', bytes, { instances: { aes: exact, mode: 'shared' } }).encrypt(bytes, bytes);
 // @ts-expect-error KW takes no nonce or IV
 createAESDecipher('kw', bytes, { modules: { aes: bytes, inverse: bytes } }).decrypt(bytes, bytes, bytes);
-createChaCha20Xor(bytes, { modules: { chachaSimd: bytes } }).xor(bytes, bytes, bytes);
-createChaCha20Xor(bytes, { instances: { chachaSimd: exact } });
-// @ts-expect-error exact raw sessions accept one kernel only
-createChaCha20Xor(bytes, { modules: { chacha: bytes, chachaSimd: bytes } });
-// @ts-expect-error a raw ChaCha session needs a scalar or SIMD kernel
+createChaCha20Xor(bytes, { modules: { chacha: bytes, chachaSimd: bytes } }).xor(bytes, bytes, bytes);
+createChaCha20Xor(bytes, { instances: { chacha: exact, chachaSimd: exact } });
+// @ts-expect-error a raw ChaCha session needs its scalar fallback
 createChaCha20Xor(bytes, { modules: {} });
-createXChaCha20Xor(bytes, { modules: { chachaSimd: bytes } }).xor(new Uint8Array(24), bytes, bytes);
-// @ts-expect-error exact raw sessions accept one kernel only
-createXChaCha20Xor(bytes, { modules: { chacha: bytes, chachaSimd: bytes } });
-// @ts-expect-error select only one ChaCha kernel
-createXChaCha20Xor(bytes, { instances: { chacha: exact, chachaSimd: exact } });
-// @ts-expect-error a raw XChaCha session needs a scalar or SIMD kernel
+createXChaCha20Xor(bytes, { modules: { chacha: bytes, chachaSimd: bytes } }).xor(new Uint8Array(24), bytes, bytes);
+// @ts-expect-error a raw XChaCha session needs its scalar fallback
 createXChaCha20Xor(bytes, { modules: {} });

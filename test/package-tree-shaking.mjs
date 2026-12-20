@@ -15,7 +15,7 @@ export const algorithmEntries = {
 
 export function entryCode(entry, backend) {
   const { family, code } = algorithmEntries[entry];
-  return [...code, 'buffer', 'context', family + '-' + backend,
+  return [...code, 'buffer', 'context', 'typed-array', family + '-' + backend,
     ...(family === 'aes' ? ['aes-sbox'] : []),
     ...(backend === 'wasm' ? ['prepare', 'wasm-instances'] : family === 'aes' ? [] : ['poly1305-js'])];
 }

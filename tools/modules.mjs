@@ -30,5 +30,8 @@ export function loadChaChaModules(directory) {
 }
 
 export function loadSalsaModules(directory) {
-  return { salsa: new Uint8Array(readFileSync(resolve(directory, 'salsa.wasm'))) };
+  const manifest = JSON.parse(readFileSync(resolve(directory, 'sizes.json'), 'utf8'));
+  const modules = { salsa: new Uint8Array(readFileSync(resolve(directory, 'salsa.wasm'))) };
+  if (manifest['salsa-simd']) modules.salsaSimd = new Uint8Array(readFileSync(resolve(directory, 'salsa-simd.wasm')));
+  return modules;
 }

@@ -8,10 +8,12 @@ No benchmark dependency is part of the library runtime.
 
 The [tracked performance page](../docs/performance.md) covers external baselines
 only. Run one `BENCH_COMPARE` pair per process: `jsVsNoble`, `wasmVsAwasm`,
-`jsVsNative` or `wasmVsNative`. Use `jsVsSodium` and `wasmVsSodium` for
-XChaCha and Salsa-family native calls. CCM/XTS have no matching noble/awasm
-public API. Use `aes.mjs` for CTR/CBC/GCM, `extra.mjs` for CCM/XTS/KW/KWP,
-and `chacha.mjs` for the stream families. For example, from the repository root:
+`jsVsNative` or `wasmVsNative`. AES also supports
+`mergedScalarVsNoble`, `mergedScalarVsAwasm`, `mergedScalarVsAwasmClone` and
+`mergedScalarVsScalar`. Use `jsVsSodium` and `wasmVsSodium` for XChaCha and
+Salsa-family native calls. CCM/XTS have no matching noble/awasm public API.
+Use `aes.mjs` for CTR/CBC/GCM, `extra.mjs` for CCM/XTS/KW/KWP, and
+`chacha.mjs` for the stream families. For example, from the repository root:
 
 ```sh
 BENCH_MODES=gcm BENCH_DIRECTIONS=encrypt BENCH_SIZES=4096 BENCH_CAPACITY=65536 \
@@ -56,8 +58,9 @@ This does not exercise Firefox's browser integration or SubtleCrypto.
 
 | Reference | Selection in `BENCH_COMPARE` | API and setup |
 | --- | --- | --- |
-| [noble-ciphers](https://github.com/paulmillr/noble-ciphers) | `jsVsNoble` | Public CTR/CBC outputs reused; GCM allocates; key expansion per call. |
+| [noble-ciphers](https://github.com/paulmillr/noble-ciphers) | `jsVsNoble`, `mergedScalarVsNoble` | Public CTR/CBC outputs reused; GCM allocates; key expansion per call. |
 | [awasm-noble](https://github.com/paulmillr/awasm-noble) | `wasmVsAwasm`, `scalarVsAwasm` | Compiled single-thread Wasm; public outputs where supported; key expansion per call. |
+| awasm-noble versus merged scalar AES | `mergedScalarVsAwasm`, `mergedScalarVsAwasmClone` | Standalone AES-CTR/GCM/CBC scalar mode kernels retain their key; clone compares with awasm's prepared stream. |
 | awasm streaming | `wasmVsAwasmStream` | Complete `create/update/finish` operation with reused destination; includes stream allocation and final padding/tag. |
 | awasm prepared stream | `wasmVsAwasmClone`, `scalarVsAwasmClone` | Public `clone/update/finish` from prepared state; excludes key/AAD setup but includes clone allocation. |
 | awasm JS backend | `jsVsAwasmJs` | Generated JS reference using the same one-shot API; benchmark-only, never used by our handwritten fallback. |
@@ -75,6 +78,17 @@ entry hashes. The defaults remain noble, awasm, and the scalar/SIMD comparison.
 AES, ChaCha/XChaCha, Salsa/XSalsa and key wrapping in Node and Chromium.
 `wasmVsAwasm` uses the modules available in the build manifest. Keep each pair
 in a separate run. The awasm reference stays unchanged in both comparisons.
+`mergedScalarVsAwasm` and `mergedScalarVsAwasmClone` use the standalone fused
+`aes-ctr` and `aes-gcm` modules, plus the existing scalar forward/inverse AES
+modules for CBC. They exercise the mode-session APIs with key setup outside the
+timed calls. This distinguishes fused scalar modes from the split general AES
+context and records the actual awasm SIMD target per mode. The awasm clone
+comparison also excludes its prepared IV/AAD setup, while the merged scalar
+one-shot call performs that setup on every timed operation, so those rows are
+asymmetric and should not be read as isolated kernel throughput.
+`mergedScalarVsNoble` uses noble-ciphers' public one-shot methods with the same
+key, IV, AAD, input and direction. Its key expansion remains inside each timed
+call, while cipherlet retains its prepared key.
 The inspected awasm-noble 0.1.4 binaries use SIMD for GCM and the ChaCha/Salsa
 families, but scalar instructions for CTR/CBC. Thus `scalarVsAwasm` describes
 our selected backend, not a scalar-only reference. Recheck the reference binaries

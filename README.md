@@ -99,15 +99,15 @@ bundlers.
 | --- | --- | --- |
 | AES | `aes`, `inverse`, `ctr`, `ghash` (omit `ghash` with `gcm: false`) | `ctrSimd`, `inverseSimd` |
 | AES-XTS | `aes`, `inverse` | `forwardSimd`, `inverseSimd` |
-| ChaCha20/XChaCha20 | Exactly one of `chacha`, `chachaSimd` | None |
-| Salsa20/XSalsa20 | `salsa` | None |
+| ChaCha20/XChaCha20 | `chacha` | `chachaSimd` |
+| Salsa20/XSalsa20 | `salsa` | `salsaSimd` |
 
 If a Wasm session only encrypts or only decrypts, use
 [`createAESCipher` or `createAESDecipher`](docs/usage.md#one-mode-and-direction).
-Pass `{ modules: { kernel } }` to select one binary for the mode and direction.
-CTR and GCM each have standalone scalar and SIMD choices. CCM uses `aes.wasm`
-with either `aes-ctr.wasm` or `aes-ctr-simd.wasm`; the selected counter module
-has no fallback. GCM uses two fixed pages; other listed kernels use one. CBC
+Pass `{ modules: { kernel, kernelSimd } }` when a standalone SIMD kernel is
+available. `kernel` is the scalar fallback. CTR and GCM each have standalone
+scalar and SIMD choices. CCM uses `aes.wasm` and scalar `aes-ctr.wasm`, with
+optional `aes-ctr-simd.wasm`. GCM uses two fixed pages; other listed kernels use one. CBC
 encryption and key wrapping use `aes.wasm`. CBC decryption and key unwrapping
 use `aes-inverse.wasm`. XTS sessions use directional scalar modules
 `aes-xts-forward.wasm` and `aes-xts-decrypt.wasm`. ChaCha and Salsa kernels each
@@ -116,13 +116,13 @@ include extended-nonce derivation and Poly1305 where applicable.
 Binary entry names match fields, using hyphens for SIMD, for example
 `cipherlet/bytes/chacha-simd`. Optional SIMD in the general AES context is
 checked synchronously during setup and falls back to scalar Wasm when unsupported.
-Mode-specific AES kernels and ChaCha/Salsa selections use only the supplied
-module. A browser unable to instantiate the selected SIMD module throws during
-setup. `context.simd` reports whether a SIMD kernel was selected.
+Mode-specific AES kernels, ChaCha and Salsa accept scalar kernels with optional
+SIMD accelerators. Setup selects the scalar kernel synchronously when SIMD is
+unavailable. `context.simd` reports whether a SIMD kernel was selected.
 
 For multiple independent key contexts, import `prepareModules` from
 `cipherlet/prepare`, call it once with the binary set, and pass the returned
-set as `options.modules`. It retains checked compiled code, not memory or
+set as `options.modules`. It retains compiled module code, not memory or
 keys. Prepared handles can cross CommonJS and ESM copies in the same JavaScript
 realm; use matching adapters and Wasm binaries from the same release. Raw byte
 arrays work with either format.
@@ -207,7 +207,7 @@ Compatibility depends on both the runtime and the module loader:
 | --- | --- |
 | JavaScript backend and embedded-byte decoder | ES5, `ArrayBuffer`, `Uint8Array`/`Uint32Array` with `set`/`subarray`, and a little-endian host. `Math.imul` and typed-array `fill` have fallbacks. |
 | Scalar Wasm backend | The above plus WebAssembly MVP and synchronous `Module`, `Instance` and `Memory` constructors. CSP must permit Wasm compilation. |
-| Optional SIMD | Fixed-width SIMD128. Exact mode and stream selections throw on unsupported engines. The general AES context can select a supplied scalar kernel when its optional accelerator is unsupported. |
+| Optional SIMD | Fixed-width SIMD128. Optional accelerators are checked during synchronous setup and select their supplied scalar kernels when unsupported. |
 | Module loading | CommonJS or a bundler for the ES5 files; native ESM support for `.mjs` files. Browsers need resolved URLs or a bundler/import map for bare package names. |
 | Node package paths | Node 14.19+ on the 14.x line, or Node 16.9+. The raw-Wasm export uses a [subpath pattern trailer](https://nodejs.org/api/packages.html#subpath-patterns). |
 

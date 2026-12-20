@@ -10,7 +10,7 @@ export { Salsa20Instances, Salsa20Modules, Salsa20Options } from './salsa20.js';
 export interface XSalsa20 {
   /** Selected execution backend. */
   readonly backend: 'wasm' | 'js';
-  /** Whether the exact Salsa SIMD kernel was selected. False for JS and scalar Wasm. */
+  /** Whether the optional four-block Salsa SIMD stream accelerator was selected. False for JS and scalar Wasm. */
   readonly simd: boolean;
   /** Maximum plaintext/stream bytes per call. */
   readonly capacity: number;

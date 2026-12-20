@@ -132,7 +132,7 @@ assert.equal(require('cipherlet/package.json').version, metadata.version);
 
 const moduleNames = ['aes', 'inverse', 'ctr', 'ghash', 'aes-ctr', 'aes-gcm', 'aes-inverse', 'chacha', 'salsa',
   'aes-xts-forward', 'aes-xts-decrypt',
-  'ctr-simd', 'aes-ctr-simd', 'aes-gcm-simd', 'forward-simd', 'inverse-simd', 'chacha-simd'];
+  'ctr-simd', 'aes-ctr-simd', 'aes-gcm-simd', 'forward-simd', 'inverse-simd', 'chacha-simd', 'salsa-simd'];
 const importProbe = "import { createRequire } from 'node:module';\n" +
   "const require = createRequire(import.meta.url);\n" +
   "Object.defineProperty(globalThis, 'WebAssembly', { get() { throw new Error('Wasm accessed during import'); } });\n" +
@@ -310,15 +310,16 @@ function checkScoped(api, bytes, vectors) {
       !input.every((v, i) => v === singlePlain[i])) throw new Error('Single-kernel AES plaintext');
     singleDecipher.destroy();
     if (mode === 'ctr') {
-      const simdCipher = api.createAESCipher(mode, key, { modules: { kernel: bytes.aesCtrSimd } });
+      const exactCtrModules = { kernel: bytes.aesCtr, kernelSimd: bytes.aesCtrSimd };
+      const simdCipher = api.createAESCipher(mode, key, { modules: exactCtrModules });
       const simdOutput = new Uint8Array(row.expected.length);
       if (simdCipher.simd !== true || simdCipher.encrypt(iv, input, simdOutput) !== row.expected.length ||
-        !simdOutput.every((v, i) => v === row.expected[i])) throw new Error('Single-module SIMD CTR ciphertext');
+        !simdOutput.every((v, i) => v === row.expected[i])) throw new Error('Standalone SIMD CTR ciphertext');
       simdCipher.destroy();
-      const simdDecipher = api.createAESDecipher(mode, key, { modules: { kernel: bytes.aesCtrSimd } });
+      const simdDecipher = api.createAESDecipher(mode, key, { modules: exactCtrModules });
       const simdPlain = new Uint8Array(row.expected.length);
       if (simdDecipher.simd !== true || simdDecipher.decrypt(iv, simdOutput, simdPlain) !== input.length ||
-        !input.every((v, i) => v === simdPlain[i])) throw new Error('Single-module SIMD CTR plaintext');
+        !input.every((v, i) => v === simdPlain[i])) throw new Error('Standalone SIMD CTR plaintext');
       simdDecipher.destroy();
       checks += 2;
     }
@@ -328,14 +329,15 @@ function checkScoped(api, bytes, vectors) {
     const key = Uint8Array.from(row.key), iv = Uint8Array.from(row.iv);
     const input = Uint8Array.from(row.input), expected = Uint8Array.from(row.expected);
     const output = new Uint8Array(expected.length);
-    const cipher = api.createAESCipher('gcm', key, { modules: { kernel: bytes.aesGcmSimd } });
+    const exactGcmModules = { kernel: bytes.aesGcm, kernelSimd: bytes.aesGcmSimd };
+    const cipher = api.createAESCipher('gcm', key, { modules: exactGcmModules });
     if (cipher.simd !== true || cipher.encrypt(iv, input, output) !== expected.length ||
-      !output.every((value, index) => value === expected[index])) throw new Error('Single-module SIMD GCM ciphertext');
+      !output.every((value, index) => value === expected[index])) throw new Error('Standalone SIMD GCM ciphertext');
     cipher.destroy();
-    const decipher = api.createAESDecipher('gcm', key, { modules: { kernel: bytes.aesGcmSimd } });
+    const decipher = api.createAESDecipher('gcm', key, { modules: exactGcmModules });
     const plain = new Uint8Array(input.length);
     if (decipher.simd !== true || decipher.decrypt(iv, expected, plain) !== input.length ||
-      !plain.every((value, index) => value === input[index])) throw new Error('Single-module SIMD GCM plaintext');
+      !plain.every((value, index) => value === input[index])) throw new Error('Standalone SIMD GCM plaintext');
     const tampered = Uint8Array.from(expected); tampered[tampered.length - 1] ^= 1;
     plain.fill(73);
     if (decipher.decrypt(iv, tampered, plain) !== -1 || !plain.every(value => value === 73))
@@ -346,8 +348,9 @@ function checkScoped(api, bytes, vectors) {
     for (const field of ['chacha', 'chachaSimd']) {
       if (!bytes[field] || !WebAssembly.validate(bytes[field])) continue;
       const input = Uint8Array.from(row.input), output = new Uint8Array(input.length);
+      const selected = field === 'chacha' ? { chacha: bytes.chacha } : bytes;
       const ctx = api.createChaCha20Xor(Uint8Array.from(row.key), {
-        modules: { [field]: bytes[field] }, capacity: Math.max(16, input.length)
+        modules: selected, capacity: Math.max(16, input.length)
       });
       if (ctx.xor(Uint8Array.from(row.nonce), input, output, row.counter) !== input.length ||
         !output.every((v, i) => v === row.xor[i])) throw new Error('One-file ChaCha20 XOR');
@@ -358,8 +361,9 @@ function checkScoped(api, bytes, vectors) {
     for (const field of ['chacha', 'chachaSimd']) {
       if (!bytes[field] || !WebAssembly.validate(bytes[field])) continue;
       const input = Uint8Array.from(row.input), output = new Uint8Array(input.length);
+      const selected = field === 'chacha' ? { chacha: bytes.chacha } : bytes;
       const ctx = api.createXChaCha20Xor(Uint8Array.from(row.key), {
-        modules: { [field]: bytes[field] }, capacity: Math.max(16, input.length)
+        modules: selected, capacity: Math.max(16, input.length)
       });
       if (ctx.xor(Uint8Array.from(row.nonce), input, output, row.counter) !== input.length ||
         !output.every((v, i) => v === row.xor[i])) throw new Error('One-file XChaCha20 XOR');
@@ -477,8 +481,15 @@ try {
     page.on('pageerror', error => errors.push(error.message));
     const requests = [];
     page.on('request', request => requests.push(new URL(request.url()).pathname));
+    const requestFailures = [];
+    page.on('requestfailed', request => requestFailures.push(request.url() + ': ' + request.failure()?.errorText));
     await page.goto('http://127.0.0.1:' + server.address().port + '/' + policy);
-    await page.waitForFunction(() => !!window.packageAPI);
+    try {
+      await page.waitForFunction(() => !!window.packageAPI);
+    } catch (error) {
+      throw new Error(error.message + '; page errors: ' + errors.join(' | ') +
+        '; failed requests: ' + requestFailures.join(' | ') + '; requests: ' + requests.join(', '));
+    }
     assert.deepEqual(errors, []);
     browserChecks[policy] = await page.evaluate(async ({ policy, serialized, names, entries }) => {
       const vectors = JSON.parse(serialized);

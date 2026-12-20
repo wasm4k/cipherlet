@@ -246,7 +246,6 @@ assert.equal(createAES(bytes(16), { modules }).backend, 'wasm');
 if (modules.ctrSimd) {
   const invalid = createAES(bytes(16), { modules: { ...scalarModules, ctrSimd: new Uint8Array([0]) } });
   assert.equal(invalid.simd, false); invalid.destroy();
-  assert.throws(() => createAES(bytes(16), { modules: { ...modules, ctrSimd: new Uint8Array(4097) } }));
 }
 if (modules.inverseSimd) {
   for (const keySize of [16, 24, 32]) {
@@ -275,6 +274,5 @@ if (modules.inverseSimd) {
   }
   const invalid = createAES(bytes(16), { modules: { ...scalarModules, inverseSimd: new Uint8Array([0]) } });
   assert.equal(invalid.simd, false); invalid.destroy();
-  assert.throws(() => createAES(bytes(16), { modules: { ...modules, inverseSimd: new Uint8Array(4097) } }));
 }
 console.log(`AES: ${checks} comparisons passed against Node crypto and SubtleCrypto (JS + Wasm)`);

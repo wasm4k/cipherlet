@@ -21,7 +21,9 @@ function initializeSalsa(key, options, capacity, nonceFactory, core) {
   var b = core.bytes, w = core.words;
   var backend = core.backend, useSimd = core.simd, dead = false, extended = !!nonceFactory;
   var stream = core.r;
-  var io = require('./buffer.js')(b, w, capacity, 288, 65216);
+  // Align each private stream window to four complete SIMD batches. Secretbox
+  // adds its 32-byte key prefix to the first payload window to fill this size.
+  var io = require('./buffer.js')(b, w, capacity, 288, 65024);
   w[48] = 1;
   if (b[192] !== 1) throw new Error('little-endian host required');
   w[48] = 0; b.set(key); if (extended) b.set(key, 224);

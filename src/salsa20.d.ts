@@ -6,16 +6,16 @@ export interface Salsa20Backend {
 }
 
 /** Freestanding Salsa20/XSalsa20 and Poly1305 kernel. Package artifacts are audited to at most 4096 bytes. */
-export type Salsa20Modules =
-  /** Caller-loaded scalar salsa.wasm; selected alone. */
-  { salsa: WasmBinary; salsaSimd?: never } |
-  /** Caller-supplied complete SIMD kernel; selected alone. Setup throws if the browser cannot use it. */
-  { salsaSimd: WasmBinary; salsa?: never };
+export interface Salsa20Modules {
+  /** Caller-loaded scalar salsa.wasm, required for all Salsa operations. */
+  salsa: WasmBinary;
+  /** Optional four-block salsa-simd.wasm stream accelerator. Scalar remains the fallback. */
+  salsaSimd?: WasmBinary;
+}
 
-/** Caller-owned instance for exactly one complete Salsa kernel on a fixed page. */
+/** Caller-owned scalar instance and optional SIMD accelerator on a fixed page. */
 export type Salsa20Instances =
-  { salsa: WebAssembly.Instance; salsaSimd?: never; memory?: WebAssembly.Memory } |
-  { salsaSimd: WebAssembly.Instance; salsa?: never; memory?: WebAssembly.Memory };
+  { salsa: WebAssembly.Instance; salsaSimd?: WebAssembly.Instance; memory?: WebAssembly.Memory };
 /** Options read only during explicit synchronous Salsa setup. */
 export interface Salsa20Options {
   /** Explicitly imported JavaScript or Wasm backend. No backend is loaded implicitly. */
@@ -24,7 +24,7 @@ export interface Salsa20Options {
   capacity?: number;
   /** Caller-loaded module bytes. */
   modules?: Salsa20Modules;
-  /** Exact caller-owned scalar or SIMD Wasm instance on one page; memory ownership is the caller's responsibility. */
+  /** Caller-owned scalar Wasm instance and optional SIMD accelerator; memory ownership is the caller's responsibility. */
   instances?: Salsa20Instances;
 }
 /**
@@ -36,7 +36,7 @@ export interface Salsa20Options {
 export interface Salsa20 {
   /** Selected execution backend. */
   readonly backend: 'wasm' | 'js';
-  /** Whether the exact Salsa SIMD kernel was selected. False for JS and scalar Wasm. */
+  /** Whether the optional Salsa SIMD stream accelerator was selected. False for JS and scalar Wasm. */
   readonly simd: boolean;
   /** Maximum stream bytes per call. */
   readonly capacity: number;

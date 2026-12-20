@@ -8,7 +8,7 @@ const dir = process.env.CRYPTO4K_BUILD_DIR;
 assert(dir, 'Set CRYPTO4K_BUILD_DIR');
 const salsaModules = loadSalsaModules(dir);
 const scalarSalsaModules = { salsa: salsaModules.salsa };
-const simdSalsaModules = salsaModules.salsaSimd ? { salsaSimd: salsaModules.salsaSimd } : null;
+const simdSalsaModules = salsaModules.salsaSimd ? { ...scalarSalsaModules, salsaSimd: salsaModules.salsaSimd } : null;
 const isSalsaFactory = name => name === 'createSalsa20' || name === 'createXSalsa20';
 const modules = loadModules(dir), scalarModules = { ...modules }, aesModeModules = loadAESModeModules(dir);
 const chachaModules = loadChaChaModules(dir);
@@ -136,37 +136,98 @@ const ownedContext = sandbox.exports.createAES(new Uint8Array(16), {
   backend: 'wasm', modules: { ...prepared, aes: ownedCode.aes }, gcm: false
 });
 ownedContext.destroy();
-assert.throws(() => sandbox.exports.prepareModules({ aes: new Uint8Array(4097) }), /size/);
+const fakeByteArray = {
+  [Symbol.toStringTag]: 'Uint8Array', BYTES_PER_ELEMENT: 1, length: 16,
+  byteLength: 16, byteOffset: 0, buffer: new ArrayBuffer(16)
+};
+assert.throws(() => sandbox.exports.createAES(fakeByteArray, {
+  backend: 'wasm', modules: { ...prepared, ghash: undefined }, gcm: false
+}), /AES key length/, 'typed-array validation rejects lookalike objects');
+const savedIsView = sandbox.ArrayBuffer.isView;
+sandbox.ArrayBuffer.isView = undefined;
+try {
+  const legacyViewContext = sandbox.exports.createAES(new Uint8Array(16), {
+    backend: 'wasm', modules: { ...prepared, ghash: undefined }, gcm: false
+  });
+  legacyViewContext.destroy();
+} finally {
+  sandbox.ArrayBuffer.isView = savedIsView;
+}
 assert.throws(() => sandbox.exports.prepareModules({ aes: new Uint8Array([0]) }));
 assert.throws(() => sandbox.exports.prepareModules({ aes: {} }));
 assert.throws(() => sandbox.exports.prepareModules(null), /modules/);
+function appendCustomSection(bytes, extraLength) {
+  const name = [4, 99, 117, 115, 116];
+  const sectionLength = name.length + extraLength;
+  const encodedLength = [];
+  let value = sectionLength;
+  do {
+    let byte = value & 127;
+    value >>>= 7;
+    if (value) byte |= 128;
+    encodedLength.push(byte);
+  } while (value);
+  const result = new Uint8Array(bytes.length + 1 + encodedLength.length + sectionLength);
+  result.set(bytes);
+  let at = bytes.length;
+  result[at++] = 0;
+  result.set(encodedLength, at); at += encodedLength.length;
+  result.set(name, at);
+  return result;
+}
+const largerThanReleaseLimit = sandbox.exports.prepareModules({ aes: appendCustomSection(modules.aes, 5000) });
+assert(largerThanReleaseLimit.aes.byteLength > 4096, 'runtime accepts valid caller-modified modules above the release size limit');
+const oversizedContext = sandbox.exports.createAES(new Uint8Array(16), {
+  backend: 'wasm', modules: { ...prepared, aes: largerThanReleaseLimit.aes, ghash: undefined }, gcm: false
+});
+assert.equal(oversizedContext.backend, 'wasm', 'runtime can instantiate a valid oversized caller module');
+oversizedContext.destroy();
 simdAllowed = false;
 const unsupportedCode = sandbox.exports.prepareModules(allModules);
 const preparedFallback = sandbox.exports.createAES(new Uint8Array(16), { backend: 'wasm', modules: unsupportedCode });
 assert.equal(preparedFallback.simd, false);
 preparedFallback.destroy();
 simdAllowed = true;
-// Exact SIMD selections never consult or initialize a scalar fallback.
+// Optional exact SIMD kernels select the supplied scalar kernel during setup.
 // Simulate an engine that rejects every SIMD binary during synchronous setup.
 simdAllowed = false;
 const exactKey = new Uint8Array(32);
-assert.throws(() => sandbox.exports.createAESCipher('ctr', exactKey, {
-  modules: { kernel: aesModeModules.aesCtrSimd }
-}), /compiled unsupported SIMD/);
-assert.throws(() => sandbox.exports.createAESCipher('ccm', exactKey, {
-  modules: { aes: modules.aes, ctrSimd: aesModeModules.aesCtrSimd }
-}), /compiled unsupported SIMD/);
-assert.throws(() => sandbox.exports.createAESCipher('gcm', exactKey, {
-  modules: { kernel: aesModeModules.aesGcmSimd }
-}), /compiled unsupported SIMD/);
-for (const factory of ['createChaCha20', 'createXChaCha20'])
-  assert.throws(() => sandbox.exports[factory](new Uint8Array(32), {
-    backend: 'wasm', modules: { chachaSimd: unsupportedCode.chachaSimd }
-  }), 'exact ChaCha SIMD selection must throw when unsupported');
-if (unsupportedCode.salsaSimd) for (const factory of ['createSalsa20', 'createXSalsa20'])
-  assert.throws(() => sandbox.exports[factory](new Uint8Array(32), {
-    backend: 'wasm', modules: { salsaSimd: unsupportedCode.salsaSimd }
-  }), 'exact Salsa SIMD selection must throw when unsupported');
+const exactCtrFallback = sandbox.exports.createAESCipher('ctr', exactKey, {
+  modules: { kernel: aesModeModules.aesCtr, kernelSimd: aesModeModules.aesCtrSimd }
+});
+assert.equal(exactCtrFallback.simd, false, 'exact AES-CTR uses its scalar fallback');
+exactCtrFallback.destroy();
+const exactCcmFallback = sandbox.exports.createAESCipher('ccm', exactKey, {
+  modules: { aes: modules.aes, ctr: aesModeModules.aesCtr, ctrSimd: aesModeModules.aesCtrSimd }
+});
+assert.equal(exactCcmFallback.simd, false, 'CCM uses its scalar CTR fallback');
+exactCcmFallback.destroy();
+const exactGcmFallback = sandbox.exports.createAESCipher('gcm', exactKey, {
+  modules: { kernel: aesModeModules.aesGcm, kernelSimd: aesModeModules.aesGcmSimd }
+});
+assert.equal(exactGcmFallback.simd, false, 'exact AES-GCM uses its scalar fallback');
+exactGcmFallback.destroy();
+if (modules.inverseSimd) {
+  const exactCbcFallback = sandbox.exports.createAESDecipher('cbc', exactKey, {
+    modules: { kernel: aesModeModules.aesInverse, kernelSimd: modules.inverseSimd }
+  });
+  assert.equal(exactCbcFallback.simd, false, 'exact AES-CBC decryption uses its scalar fallback');
+  exactCbcFallback.destroy();
+}
+for (const factory of ['createChaCha20', 'createXChaCha20']) {
+  const fallback = sandbox.exports[factory](new Uint8Array(32), {
+    backend: 'wasm', modules: { chacha: unsupportedCode.chacha, chachaSimd: unsupportedCode.chachaSimd }
+  });
+  assert.equal(fallback.simd, false, 'ChaCha must use scalar when optional SIMD is unsupported');
+  fallback.destroy();
+}
+if (unsupportedCode.salsaSimd) for (const factory of ['createSalsa20', 'createXSalsa20']) {
+  const fallback = sandbox.exports[factory](new Uint8Array(32), {
+    backend: 'wasm', modules: { salsa: unsupportedCode.salsa, salsaSimd: unsupportedCode.salsaSimd }
+  });
+  assert.equal(fallback.simd, false, 'Salsa must use scalar when optional SIMD is unsupported');
+  fallback.destroy();
+}
 simdAllowed = true;
 const input = new Uint8Array(65536).fill(9), iv = new Uint8Array(16), aad = new Uint8Array(20003).fill(6);
 const output = new Uint8Array(65552), plain = new Uint8Array(65552);
@@ -222,12 +283,7 @@ for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true
   const backend = variant === 'js' ? 'js' : 'wasm';
   const nonce = new Uint8Array(extended ? 24 : 12);
   const selectedModules = variant === 'scalar' ? { chacha: chachaModules.chacha } :
-    variant === 'simd' || variant === 'unsupported' ? { chachaSimd: chachaModules.chachaSimd } : undefined;
-  if (variant === 'unsupported') {
-    assert.throws(() => sandbox.exports[extended ? 'createXChaCha20' : 'createChaCha20'](
-      new Uint8Array(32).fill(7), { backend, modules: selectedModules, capacity: input.length }), /compiled unsupported SIMD/);
-    continue;
-  }
+    variant === 'simd' || variant === 'unsupported' ? chachaModules : undefined;
   const context = sandbox.exports[extended ? 'createXChaCha20' : 'createChaCha20'](new Uint8Array(32).fill(7), { backend,
     modules: selectedModules, capacity: input.length });
   assert.equal(context.simd, variant === 'simd');
@@ -258,6 +314,7 @@ for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true
   } finally { blocked = false; Uint8Array.prototype.subarray = savedSubarray; }
   assert.equal(allocations, before, 'ChaCha/XChaCha calls allocate no data buffers');
 }
+simdAllowed = true;
 for (const capacity of [16, 65536, 1048576]) for (const extended of [false, true]) for (const variant of ['js', 'scalar', ...(salsaModules.salsaSimd ? ['simd'] : [])]) {
   simdAllowed = variant !== 'unsupported';
   const backend = variant === 'js' ? 'js' : 'wasm';
@@ -344,9 +401,11 @@ if (modules.inverseSimd || modules.forwardSimd) for (const variant of ['scalar',
 }
 if (salsaModules.salsaSimd) {
   simdAllowed = false;
-  assert.throws(() => sandbox.exports.createXSalsa20(new Uint8Array(32).fill(7), {
-    backend: 'wasm', modules: { salsaSimd: unsupportedCode.salsaSimd }
-  }));
+  const fallback = sandbox.exports.createXSalsa20(new Uint8Array(32).fill(7), {
+    backend: 'wasm', modules: { salsa: unsupportedCode.salsa, salsaSimd: unsupportedCode.salsaSimd }
+  });
+  assert.equal(fallback.simd, false);
+  fallback.destroy();
   simdAllowed = true;
 }
 // Native fill is optional: every context must erase its entire page(s) on

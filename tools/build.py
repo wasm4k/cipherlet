@@ -103,7 +103,7 @@ def main():
              "aes-xts-forward", "aes-xts-decrypt", "chacha", "salsa"]
     if "simd128" in features:
         names.extend(["ctr-simd", "aes-ctr-simd", "aes-gcm-simd", "forward-simd",
-                      "inverse-simd", "chacha-simd"])
+                      "inverse-simd", "chacha-simd", "salsa-simd"])
     for name in names:
         simd = name.endswith("-simd")
         min_pages, max_pages = memory_pages(name)

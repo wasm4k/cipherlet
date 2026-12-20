@@ -5,6 +5,10 @@ import { WasmBinary, WasmInstances } from './prepare.js';
 /** Complete-message AES operations supported by directional Wasm sessions. */
 export type AESMode = 'ctr' | 'cbc' | 'gcm' | 'ccm' | 'kw' | 'kwp' | 'xts';
 
+// Keep mode inference anchored to the explicit `mode` argument on TS versions
+// that predate the built-in NoInfer type.
+type NoInferMode<M extends AESMode> = [M][M extends any ? 0 : never];
+
 /** Existing split kernels for this mode and direction. */
 export type AESOperationModules<M extends AESMode, D extends 'encrypt' | 'decrypt'> =
   M extends 'gcm' ? Pick<AESModules, 'aes' | 'ctr' | 'ctrSimd'> & { ghash: WasmBinary } :
@@ -16,12 +20,19 @@ export type AESOperationModules<M extends AESMode, D extends 'encrypt' | 'decryp
   M extends 'cbc' ? Pick<AESModules, 'aes' | 'inverse' | 'inverseSimd'> :
     Pick<AESModules, 'aes' | 'inverse'>;
 
-/** One scalar operation binary and an optional SIMD replacement with scalar fallback. */
-export interface AESOperationKernel {
+type AESOperationAcceleration<M extends AESMode, D extends 'encrypt' | 'decrypt'> =
+  M extends 'ctr' | 'gcm' ? WasmBinary :
+  M extends 'cbc' ? (D extends 'decrypt' ? WasmBinary : never) : never;
+type AESOperationInstanceAcceleration<M extends AESMode, D extends 'encrypt' | 'decrypt'> =
+  M extends 'ctr' | 'gcm' ? WebAssembly.Instance :
+  M extends 'cbc' ? (D extends 'decrypt' ? WebAssembly.Instance : never) : never;
+
+/** One scalar operation binary and an optional matching SIMD replacement. */
+export interface AESOperationKernel<M extends AESMode = AESMode, D extends 'encrypt' | 'decrypt' = 'encrypt' | 'decrypt'> {
   /** Scalar binary for the requested mode and direction. */
   kernel: WasmBinary;
   /** SIMD binary for the same operation. Setup selects `kernel` when SIMD is unsupported. */
-  kernelSimd?: WasmBinary;
+  kernelSimd?: AESOperationAcceleration<M, D>;
   aes?: never;
   inverse?: never;
   ctr?: never;
@@ -31,12 +42,12 @@ export interface AESOperationKernel {
   forwardSimd?: never;
 }
 
-/** Caller-owned scalar operation instance and optional SIMD replacement. */
-export interface AESOperationKernelInstances {
+/** Caller-owned scalar operation instance and optional matching SIMD replacement. */
+export interface AESOperationKernelInstances<M extends AESMode = AESMode, D extends 'encrypt' | 'decrypt' = 'encrypt' | 'decrypt'> {
   /** Scalar instance for the requested mode and direction. */
   kernel: WebAssembly.Instance;
   /** SIMD instance for the same operation when the caller has instantiated it. */
-  kernelSimd?: WebAssembly.Instance;
+  kernelSimd?: AESOperationInstanceAcceleration<M, D>;
   /** Imported fixed memory, when the instance does not re-export it. */
   memory?: WebAssembly.Memory;
   aes?: never;
@@ -55,8 +66,8 @@ export type AESOperationOptions<M extends AESMode, D extends 'encrypt' | 'decryp
 } & (
   { modules: AESOperationModules<M, D>; instances?: never } |
   { instances: WasmInstances<AESOperationModules<M, D>>; modules?: never } |
-  (M extends 'ccm' ? never : { modules: AESOperationKernel; instances?: never }) |
-  (M extends 'ccm' ? never : { instances: AESOperationKernelInstances; modules?: never })
+  (M extends 'ccm' ? never : { modules: AESOperationKernel<M, D>; instances?: never }) |
+  (M extends 'ccm' ? never : { instances: AESOperationKernelInstances<M, D>; modules?: never })
 );
 
 type Encrypt<M extends AESMode> =
@@ -89,6 +100,6 @@ export interface AESDecipher<M extends AESMode> extends Session {
   readonly decrypt: Decrypt<M>;
 }
 /** Create an encryptor for one AES mode. A supplied SIMD module falls back synchronously to its scalar `kernel`. */
-export function createAESCipher<M extends AESMode>(mode: M, key: Uint8Array, options: AESOperationOptions<M, 'encrypt'>): AESCipher<M>;
+export function createAESCipher<M extends AESMode>(mode: M, key: Uint8Array, options: AESOperationOptions<NoInferMode<M>, 'encrypt'>): AESCipher<M>;
 /** Create a decryptor for one AES mode. A supplied SIMD module falls back synchronously to its scalar `kernel`. */
-export function createAESDecipher<M extends AESMode>(mode: M, key: Uint8Array, options: AESOperationOptions<M, 'decrypt'>): AESDecipher<M>;
+export function createAESDecipher<M extends AESMode>(mode: M, key: Uint8Array, options: AESOperationOptions<NoInferMode<M>, 'decrypt'>): AESDecipher<M>;

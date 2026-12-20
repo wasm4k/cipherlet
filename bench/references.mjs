@@ -1,9 +1,10 @@
 // Resolve optional development references without installing runtime dependencies.
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve, dirname, join, relative } from 'node:path';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 
 export function referenceEntries(names) {
   const entries = {};
@@ -32,6 +33,24 @@ export function referenceEntries(names) {
 
 export function referenceMetadata(entries) {
   const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
+  // awasm embeds each target as base64 in generated JavaScript. Decode one
+  // target into scratch and let wabt inspect its instructions. This records
+  // the actual target feature set instead of relying on a package description
+  // that may change independently of the generated module.
+  const targetSimd = file => {
+    const source = readFileSync(file, 'utf8');
+    const match = source.match(/atob\(\s*(['"])([^'"]+)\1\s*\)/);
+    if (!match) throw new Error('Cannot locate embedded Wasm in ' + file);
+    const scratch = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'cipherlet-awasm-'));
+    const binary = join(scratch, 'target.wasm');
+    try {
+      writeFileSync(binary, Buffer.from(match[2], 'base64'));
+      const wat = execFileSync(process.env.WASM2WAT || 'wasm2wat', [binary], { encoding: 'utf8' });
+      return /\bv128\b|\b[if]\d+x\d+\./.test(wat);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  };
   return Object.fromEntries(Object.entries(entries).map(([name, { entry, backends }]) => {
     let dir = dirname(entry);
     while (!existsSync(join(dir, 'package.json')) && dirname(dir) !== dir) dir = dirname(dir);
@@ -50,9 +69,13 @@ export function referenceMetadata(entries) {
     if (name === 'awasm' || name === 'awasmJs') {
       const backend = name === 'awasm' ? 'wasm' : 'js';
       metadata.backendHashes = {};
+      if (backend === 'wasm') metadata.backendSimd = {};
       for (const [mode, stem] of Object.entries(backends || { ctr: 'aes_ctr', cbc: 'aes_cbc', gcm: 'aes_gcm' })) {
         const file = join(dir, 'targets', backend, stem + '.js');
-        if (existsSync(file)) metadata.backendHashes[mode] = hash(file);
+        if (existsSync(file)) {
+          metadata.backendHashes[mode] = hash(file);
+          if (backend === 'wasm') metadata.backendSimd[mode] = targetSimd(file);
+        }
       }
     }
     return [name, metadata];

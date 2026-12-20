@@ -49,7 +49,7 @@ export function secretboxOracle(key,nonce,input) {
 }
 export function salsaVectors() {
   const vectors=[];
-  for(const extended of [false,true]) for(const n of [0,1,2,7,15,16,17,31,32,33,47,63,64,65,127,128,129,255,256,257,4095,4096,4097,8191,16383,65183,65184,65185,65200,65215,65216,65217,65247,65248,65249,65536,130399,130400,130401,130431,130432,130433]) {
+  for(const extended of [false,true]) for(const n of [0,1,2,7,15,16,17,31,32,33,47,63,64,65,127,128,129,255,256,257,4095,4096,4097,65023,65024,65025,65183,65184,65185,65200,65215,65216,65217,65247,65248,65249,65536,130399,130400,130401,130431,130432,130433]) {
     const key=randomBytes(32),nonce=randomBytes(extended?24:8),input=randomBytes(n);
     vectors.push({extended,key:[...key],nonce:[...nonce],input:[...input],raw:[...salsaOracle(key,nonce,input)],
       sealed:extended?[...secretboxOracle(key,nonce,input)]:null});
@@ -64,7 +64,7 @@ export function checkSalsa(lib, modules, vectors, variants) {
   for(const variant of variants || ['js','scalar',...(modules.salsaSimd?['simd']:[])]) for(const v of vectors)
     for(const capacity of [Math.max(16,v.input.length),...([255,256,257,8191,16383].includes(v.input.length)?[65536]:[])]) {
     const backend=variant==='js'?'js':'wasm';
-    const selected=variant==='scalar'?{salsa:modules.salsa}:variant==='simd'?{salsaSimd:modules.salsaSimd}:modules;
+    const selected=variant==='scalar'?{salsa:modules.salsa}:variant==='simd'?{salsa:modules.salsa,salsaSimd:modules.salsaSimd}:modules;
     const key=new Uint8Array(v.key),nonce=new Uint8Array(v.nonce),input=new Uint8Array(v.input),n=input.length;
     const ctx=lib[v.extended?'createXSalsa20':'createSalsa20'](key,{backend,modules:selected,capacity});
     if(ctx.backend!==backend||ctx.simd!==(variant==='simd'))throw new Error('backend selection');

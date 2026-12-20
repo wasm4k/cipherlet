@@ -65,6 +65,7 @@ for (const task of tasks) {
   for (const [name, reference] of Object.entries(report.references)) {
     references[name] = { package: reference.package, version: reference.version,
       entries: { ...references[name]?.entries, [reference.entry]: reference.sha256 },
+      backendSimd: { ...references[name]?.backendSimd, ...reference.backendSimd },
       backendHashes: { ...references[name]?.backendHashes, ...reference.backendHashes } };
   }
   assert(report.results.length > 0, task.name + ' produced no measurements');
@@ -109,6 +110,9 @@ for (const row of cases) for (const [name, comparison] of Object.entries(row.com
 lines.push('', 'Reference packages: ' + Object.values(references).map(value => '`' + value.package + '@' + value.version + '`').join(', ') + '.',
   'Native comparisons use OpenSSL ' + process.versions.openssl + ' through Node crypto.', '',
   'Runtime source SHA-256: `' + sourceHash + '`.', '', '| Wasm binary | SHA-256 |', '| --- | --- |');
+if (references.awasm?.backendSimd) lines.splice(lines.length - 4, 0,
+  'awasm-noble Wasm SIMD targets by operation: ' + Object.entries(references.awasm.backendSimd)
+    .map(([name, simd]) => name + ' ' + (simd ? 'SIMD' : 'scalar')).join(', ') + '.', '');
 for (const [name, digest] of Object.entries(binaries)) lines.push('| ' + name + '.wasm | `' + digest + '` |');
 const document = lines.join('\n') + '\n';
 assert(!/\/mnt\/|\/home\/|\/Users\//.test(document), 'Local paths in generated report');

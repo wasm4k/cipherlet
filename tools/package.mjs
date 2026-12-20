@@ -30,7 +30,7 @@ const audit = JSON.parse(readFileSync(join(build, 'sizes.json'), 'utf8'));
 const names = ['aes', 'inverse', 'ctr', 'ghash', 'aes-ctr', 'aes-gcm', 'aes-inverse', 'chacha', 'salsa',
   'aes-xts-forward', 'aes-xts-decrypt',
   'ctr-simd', 'aes-ctr-simd', 'aes-gcm-simd', 'forward-simd', 'inverse-simd',
-  'chacha-simd'];
+  'chacha-simd', 'salsa-simd'];
 assert.deepEqual(Object.keys(audit).sort(), names.slice().sort(), 'Package every audited scalar and SIMD module');
 
 function write(file, content) {

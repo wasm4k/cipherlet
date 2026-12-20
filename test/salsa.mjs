@@ -3,7 +3,7 @@ import lib from './library.js';
 import { loadSalsaModules } from '../tools/modules.mjs';
 import { salsaOracle, salsaVectors, checkSalsa } from './salsa-vectors.mjs';
 const modules=loadSalsaModules(process.env.CRYPTO4K_BUILD_DIR),vectors=salsaVectors();
-const scalarModules={salsa:modules.salsa},simdModules=modules.salsaSimd?{salsaSimd:modules.salsaSimd}:null;
+const scalarModules={salsa:modules.salsa},simdModules=modules.salsaSimd?{...scalarModules,salsaSimd:modules.salsaSimd}:null;
 const count=checkSalsa(lib,modules,vectors);
 // Published TweetNaCl secretbox vectors, including an empty and partial message.
 for(const row of [
@@ -34,9 +34,13 @@ for(const backend of ['js','wasm']) {
   c.destroy();
 }
 assert.throws(()=>lib.createXSalsa20(new Uint8Array(32),{backend:'wasm',modules:{salsaSimd:new Uint8Array([0])}}));
-assert.throws(()=>lib.createXSalsa20(new Uint8Array(32),{backend:'wasm',modules:{salsa:modules.salsa,salsaSimd:modules.salsa}}),/exactly one/);
+if(simdModules) {
+  const fallback=lib.createSalsa20(new Uint8Array(32),{backend:'wasm',modules:{salsa:modules.salsa,salsaSimd:new Uint8Array([0])}});
+  assert.equal(fallback.simd,false);fallback.destroy();
+  const accelerated=lib.createXSalsa20(new Uint8Array(32),{backend:'wasm',modules:simdModules});
+  assert.equal(accelerated.simd,true);accelerated.destroy();
+}
 assert.throws(()=>lib.createSalsa20(new Uint8Array(16)),/key/);
 assert.throws(()=>lib.createSalsa20(new Uint8Array(32),{backend:'wasm'}),/modules/);
-assert.throws(()=>lib.createSalsa20(new Uint8Array(32),{modules:{salsaSimd:new Uint8Array(4097)}}),/size/);
 for(const capacity of [15,-1,NaN,Infinity,0x80000000])assert.throws(()=>lib.createSalsa20(new Uint8Array(32),{capacity}),/capacity/);
 console.log(`Salsa20/XSalsa20/secretbox: ${count} API checks, published vectors and 64-bit counter boundaries passed`);

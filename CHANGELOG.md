@@ -8,8 +8,19 @@ does not track instance or memory ownership; reusing memory while a context is
 live is undefined behavior.
 
 Directional Wasm AES sessions load only the kernels for the selected mode
-and direction. Raw ChaCha20 XOR can use a single scalar or SIMD instance.
-Both APIs reuse existing Wasm binaries and accept caller-owned memory.
+and direction. Raw ChaCha20 XOR and the full ChaCha/Salsa stream APIs require
+a scalar kernel and can accept a matching SIMD instance. Both API families
+reuse existing Wasm binaries and accept caller-owned memory. AES
+CTR, GCM and CBC decryption sessions, CCM's CTR kernel, and the ChaCha and
+Salsa stream families accept an optional SIMD accelerator beside the required
+scalar fallback. Setup selects scalar Wasm when SIMD is unavailable. Salsa's
+SIMD module processes four-block batches and leaves short inputs and tails to
+the scalar kernel.
+
+The 4096-byte Wasm limit is checked during release builds and packaging. Runtime
+setup accepts caller-provided modules without enforcing that limit. Oversized,
+modified or ABI-incompatible caller modules are unsupported and have undefined
+behavior. Cross-realm Uint8Array keys are accepted.
 
 The single-kernel AES-GCM binary fuses payload counter and GHASH work. Its
 private kernel ABI changed; replace adapters and Wasm assets together.
