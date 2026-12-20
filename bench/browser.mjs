@@ -21,7 +21,7 @@ const sizes = (process.env.BENCH_SIZES || '16,1024,16384,65536,1048576').split('
 const modes = (process.env.BENCH_MODES || (native ? 'gcm' : 'ctr,cbc,gcm')).split(',');
 const directions = (process.env.BENCH_DIRECTIONS || (native ? 'encrypt' : 'encrypt,decrypt')).split(',');
 if (native) {
-  assert(comparisons.length === 1, 'Select one WebCrypto pair per process: jsVsNative or wasmVsNative');
+  assert(comparisons.length === 1, 'Select one WebCrypto pair per process: jsVsNative, scalarVsNative or wasmVsNative');
   assert(modes.length === 1 && modes[0] === 'gcm' && directions.length === 1 && directions[0] === 'encrypt',
     'Browser-native timing supports AES-GCM encryption');
 }

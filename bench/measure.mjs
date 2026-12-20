@@ -18,6 +18,7 @@ export function selectComparisons(include) {
     { name: 'jsVsStablelib', baseline: 'stablelib', candidate: 'js' },
     { name: 'wasmVsStablelib', baseline: 'stablelib', candidate: 'wasm' },
     { name: 'wasmVsNative', baseline: 'native', candidate: 'wasm' },
+    { name: 'scalarVsNative', baseline: 'native', candidate: 'scalar' },
     { name: 'jsVsNative', baseline: 'native', candidate: 'js' },
     { name: 'scalarVsAwasm', baseline: 'awasm', candidate: 'scalar' }
   ];

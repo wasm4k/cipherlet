@@ -26,6 +26,7 @@ assert(!browserMode||!names.includes('native'),'Native OpenSSL timing is Node-on
 assert(!modes.some(m=>m==='ccm'||m==='xts')||!names.some(n=>n==='noble'||n==='awasm'),'These references have no CCM/XTS implementation');
 const options={modes,comparisons,samples:+(process.env.BENCH_SAMPLES||15),duration:+(process.env.BENCH_MS||100),
   warmup:process.env.BENCH_WARMUP_MS===undefined?undefined:Number(process.env.BENCH_WARMUP_MS),
+  reverse:process.env.BENCH_REVERSE==='1',
   keyBits:+(process.env.BENCH_KEY_BITS||256),
   sizes:(process.env.BENCH_SIZES||'32,256,4096').split(',').map(Number),directions:(process.env.BENCH_DIRECTIONS||'encrypt,decrypt').split(',')};
 assert((modes.includes('xts')?[128,256]:[128,192,256]).includes(options.keyBits),'AES key bits');

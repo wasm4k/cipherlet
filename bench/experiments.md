@@ -100,6 +100,11 @@ and the [follow-up experiments](#aes-follow-up-experiments) for the later trials
 | Backward native copies for forward-overlapping output | Retained in the shared transfer helper. Bounded 64 KiB views replace the large byte memmove used when authenticated ciphertext overlaps its destination. Two idle-qualified Chromium runs improve 1 MiB Wasm ChaCha/secretbox decryption about 77–81%. Several intervening runs miss the idle gate and remain diagnostic. Native `set` handles each overlapping window; processing windows backward preserves earlier input. Runtime checks exercise large forward overlaps while rejecting new data buffers and views larger than one page. |
 | Follow-up validation and V8 diagnostics | Final Node, Chromium and WebKit correctness suites pass, including SubtleCrypto where supported; ES5, types, fixed-memory, erasure and binary audits pass. Focused post-warmup CPU/JIT/native traces retain fast shared context maps without recurring cipher deoptimization. Separate allocation profiles show the existing bounded output view at roughly 96 bytes per uneven-length secretbox call; no new data buffers are permitted. An idle-qualified final Chromium ChaCha SIMD matrix passes every 20% lower-bound gate at 4 KiB/1 MiB in both directions. Most fresh noble/awasm reference runs and the final combined overlap matrix miss the host-idle gate and remain diagnostic; retention rests on the isolated qualifying pairs. No universal reference lead is established. |
 | Further radix-2^32 Poly1305 scheduling | Not retained. Sequential product evaluation, parallel carry preparation and interleaved products compile identically. Delaying bounded top-limb products slightly slows measured AEAD calls. A countdown loop saves about 300 bytes without a throughput gain; precomputed folded key terms fit after disabling duplicate key-setup inlining but do not establish a gain. Polynomial and API checks pass. |
+| Fused CCM payload loop | Rejected after correctness and audit checks. The one-page Wasm module fit at 3,188 bytes and passed 1,219 CCM vectors plus 36,642 API assertions. Four reversed-order public-call comparisons measured 0.65–0.79× the existing split AES/CTR context for AES-256 at 4 KiB and 64 KiB. |
+| Salsa SIMD round-loop unrolling disabled | Not retained. The module shrank from 3,294 to 2,430 bytes, but complete Salsa calls measured 0.958–0.963× the current SIMD build. XSalsa/secretbox rows were host-noisy and showed no candidate win. |
+| Skip redundant AES-CTR input loads in handwritten JS | Not retained. Correctness passed across the AES suite. Matched public-call pairs in Node and Chromium ranged from 0.959× to 1.011× candidate/current, with all confidence intervals crossing parity. |
+| AES SIMD compiler optimization levels | Not retained. `tools/build.py --opt=-Oz` and `--opt=-Os` were compared with the current `-O3` build using warmed AES-256 CTR and GCM encrypt calls at 4 KiB and 64 KiB, with key setup outside timing. `-Oz` used 21 × 100 ms paired samples and a reversed-order repeat. Candidate/current medians ranged from 0.939× to 1.312×, but the lone 1.312× GCM result had 26.6% relative IQR and reversed to 0.987×; the other comparisons stayed near parity or below it. The `-Os` 15 × 80 ms probe was noisy and showed no consistent win. The 2,751-byte CTR SIMD module and 4,062-byte AES-GCM SIMD module remain built with the current settings. |
+| AES SIMD ShiftRows using `i8x16.shuffle` | Not retained. The candidate changed the CTR SIMD and standalone AES-CTR SIMD kernels while preserving swizzle in AES-GCM SIMD. The full SIMD build passed the structural and 4 KiB module-size gates, including 2,875-byte CTR SIMD, 4,035-byte standalone AES-CTR SIMD and 4,062-byte AES-GCM SIMD. AES comparisons passed Node crypto/SubtleCrypto checks and exercised CTR/GCM encrypt/decrypt for 128-, 192- and 256-bit keys at 4 KiB and 64 KiB. Two Node processes used 15 × 80 ms adjacent pairs after 400 ms warmup, with the second reversing order. Of 48 public-call comparisons, 40 passed the spread gate; every stable interval was below parity, with candidate/current medians from 0.777× to 0.907×. The remaining eight were noisy. The repeated slowdown rejects the shuffle candidate. |
 | AES chaining masks, cached endpoint keys and transposed GHASH tables | Not retained. Branch masking slightly slows bulk CBC/CCM. Keeping first/last round keys in locals and transposing the existing 64 KiB GHASH table produce mostly parity; key-length specialization exceeds the module cap. All fitting candidates pass the AES and mode suites. |
 | ChaCha padding and AEAD finalization in Wasm | Not retained. Helpers fit at 3908–3957 bytes and pass correctness, but isolated longer-warmup repeats reduce earlier apparent gains to mostly parity or small losses. Keep the existing framing. |
 | Secretbox initial-key transfer and clearing in Wasm | Retained in the existing Salsa module, now 3982 bytes. Transfer the first 32 stream bytes, erase their scratch and initialize Poly1305 in one helper; keep key setup out of line to avoid duplication. Two fresh stable Chromium repeats improve 64-byte Wasm encryption about 5–6%; WebKit improves about 5%. Decryption and larger controls include parity. Tests inspect both consumed authenticator state and initial key scratch. Rebuild matching wrappers and binaries. |
@@ -707,3 +712,45 @@ AES-256 stays near parity; Node is mixed. WebKit stays near parity for short
 calls but repeats 1–2% losses at 4 KiB for AES-192/256 and at 1 MiB for
 AES-256. Reject this variant; no short-path implementation clears the
 all-engine gate, and production sources remain unchanged.
+
+### AES key-wrap loop counter follow-up (2026-12-20)
+
+I tested replacing the per-block `count * j + i` counter calculation in the
+RFC 3394 Wasm wrap/unwrap loops with a single running counter. Both rebuilt
+modules passed the fixed-memory audit at 3,856 bytes for AES and 3,489 bytes
+for inverse AES. KW and KWP round trips passed from small keys through 4 KiB.
+Four 21-by-100 ms paired 4 KiB A/B runs had substantial host spread. Their
+confidence intervals crossed parity, and the stable individual results stayed
+within about 3%; there is no repeatable public-operation gain. Separate 4 KiB
+CPU profiles attributed about 90–94% of KW time to AES rounds and about 4% to
+the Wasm wrap loop, so this change would only affect a small fraction of time.
+Reject the candidate and retain the current implementation.
+
+### ChaCha SIMD partial-batch dispatch (2026-12-20)
+
+I tested routing 193–255-byte stream tails through the four-block SIMD loop,
+with the scratch length rounded to 256 bytes. The 4,054-byte candidate passed
+the Wasm audit and a temporary boundary-vector expansion, including input/output
+overlap and near-wrap counter cases. In 21 × 60 ms paired Node samples after
+400 ms warmup, raw XOR ratios were about 1.27–1.34× across both directions;
+AEAD was about 1.14–1.19×. Several reversed-order rows missed the spread gate.
+The idle logs show 27–63% total CPU during Node timing and 17–59% during
+Chromium timing, with a concurrent Chromium renderer at 90–98%. Controls at
+192/256 bytes and 64 KiB measured near parity, but all these timings are
+diagnostic under the host-load policy. I reverted the kernel and boundary
+vectors without running AWASM/Noble comparisons. No throughput claim is made.
+
+### AES-XTS SIMD/scalar Node comparison (2026-12-20)
+
+Focused 21 × 100 ms pairs are diagnostic only. Although several comparisons
+passed the paired-sample spread gate, their pre-run-idle-qualified timing logs
+repeatedly exceeded the 25% total host-load limit. Do not treat these ratios as
+a speedup claim without a clean independent repeat.
+
+### Salsa SIMD high-word fast path (2026-12-20)
+
+Rejected. A 3,337-byte candidate passed the Salsa/XSalsa correctness suite and
+structural audit, but its scalar wrap predicate and select measured 0.99–1.00×
+the current SIMD kernel. The probe also exceeded the host-load limit during
+timing, so it provides no performance evidence for retention. The current
+per-batch vector compare/subtraction remains unchanged.

@@ -8,7 +8,7 @@ No benchmark dependency is part of the library runtime.
 
 The [tracked performance page](../docs/performance.md) covers external baselines
 only. Run one `BENCH_COMPARE` pair per process: `jsVsNoble`, `wasmVsAwasm`,
-`jsVsNative` or `wasmVsNative`. AES also supports
+`jsVsNative`, `scalarVsNative` or `wasmVsNative`. AES also supports
 `mergedScalarVsNoble`, `mergedScalarVsAwasm`, `mergedScalarVsAwasmClone` and
 `mergedScalarVsScalar`. Use `jsVsSodium` and `wasmVsSodium` for XChaCha and
 Salsa-family native calls. CCM/XTS have no matching noble/awasm public API.
@@ -32,8 +32,8 @@ scratch. Include the `Wasm module set SHA-256:` line printed by
 build. Short release CI timings remain in the release report.
 
 For browser-native AES-GCM, build the browser bundle and run one pair per
-process. Use `jsVsNative` for the JavaScript fallback and `wasmVsNative` for
-Wasm. For example:
+process. Use `jsVsNative` for the JavaScript fallback, `scalarVsNative` for
+scalar Wasm and `wasmVsNative` for SIMD Wasm. For example:
 
 ```sh
 node tools/bundle.mjs
@@ -116,7 +116,7 @@ builder checks the rebuilt GCM against Node/OpenSSL, including partial blocks,
 nonstandard IVs and tampering, before publishing the audit manifest. Preserve
 separate results against the shipped library.
 
-In Node, `wasmVsNative` and `jsVsNative` compare AES CTR/CBC/GCM with
+In Node, `wasmVsNative`, `scalarVsNative` and `jsVsNative` compare AES CTR/CBC/GCM with
 OpenSSL, including per-message setup and output allocation. Reports record
 the OpenSSL version. In browsers the same selections use SubtleCrypto for
 GCM encryption, as described above.
@@ -183,6 +183,8 @@ caller outputs for raw streams; noble also accepts an AEAD output, while the
 awasm AEAD adapter allocates. `BENCH_COMPARE=wasmVsNative,jsVsNative` adds a Node-only
 comparison including native per-message setup and output allocation. Each
 adapter is checked against native expected bytes before and after timing.
+Use `BENCH_REVERSE=1` for reversed warmup and starting order in an independent
+pair repeat.
 Use `BENCH_COMPARE=wasmVsScalar BENCH_VARIANT_GATE=1` to enforce the 20% ChaCha
 SIMD retention gate for selected inputs of at least 4 KiB. Keep scalar and SIMD
 reference results distinct; optional module availability changes the outcome.

@@ -1,8 +1,132 @@
-# Performance against reference libraries and native APIs
+# Performance
 
-<!-- performance-inputs: c9a148051e6f588a572f5d2b08a209be5f145d2a4042881ff6b068649b211742 -->
+<!-- performance-inputs: 977d6e9de5edde45bb3bf156645da095813e053000d80c5013b0b40ce320f546 -->
 
-Measured 2026-12-20 with Node 22 on an x86-64 CPU. Tests used AES-256, random 4 KiB and 1 MiB inputs, a 1 MiB capacity, 500 ms warmup per implementation, and 21 adjacent paired 100 ms samples in each of two independent processes. Ratios are baseline time divided by cipherlet time. Values above 1 favor cipherlet. Intervals are paired bootstrap 95% intervals. A result marked inconclusive failed the timing-spread gate.
+**December 20, 2026 · Node 22 · Chromium 159 · x86-64 CPU**
+
+## Results at a glance
+
+- At 4 KiB in Chromium, SIMD AES is 2.7× the awasm-noble AES-CTR target and 6.3× its SIMD AES-GCM target. At 64 KiB, SIMD AES-GCM is about 2.9× awasm-noble in both engines.
+- JavaScript AES medians exceed noble-ciphers in both engines. Some Node cells have wide spread and are marked †.
+- Undaggered SIMD Wasm medians exceed the matching awasm-noble SIMD targets on the shown ARX paths. The smallest Chromium margins are Salsa/XSalsa raw streams at 1.07–1.10× for 64 KiB.
+- Native OpenSSL leads bulk AES, CCM and XTS under the complete-call policies described below.
+
+References are noble-ciphers 2.4.0, awasm-noble 0.1.4, Node/OpenSSL 3.x, Chromium SubtleCrypto, and libsodium 1.x.
+
+The tables show cipherlet throughput divided by the named reference. A value above 1.00 means cipherlet is faster. Each paired cell is encrypt/decrypt. **†** marks a run that failed the paired-sample spread gate. **n/m** means not measured. **—** means the reference has no matching API. The AES and stream rows use AES-256 where applicable, a 64 KiB capacity, 400 ms warmup, and eleven adjacent 60 ms paired samples on 4 KiB and 64 KiB messages. The key-wrap rows cover 4 KiB only and use 4 KiB capacity. Native rows use the call policies noted below. The libsodium rows use eleven 80 ms pairs after 400 ms warmup.
+
+Each timed call processes one complete message. Cipherlet prepares a context and key before timing and reuses caller output. Noble and awasm use their public adapters, including their setup and allocation behavior. Cipherlet exposes no chunked update/final operation, so these tables compare full-message APIs. AWASM target labels come from inspected binaries. SIMD rows use SIMD-enabled cipherlet builds and the selected runtime backend.
+
+## One-shot / full-message API comparisons
+
+### Noble-ciphers 2.4.0
+
+JavaScript fallback divided by noble-ciphers throughput. Chromium and Node were measured in separate runs.
+
+| Algorithm / operation | Cipherlet target | 4 KiB Node | 4 KiB Chromium | 64 KiB Node | 64 KiB Chromium |
+| --- | --- | --- | --- | --- | --- |
+| AES-CTR | JS | 1.80/1.82 | 1.19/1.19 | 1.77/1.74 | 1.08†/1.10 |
+| AES-CBC | JS | 1.71/1.85 | 1.26/1.24 | 1.65/1.78 | 1.22/1.18 |
+| AES-GCM | JS | 3.19/3.14 | 2.64/2.67 | 2.63†/2.61† | 2.22/2.28 |
+| ChaCha20 | JS | 1.66/1.64† | 1.50/1.49 | 1.51/1.53 | 1.36/1.35 |
+| ChaCha20-Poly1305 | JS | 1.98/1.98 | 2.10/2.09 | 1.88/1.88 | 1.78/1.80 |
+| XChaCha20 | JS | 1.64/1.65 | 1.56/1.69† | 1.47/1.47 | 1.38/1.35 |
+| XChaCha20-Poly1305 | JS | 2.03/2.06 | 2.14/2.16 | 1.86/1.88 | 1.83/1.74 |
+| Salsa20 | JS | 1.73/1.74 | 1.67/1.65 | 1.51/1.50 | 1.46/1.46 |
+| XSalsa20 | JS | 1.68/1.66 | 1.65/1.66 | 1.52/1.53 | 1.45/1.44 |
+| XSalsa20-Poly1305 | JS | 1.91/2.02 | 2.01/2.11 | 1.95/1.92 | 1.87/1.79 |
+| AES-KW | JS | 1.65/1.63 | 1.28/1.17 | n/m | n/m |
+| AES-KWP | JS | 1.68/1.61 | 1.28†/1.19 | n/m | n/m |
+
+### awasm-noble 0.1.4
+
+Each pair compares a cipherlet Wasm backend with the awasm-noble target named in the row. AES-CTR and AES-CBC awasm targets are scalar. AES-GCM and ChaCha/Salsa-family targets contain SIMD instructions. The scalar column disables cipherlet SIMD during setup. The SIMD column measures the selected SIMD path on bulk inputs.
+
+| Algorithm / operation | Cipherlet target | 4 KiB Node | 4 KiB Chromium | 64 KiB Node | 64 KiB Chromium |
+| --- | --- | --- | --- | --- | --- |
+| AES-CTR | scalar | 1.61/1.66 | 1.25/1.25 | 1.56/1.55 | 1.21/1.20 |
+| AES-CTR | SIMD CTR | 3.11/3.13 | 2.71/2.70 | 3.11/3.12 | 2.71/2.69 |
+| AES-CBC | scalar enc + dec | 1.35/1.42 | 1.10/1.12 | 1.30/1.34 | 1.04/1.07 |
+| AES-CBC | scalar enc + SIMD inverse dec | 1.36/2.24 | 1.08/2.05 | 1.30/2.16 | 1.03/1.96 |
+| AES-GCM | scalar | 3.25/3.23 | 3.00/3.00 | 1.59/1.55 | 1.37/1.32 |
+| AES-GCM | SIMD CTR + GHASH | 5.97/5.96 | 6.26/6.25 | 2.91/2.90 | 2.96/2.90 |
+| AES-KW | scalar | 1.26/1.27 | 1.03/0.95† | n/m | n/m |
+| AES-KWP | scalar | 1.25/1.27 | 1.02/0.97 | n/m | n/m |
+| ChaCha20 | scalar | 0.64/0.66† | 0.50/0.49 | 0.54/0.54 | 0.44/0.44 |
+| ChaCha20 | SIMD | 1.67/1.76 | 1.43/1.38 | 1.40/1.39 | 1.21/1.22 |
+| ChaCha20-Poly1305 | scalar | 1.00/1.00 | 1.03/1.07 | 1.10/1.07 | 0.86/0.84 |
+| ChaCha20-Poly1305 | SIMD | 1.89/1.87 | 2.04/2.06 | 1.94†/1.97 | 1.71/1.62 |
+| XChaCha20 | scalar | 0.68/0.67 | 0.54/0.54† | 0.54/0.54 | 0.44/0.44 |
+| XChaCha20 | SIMD | 1.70/1.71 | 1.47/1.57† | 1.40/1.39 | 1.22/1.23 |
+| XChaCha20-Poly1305 | scalar | 1.03/1.03 | 1.09/1.10 | 1.09/1.08 | 0.87/0.87† |
+| XChaCha20-Poly1305 | SIMD | 1.87/1.88 | 2.09/2.16 | 1.96/1.99 | 1.68/1.61† |
+| Salsa20 | scalar | 0.78/0.79 | 0.67/0.67 | 0.58/0.57† | 0.52/0.52 |
+| Salsa20 | SIMD | 1.66/1.71 | 1.41/1.39 | 1.20/1.18 | 1.10/1.09 |
+| XSalsa20 | scalar | 0.77/0.78 | 0.68/0.67 | 0.58/0.58 | 0.51/0.51 |
+| XSalsa20 | SIMD | 1.57/1.59 | 1.39/1.39 | 1.17/1.17 | 1.07/1.07 |
+| XSalsa20-Poly1305 | scalar | 1.12/1.13 | 1.19/1.15 | 1.16/1.15 | 0.93/0.88 |
+| XSalsa20-Poly1305 | SIMD | 1.76/1.75 | 1.80/1.87 | 1.77/1.71 | 1.48/1.40 |
+
+### Native Node APIs
+
+Ratios compare complete Node calls with OpenSSL 3.x. OpenSSL creates a cipher, processes the input, finalizes and allocates its output on each operation. Cipherlet retains its prepared key and reuses output. CCM/XTS have no matching noble or awasm public API.
+
+| Algorithm / operation | Cipherlet target | 4 KiB Node | 64 KiB Node |
+| --- | --- | --- | --- |
+| AES-CTR | JS | 0.15/0.15 | 0.05/0.05 |
+| AES-CTR | scalar Wasm | 0.32/0.33 | 0.10/0.11 |
+| AES-CTR | SIMD-enabled Wasm | 0.63/0.63 | 0.22†/0.22† |
+| AES-CBC | JS | 0.27/0.16 | 0.21†/0.05 |
+| AES-CBC | scalar Wasm | 0.51/0.30 | 0.44†/0.10† |
+| AES-CBC | SIMD-enabled Wasm | 0.48/0.49 | 0.41†/0.15 |
+| AES-GCM | JS | 0.16/0.14 | 0.13/0.05 |
+| AES-GCM | scalar Wasm | 0.34/0.31 | 0.28/0.11† |
+| AES-GCM | SIMD-enabled Wasm | 0.63/0.58 | 0.54/0.21 |
+| AES-CCM | JS | 0.20/0.19 | 0.15†/0.13† |
+| AES-CCM | scalar Wasm | 0.38/0.37 | 0.31/0.24† |
+| AES-CCM | SIMD-enabled Wasm | 0.48/0.48 | 0.39†/0.31 |
+| AES-XTS | JS | 0.20/0.20 | 0.06/0.06 |
+| AES-XTS | scalar Wasm | 0.37/0.37 | 0.10/0.10† |
+| AES-XTS | SIMD-enabled Wasm | 0.29/0.26 | 0.24/0.17 |
+| AES-KW | JS | 0.81/1.10 | n/m |
+| AES-KW | scalar Wasm | 1.47/2.01 | n/m |
+| AES-KWP | JS | 0.80/1.09 | n/m |
+| AES-KWP | scalar Wasm | 1.45/1.97 | n/m |
+
+### Chromium SubtleCrypto
+
+SubtleCrypto supports the matching AES-GCM encryption API here. It retains an imported CryptoKey and returns a new buffer for each awaited encryption. Cipherlet keeps synchronous key setup and reuses output.
+
+| Algorithm / operation | Cipherlet target | 4 KiB | 64 KiB |
+| --- | --- | --- | --- |
+| AES-GCM encrypt | JS | 0.15 | 0.07† |
+| AES-GCM encrypt | scalar Wasm | 0.45† | 0.18† |
+| AES-GCM encrypt | SIMD-enabled Wasm | 0.89 | 0.41 |
+
+### Native libsodium 1.x
+
+The native adapter calls libsodium through N-API and reuses caller output. Cipherlet uses the same prepared-key policy as the other tables. This native comparison ran in Node only with eleven 80 ms paired samples after 400 ms warmup. A dagger marks samples with excessive spread.
+
+| Algorithm / operation | Cipherlet target | 4 KiB Node | 64 KiB Node |
+| --- | --- | --- | --- |
+| ChaCha20 raw stream | JS | 0.22/0.22 | 0.18†/0.20 |
+| ChaCha20 raw stream | SIMD Wasm | 0.60/0.62 | 0.53/0.56 |
+| ChaCha20-Poly1305 authenticated | JS | 0.19†/0.20† | 0.18†/0.18 |
+| ChaCha20-Poly1305 authenticated | SIMD Wasm | 0.68†/0.68† | 0.58/0.55 |
+| XChaCha20 raw stream | JS | 0.22†/0.23 | 0.20/0.20 |
+| XChaCha20 raw stream | SIMD Wasm | 0.65†/0.64 | 0.54/0.53† |
+| XChaCha20-Poly1305 authenticated | JS | 0.22/0.19 | 0.17†/0.17† |
+| XChaCha20-Poly1305 authenticated | SIMD Wasm | 0.65/0.71† | 0.59†/0.56† |
+| Salsa20 raw stream | JS | 0.24/0.24 | 0.21/0.21 |
+| Salsa20 raw stream | SIMD Wasm | 0.50/0.50 | 0.47/0.47 |
+| XSalsa20 raw stream | JS | 0.24†/0.25† | 0.21†/0.20† |
+| XSalsa20 raw stream | SIMD Wasm | 0.57†/0.57 | 0.44†/0.48 |
+| XSalsa20-Poly1305 authenticated | JS | 0.24/0.24† | 0.17†/0.18† |
+| XSalsa20-Poly1305 authenticated | SIMD Wasm | 0.64†/0.66† | 0.54/0.53† |
+
+## Long-run AES session comparisons
+
+The following AES-specific results use longer paired runs and remain separate from the current 4 KiB/64 KiB matrix. They used AES-256, 4 KiB and 1 MiB inputs, 500 ms warmup, and 21 adjacent 100 ms samples in each of two independent processes.
 
 ## Merged scalar sessions versus noble-ciphers 2.4.0
 
@@ -34,130 +158,28 @@ The measured awasm targets were scalar AES-CTR, scalar AES-CBC, and SIMD AES-GCM
 
 The reference's generated AES-CTR/CBC modules allocate 161 Wasm pages and GCM allocates 162 pages, about 10 MiB per module. The standalone cipherlet mode sessions use one page except GCM's two-page GHASH table. The split-context benchmark rows also use mode-specific contexts, so CTR and CBC use one page and GCM uses two. The ratios compare throughput with different memory footprints.
 
-`hash-wasm` publishes hash, HMAC, and key-derivation algorithms without AES modes, so it cannot provide an equivalent cipher baseline. Noble-ciphers and awasm-noble provide matching AES operations in their public APIs. See the [hash-wasm algorithm list](https://github.com/Daninet/hash-wasm/blob/master/README.md).
+## Implementation and measurement notes
+
+hash-wasm provides hashes, HMAC and KDFs without AES or stream-cipher modes, so it has no comparable row. See the [hash-wasm algorithm list](https://github.com/Daninet/hash-wasm/blob/master/README.md). BearSSL, RustCrypto, BoringSSL, AWS-LC, OpenSSL, LibreSSL, Mbed TLS, Zig and rust-aes-wasm remain implementation research references. Their APIs or build targets do not provide matching public-call comparisons for this package.
+
+### Secondary AES JavaScript references
+
+Separate 15-by-80 ms probes at 4 KiB and 64 KiB produced the ranges below across message sizes and directions. Their key and destination lifetimes differ from the primary tables, so these measurements stay separate.
+
+| Cipherlet candidate | Reference | Ratio range |
+| --- | --- | ---: |
+| AES-CTR / JS | asmCrypto 2.3.2 | 2.53–2.54x |
+| AES-CTR / Wasm | asmCrypto 2.3.2 | 10.37–11.30x |
+| AES-GCM / JS | asmCrypto 2.3.2 | 5.34–5.45x |
+| AES-GCM / Wasm | asmCrypto 2.3.2 | 22.33–23.61x |
+| AES-CTR / JS | StableLib 2.0.1 | 1.83–1.95x |
+| AES-CTR / Wasm | StableLib 2.0.1 | 7.26–8.32x |
+| AES-GCM / JS | StableLib 2.0.1 | 4.55–4.65x |
+| AES-GCM / Wasm | StableLib 2.0.1 | 18.33–19.86x |
+
+Long-run profiles attributed roughly 73% of Wasm GCM samples to SIMD CTR and 19% to GHASH. ChaCha AEAD attributed about 44% to stream processing and 44% to Poly1305. Salsa attributed about 84% to SIMD stream processing. CCM attributed 68% to CBC-MAC AES and 29% to CTR. XTS attributed about 93% to forward SIMD AES. These percentages are shares of sampled profiles.
+
+An attempted fused CCM payload module fit at 3,188 bytes and passed CCM correctness and audit checks. Complete public calls ran at 0.65–0.79x the current implementation. A smaller Salsa round-loop module measured 0.96x for Salsa and 0.96–0.99x for XSalsa/secretbox before host-noisy rows were discounted. A JavaScript AES-CTR change that skipped redundant input loads stayed within about 1% of current code in Node and Chromium. These candidates were rejected.
 
 Wasm module set SHA-256: `ef4eb5c300b87144f8611591eba62c43a342042efdc2381ca8b29c10afa085ab`.
-
-## Baseline coverage and interpretation
-
-The comparison set is selected per algorithm rather than forcing one library into every row. Noble-ciphers 2.4.0 is the portable JavaScript baseline for AES-CTR, AES-CBC, AES-GCM, AES-KW, AES-KWP, ChaCha20, XChaCha20, Salsa20, XSalsa20, and their authenticated APIs. awasm-noble 0.1.4 is the Wasm baseline for the same families where its public API exposes the operation. Node 22 uses OpenSSL 3.x for AES-CTR, AES-CBC, AES-GCM, AES-CCM, AES-KW, AES-KWP, AES-XTS, and ChaCha20-Poly1305. Native libsodium is an optional baseline for XChaCha20, Salsa20, XSalsa20, and secretbox when the local adapter and shared library are installed. This environment did not provide a libsodium library, so those optional native comparisons were not measured rather than substituted with an unrelated API. asmCrypto 2.3.2 and StableLib 2.0.1 are retained as optional secondary AES JavaScript references.
-
-Separate 15-by-80 ms probes measured the optional AES references at 4 KiB and
-64 KiB. StableLib ratios ranged from 1.83x to 1.95x for JS CTR, 7.26x to
-8.32x for Wasm CTR, 4.55x to 4.65x for JS GCM and 18.33x to 19.86x for Wasm
-GCM. asmCrypto ratios ranged from 2.53x to 2.54x for JS CTR, 10.37x to
-11.30x for Wasm CTR, 5.34x to 5.45x for JS GCM and 22.33x to 23.61x for Wasm
-GCM. These are separate diagnostic probes because the libraries use different
-key and destination lifetime policies, and they are not part of the bounded
-release-CI matrix.
-
-BearSSL, RustCrypto, BoringSSL, AWS-LC, LibreSSL, Mbed TLS, Zig, and rust-aes-wasm are retained as implementation and optimization references. Their APIs, memory models, or build targets differ from this package, so they are not presented as throughput baselines. hash-wasm publishes hashes, HMAC, and KDFs without AES or stream-cipher modes, so it has no comparable cipher row.
-
-The long-run AES tables above use independent warmed processes and 21 adjacent paired 100 ms samples. The matrix below is the complete release-CI diagnostic run with nine paired samples of at least 15 ms after 100 ms warmup. It is useful for coverage and regression triage. Rows marked inconclusive failed the timing-spread or interval gate. Cipherlet setup and key expansion are outside the timed calls. Noble and awasm one-shot setup remains inside their calls.
-
-## One-shot and streaming comparisons
-
-The release matrix keeps the three baseline families separate. Noble-ciphers and
-awasm-noble use their public one-shot calls, while cipherlet uses a prepared
-session and caller-owned output. Native rows use complete Node/OpenSSL calls.
-Each cell is `encrypt/decrypt` and gives baseline time divided by cipherlet time.
-The measurements are Node release-CI diagnostics. The browser suite validates
-these APIs in Chromium, but it does not provide a matching browser throughput
-matrix for every row.
-
-| Algorithm | Candidate | API | noble | awasm | native |
-| --- | --- | --- | --- | --- | --- |
-| AES-CTR | JS | one-shot | Node / Chromium | — | Node / OpenSSL |
-| AES-CTR | scalar Wasm | prepared streaming | — | Node / Chromium, scalar target | Node / OpenSSL |
-| AES-CTR | SIMD Wasm | prepared streaming | — | Node / Chromium, awasm scalar target | Node / OpenSSL |
-| AES-CBC | JS | one-shot | Node / Chromium | — | Node / OpenSSL |
-| AES-CBC | scalar + SIMD Wasm | prepared streaming | — | Node / Chromium, scalar target | Node / OpenSSL |
-| AES-GCM | JS | one-shot | Node / Chromium | — | Node / OpenSSL, SubtleCrypto |
-| AES-GCM | SIMD Wasm | prepared streaming | — | Node / Chromium, SIMD target | Node / OpenSSL, SubtleCrypto |
-| ChaCha/XChaCha/Salsa/XSalsa | JS | one-shot | Node / Chromium | — | OpenSSL ChaCha only, libsodium unavailable |
-| ChaCha/XChaCha/Salsa/XSalsa | SIMD Wasm | prepared streaming | — | Node / Chromium, SIMD target | OpenSSL ChaCha only, libsodium unavailable |
-| AES-KW/KWP | JS | one-shot | Node / Chromium | — | Node / OpenSSL optional |
-| AES-KW/KWP | scalar Wasm | prepared streaming | — | Node / Chromium, scalar target | Node / OpenSSL optional |
-| AES-CCM/XTS | SIMD Wasm | prepared streaming | — | — | Node / OpenSSL |
-
-### Noble-ciphers one-shot baseline in Node and Chromium
-
-| Candidate backend | 4 KiB | 64 KiB |
-| --- | ---: | ---: |
-| AES-CTR/js | 2.33/2.51 | 2.24/2.33 |
-| AES-CBC/js | 2.14/3.48 | 2.05/2.13 |
-| AES-GCM/js | 4.57/4.95 | 3.40/3.48 |
-| ChaCha20/js | 1.86/1.82 | 1.54/1.46 |
-| ChaCha20-Poly1305/js | 2.50/2.35 | 2.05/2.14 |
-| XChaCha20/js | 1.69/1.50 | 1.55/1.55 |
-| XChaCha20-Poly1305/js | 2.40/2.39 | 2.04/2.12 |
-| Salsa20/js | 1.97/1.93 | 1.50/1.50 |
-| XSalsa20/js | 2.04/2.09 | 1.48/1.72 |
-| XSalsa20-Poly1305/js | 2.17/2.10 | 1.80/2.00 |
-| AES-KW/js | 2.11/2.26 | n/a |
-| AES-KWP/js | 2.23/2.19 | n/a |
-
-### awasm-noble one-shot baseline in Node and Chromium
-
-The awasm target audit is part of every comparison. AES-CTR, AES-KW and AES-KWP
-are scalar in awasm-noble 0.1.4. AES-GCM and the ChaCha/Salsa families use SIMD.
-Cipherlet uses SIMD for bulk CTR, GCM, CBC decryption and ARX streams. CBC
-encryption uses the scalar path in both libraries.
-
-| Candidate backend | awasm target | 4 KiB | 64 KiB |
-| --- | --- | ---: | ---: |
-| AES-CTR/SIMD | scalar | 3.09/3.07 | 3.29/3.17 |
-| AES-CBC/scalar encrypt + SIMD decrypt | scalar | 1.42/1.42 | 1.31/2.14 |
-| AES-GCM/SIMD | SIMD | 6.21/5.70 | 3.13/2.82 |
-| ChaCha20/SIMD | SIMD | 2.30/1.91 | 1.36/1.43 |
-| ChaCha20-Poly1305/SIMD | SIMD | 2.15/2.12 | 2.15/2.10 |
-| XChaCha20/SIMD | SIMD | 2.01/2.14 | 1.45/1.44 |
-| XChaCha20-Poly1305/SIMD | SIMD | 2.23/2.60 | 2.04/1.98 |
-| Salsa20/SIMD | SIMD | 2.14/1.72 | 1.13/1.21 |
-| XSalsa20/SIMD | SIMD | 2.16/1.91 | 1.20/1.23 |
-| XSalsa20-Poly1305/SIMD | SIMD | 1.96/2.61 | 1.99/1.68 |
-| AES-KW/scalar | scalar | 1.17/1.21 | n/a |
-| AES-KWP/scalar | scalar | 1.20/1.26 | n/a |
-
-### Native Node/OpenSSL baseline
-
-CCM and XTS have no matching noble or awasm public operation, so their native
-rows are kept separate. OpenSSL adapters also exist for ChaCha20-Poly1305 and
-AES-KW/KWP. Those optional native probes are retained as diagnostic tooling and
-were excluded from the bounded release matrix.
-
-| Candidate backend | Native operation | 4 KiB | 64 KiB |
-| --- | --- | ---: | ---: |
-| AES-CCM/SIMD | OpenSSL AES-CCM | 0.50/0.44 | 0.26/0.26 |
-| AES-XTS/SIMD | OpenSSL AES-XTS | 1.01/0.69 | 0.21/0.17 |
-
-CCM and XTS ratios include native AES implementation and hardware acceleration.
-Focused repeats show Wasm gains of roughly 1.7–2.3x over the scalar XTS path at
-4 KiB and 1.2–1.6x at 64 KiB. These short nine-pair rows are diagnostic. Rows
-that fail the spread or confidence gate remain inconclusive.
-
-The diagnostic run used source commit `7aab0a583e718524b5529a4e9cc598058143d60e`,
-Node 22 with OpenSSL 3.x, 100 ms warmup, nine alternating paired
-samples of at least 15 ms, 256-bit keys and a 64 KiB capacity. The complete raw
-matrix stays in the release-CI artifact rather than this tracked page.
-
-Reference packages are `@noble/ciphers@2.4.0` and `@awasm/noble@0.1.4`.
-Native comparisons use OpenSSL 3.x through Node crypto. Standalone Poly1305
-has no public cipherlet API and is covered indirectly by authenticated rows.
-
-## Profile findings and optimization decisions
-
-Profiles keep the remaining work focused on kernels rather than wrappers. Wasm
-AES-GCM spends about 73% of samples in SIMD CTR and 19% in GHASH. ChaCha AEAD
-spends about 44% in SIMD Poly1305 and 42% in the stream kernel. Salsa spends
-about 84% in its SIMD stream kernel, with transfers around 13%. CCM spends
-about 68% in CBC-MAC AES and 29% in CTR. XTS spends about 93% in the forward
-SIMD AES kernel, with transfers near 3%.
-
-The Salsa SIMD plus Poly1305 fusion candidate fit at 4,013 bytes but measured
-about 1.00x in isolated A/B tests. Smaller unroll variants were slower and
-larger variants exceeded the 4,096-byte module limit. These candidates were
-discarded because none cleared the 20% repeatable-gain gate without a
-regression.
-
 Runtime source SHA-256: `72a1baf7bd9f2aaad2f01c9c628fbcaab5e2595fcca98ddf207ba8924fd19787`.
