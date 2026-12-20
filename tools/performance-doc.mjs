@@ -17,6 +17,7 @@ if (command !== '--check' || process.argv.length > 4)
 const inputs = runtimeSources(root).filter(name => name !== 'src/wasm-instances.js').concat([
   'tools/build.py', 'tools/modules.mjs', 'tools/bundle.mjs', 'tools/browser.mjs',
   'tools/runtime-bundle.mjs', 'tools/runtime-esm.mjs', 'tools/ci/setup.mjs',
+  'tools/ci/measure.mjs',
   'tools/ci/package.json', 'tools/ci/package-lock.json',
   'test/library.js', 'test/chacha-vectors.mjs', 'test/salsa-vectors.mjs',
   'bench/aes.mjs', 'bench/browser.mjs', 'bench/cases.mjs', 'bench/extra.mjs',

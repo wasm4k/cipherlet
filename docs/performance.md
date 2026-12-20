@@ -1,6 +1,6 @@
 # Performance against reference libraries and native APIs
 
-<!-- performance-inputs: e25a6451015f5f24c426ab257e5625b4a874380c81ce948642d3d4294312df9b -->
+<!-- performance-inputs: c9a148051e6f588a572f5d2b08a209be5f145d2a4042881ff6b068649b211742 -->
 
 Measured 2026-12-20 with Node 22 on an x86-64 CPU. Tests used AES-256, random 4 KiB and 1 MiB inputs, a 1 MiB capacity, 500 ms warmup per implementation, and 21 adjacent paired 100 ms samples in each of two independent processes. Ratios are baseline time divided by cipherlet time. Values above 1 favor cipherlet. Intervals are paired bootstrap 95% intervals. A result marked inconclusive failed the timing-spread gate.
 
@@ -91,7 +91,10 @@ their calls. The complete raw matrix stays in the release-CI artifact rather
 than this tracked page.
 
 Reference packages are `@noble/ciphers@2.4.0` and `@awasm/noble@0.1.4`.
-Native comparisons use OpenSSL 3.x through Node crypto. The audited awasm
+Native comparisons use OpenSSL 3.x through Node crypto. OpenSSL adapters for
+AES-KW, AES-KWP and ChaCha20-Poly1305 are available but were not selected in
+this release matrix, whose reported rows for those modes use noble or awasm.
+The audited awasm
 targets are scalar for AES-CTR, AES-CBC, AES-KW and AES-KWP, and SIMD for
 AES-GCM, ChaCha, XChaCha, Salsa and XSalsa. The benchmark records this feature
 set instead of labeling scalar awasm binaries as SIMD references.
