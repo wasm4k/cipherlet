@@ -1,7 +1,7 @@
 import { AESBackend } from './aes.js';
 import { WasmBinary, WasmInstances } from './prepare.js';
 
-/** XTS reuses existing AES modules; each binary must be at most 4096 bytes. */
+/** XTS reuses existing AES modules. Package artifacts are audited to at most 4096 bytes. */
 export interface AESXTSModules {
   /** AES forward rounds, table generation and key setup. */
   aes: WasmBinary;
@@ -10,12 +10,14 @@ export interface AESXTSModules {
   /**
    * Optional forward-simd.wasm for XTS encryption with integrated whitening; validates once during setup.
    * Encrypts complete eight-block batches in bodies of at least 256 bytes.
-   * Invalid or unsupported bytes select scalar AES; sizes above 4096 bytes are rejected.
+   * Invalid or unsupported bytes select scalar AES. Caller-modified or oversized
+   * binaries are unsupported and have undefined behavior.
    */
   forwardSimd?: WasmBinary;
   /**
    * Optional inverse-simd.wasm shared with CBC, with final XTS whitening; validates once during setup.
-   * Invalid or unsupported bytes select scalar AES; sizes above 4096 bytes are rejected.
+   * Invalid or unsupported bytes select scalar AES. Caller-modified or oversized
+   * binaries are unsupported and have undefined behavior.
    * Decrypts complete eight-block batches in bodies of at least 256 bytes.
    */
   inverseSimd?: WasmBinary;

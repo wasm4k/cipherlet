@@ -1,6 +1,7 @@
 'use strict';
 
 var openContext = require('./context.js');
+var isUint8Array = require('./typed-array.js');
 
 /**
  * Prepare an IETF ChaCha20 key and its ChaCha20-Poly1305 AEAD operations.
@@ -11,7 +12,7 @@ var openContext = require('./context.js');
  */
 exports.createChaCha20 = function createChaCha20(key, options, nonceFactory) {
   options = options || {};
-  if (!(key instanceof Uint8Array) || key.length !== 32) throw new Error('ChaCha20 key length');
+  if (!isUint8Array(key) || key.length !== 32) throw new Error('ChaCha20 key length');
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
   if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 0x7ffe0000 - 256) throw new Error('capacity');
   return openContext(initializeChaCha, key, options, capacity, nonceFactory);

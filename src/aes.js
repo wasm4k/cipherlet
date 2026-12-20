@@ -1,6 +1,7 @@
 'use strict';
 
 var openContext = require('./context.js');
+var isUint8Array = require('./typed-array.js');
 var IV = 9184, HS = 9200, H = 9216, MASK = 9232, SCRATCH = 9248, COUNTER = 9280, CHAIN = 9296, LAST = 9312;
 
 /**
@@ -13,7 +14,7 @@ var IV = 9184, HS = 9200, H = 9216, MASK = 9232, SCRATCH = 9248, COUNTER = 9280,
  */
 function createAES(key, options) {
   options = options || {};
-  if (!(key instanceof Uint8Array) || (key.length !== 16 && key.length !== 24 && key.length !== 32)) throw new Error('AES key length');
+  if (!isUint8Array(key) || (key.length !== 16 && key.length !== 24 && key.length !== 32)) throw new Error('AES key length');
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
   if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 0x7ffe0000 - 74816) throw new Error('capacity');
   return openContext(initializeAES, key, options, capacity, false);

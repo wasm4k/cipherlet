@@ -2,7 +2,7 @@
 
 Synchronous AES, ChaCha20/XChaCha20 and Salsa20/XSalsa20 with authenticated
 modes, freestanding Wasm kernels and optional handwritten ES5 JavaScript
-backends. Each Wasm binary is at most 4096 bytes. The package has no runtime
+backends. Every packaged Wasm binary is at most 4096 bytes. The package has no runtime
 dependencies or installation hooks.
 
 The first public release is `0.1.0`, using the `latest` distribution tag.
@@ -126,6 +126,11 @@ set as `options.modules`. It retains checked compiled code, not memory or
 keys. Prepared handles can cross CommonJS and ESM copies in the same JavaScript
 realm; use matching adapters and Wasm binaries from the same release. Raw byte
 arrays work with either format.
+
+The 4096-byte Wasm limit is a build and package invariant. Runtime setup does
+not reject caller-supplied modules by size. Custom binaries and prepared handles
+must use the matching private ABI and fixed-memory contract. Oversized, modified,
+or mismatched modules are unsupported and have undefined behavior.
 
 In this checkout, Wasm factories also accept `options.instances` in place of
 `modules`. The application can choose an exact kernel set from its own pool and

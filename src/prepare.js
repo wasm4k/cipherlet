@@ -1,9 +1,8 @@
 'use strict';
 
-// Compiled code contains no context memory or keys. Keep its checked size with
-// it so reusing a module never bypasses the per-binary size limit.
+// Compiled code contains no context memory or keys. Package binaries are
+// audited at build time. Caller-provided code is trusted ABI input at runtime.
 function PreparedModule(bytes, optional) {
-  if (bytes.byteLength > 4096) throw new Error('Wasm module size');
   this.byteLength = this.length = bytes.byteLength;
   var supported = !optional || (typeof WebAssembly.validate === 'function' && WebAssembly.validate(bytes));
   this.module = supported ? new WebAssembly.Module(bytes) : null;
@@ -22,8 +21,9 @@ exports.supported = function (value) {
 };
 /**
  * Compile a caller-owned set of Wasm binaries synchronously for reuse.
- * Each binary is checked against the 4096-byte cap before compilation.
  * Optional names ending in Simd retain scalar fallback when unsupported.
+ * Package size limits are enforced by the build and package audit, not here.
+ * Caller-supplied oversized or ABI-incompatible modules have undefined behavior.
  * Contexts created from the result still own independent memory and keys.
  * @param {Object} modules Named Uint8Array binaries or previously prepared modules.
  * @returns {Object} Frozen module set; source bytes can subsequently be released or changed.

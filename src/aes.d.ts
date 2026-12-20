@@ -5,7 +5,7 @@ export interface AESBackend {
   readonly __aesBackend: true;
 }
 
-/** Independently capped, freestanding Wasm binaries. Each must be at most 4096 bytes. */
+/** Freestanding Wasm binaries. Package artifacts are audited to at most 4096 bytes. */
 export interface AESModules {
   /** AES key setup, block encryption and CBC encryption module. */
   aes: WasmBinary;
@@ -16,13 +16,15 @@ export interface AESModules {
   /**
    * Optional SIMD CTR/GCM and GHASH accelerator (ctr-simd.wasm); scalar AES binaries remain required; GHASH is required when GCM is enabled.
    * Validated once during setup. Unsupported or invalid accelerator bytes select scalar Wasm;
-   * binaries larger than 4096 bytes are rejected. Small inputs and unusual counters use scalar.
+   * Caller-modified or oversized binaries are unsupported and have undefined behavior.
+   * Small inputs and unusual counters use scalar.
    */
   ctrSimd?: WasmBinary;
   /**
    * Optional SIMD CBC decryption accelerator (inverse-simd.wasm).
    * Independent of ctrSimd; scalar AES binaries remain required; GHASH is required when GCM is enabled. Setup validates it once.
-   * Unsupported or invalid bytes select scalar Wasm; sizes above 4096 bytes are rejected.
+   * Unsupported or invalid bytes select scalar Wasm. Caller-modified or oversized
+   * binaries are unsupported and have undefined behavior.
    * Ciphertexts below 256 bytes and incomplete batches use scalar inverse AES.
    */
   inverseSimd?: WasmBinary;

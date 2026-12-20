@@ -40,7 +40,6 @@ exports.kernels = function (options, pages, owner) {
     }
     var bytes = modules[name];
     if (optional && !bytes) return null;
-    if (bytes.byteLength > 4096) throw new Error('Wasm module size');
     if (optional && !wasmCode.supported(bytes)) return null;
     try {
       return new WebAssembly.Instance(wasmCode.module(bytes), { e: { m: memory } }).exports;

@@ -234,8 +234,10 @@ with its context. A destroyed context stays unusable.
 An instance does not expose its original binary. When you instantiate kernels
 yourself, use the matching release's audited artifacts. The factory cannot
 verify their exports, source bytes, or imported memory identity. Passing bytes
-or prepared handles through `modules` retains the 4096-byte size cap and native
-WebAssembly validation.
+or prepared handles through `modules` performs native WebAssembly validation
+where available, but does not enforce the package's 4096-byte build limit.
+Caller-supplied oversized, modified, or ABI-incompatible modules are unsupported
+and have undefined behavior.
 
 Node can read raw Wasm files through package exports. This uses synchronous
 application I/O before synchronous context creation:

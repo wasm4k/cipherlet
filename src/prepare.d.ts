@@ -1,6 +1,6 @@
 /** Opaque compiled code, created by prepareModules; contains no context memory or keys. */
 export interface PreparedWasmModule {
-  /** Checked size of the original binary, at most 4096 bytes. */
+  /** Original binary length. Package artifacts are build-audited to at most 4096 bytes. */
   readonly byteLength: number;
   /** Runtime marker for reuse across CommonJS and ESM package copies. */
   readonly __preparedWasmModule: true;
@@ -31,8 +31,11 @@ export type PreparedModules<T> = {
 
 /**
  * Compile each supplied binary once for reuse by any number of independent contexts.
- * Checks the 4096-byte cap and optional SIMD support synchronously. Source bytes may
- * subsequently be released or changed. Does not retain keys, instances or memory.
+ * Compiles each binary and checks optional SIMD support synchronously. Package
+ * artifacts are build-audited to at most 4096 bytes, but this function does not
+ * enforce that limit. Source bytes may subsequently be released or changed.
+ * Oversized, modified or ABI-incompatible caller modules are unsupported and
+ * have undefined behavior. Does not retain keys, instances or memory.
  * Requires WebAssembly; unsupported optional SIMD entries retain scalar fallback.
  */
 export function prepareModules<T extends { [K in keyof T]: WasmBinary | undefined }>(modules: T): PreparedModules<T>;

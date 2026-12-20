@@ -5,7 +5,7 @@ export interface Salsa20Backend {
   readonly __salsa20Backend: true;
 }
 
-/** Freestanding Salsa20/XSalsa20 and Poly1305 kernel, at most 4096 bytes. */
+/** Freestanding Salsa20/XSalsa20 and Poly1305 kernel. Package artifacts are audited to at most 4096 bytes. */
 export type Salsa20Modules =
   /** Caller-loaded scalar salsa.wasm; selected alone. */
   { salsa: WasmBinary; salsaSimd?: never } |

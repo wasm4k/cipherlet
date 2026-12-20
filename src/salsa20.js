@@ -1,6 +1,7 @@
 'use strict';
 
 var openContext = require('./context.js');
+var isUint8Array = require('./typed-array.js');
 
 /**
  * Prepare Salsa20/20 with a 32-byte key and 8-byte nonces in one fixed 64 KiB page.
@@ -10,7 +11,7 @@ var openContext = require('./context.js');
  */
 exports.createSalsa20 = function (key, options, nonceFactory) {
   options = options || {};
-  if (!(key instanceof Uint8Array) || key.length !== 32) throw new Error('Salsa20 key length');
+  if (!isUint8Array(key) || key.length !== 32) throw new Error('Salsa20 key length');
   var capacity = options.capacity === undefined ? 65536 : options.capacity;
   if (capacity !== Math.floor(capacity) || capacity < 16 || capacity > 0x7ffe0000 - 352) throw new Error('capacity');
   return openContext(initializeSalsa, key, options, capacity, nonceFactory);

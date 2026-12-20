@@ -1,6 +1,7 @@
 'use strict';
 
 var openContext = require('./context.js');
+var isUint8Array = require('./typed-array.js');
 
 /**
  * Prepare AES-XTS in one fixed 64 KiB page; includes ciphertext stealing and no padding.
@@ -10,7 +11,7 @@ var openContext = require('./context.js');
  */
 exports.createAESXTS = function (key, options) {
   options = options || {};
-  if (!(key instanceof Uint8Array) || (key.length !== 32 && key.length !== 64)) throw new Error('XTS key length');
+  if (!isUint8Array(key) || (key.length !== 32 && key.length !== 64)) throw new Error('XTS key length');
   var half = key.length / 2, different = 0, i;
   for (i = 0; i < half; i++) different |= key[i] ^ key[half + i];
   if (!different) throw new Error('XTS key halves must differ');
