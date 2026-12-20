@@ -8,8 +8,7 @@ export type AESMode = 'ctr' | 'cbc' | 'gcm' | 'ccm' | 'kw' | 'kwp' | 'xts';
 /** Existing split kernels for this mode and direction. */
 export type AESOperationModules<M extends AESMode, D extends 'encrypt' | 'decrypt'> =
   M extends 'gcm' ? Pick<AESModules, 'aes' | 'ctr' | 'ctrSimd'> & { ghash: WasmBinary } :
-  M extends 'ccm' ? Pick<AESModules, 'aes'> &
-    ({ ctr: WasmBinary; ctrSimd?: never } | { ctr?: never; ctrSimd: WasmBinary }) :
+  M extends 'ccm' ? Pick<AESModules, 'aes'> & { ctr: WasmBinary; ctrSimd?: WasmBinary } :
   M extends 'ctr' ? Pick<AESModules, 'aes' | 'ctr' | 'ctrSimd'> :
   M extends 'xts' ? (D extends 'encrypt' ? Pick<AESXTSModules, 'aes' | 'forwardSimd'> :
     Pick<AESXTSModules, 'aes' | 'inverse' | 'inverseSimd'>) :
@@ -17,10 +16,12 @@ export type AESOperationModules<M extends AESMode, D extends 'encrypt' | 'decryp
   M extends 'cbc' ? Pick<AESModules, 'aes' | 'inverse' | 'inverseSimd'> :
     Pick<AESModules, 'aes' | 'inverse'>;
 
-/** One exact, mode-specific Wasm binary. No other kernel is loaded as a fallback. */
+/** One scalar operation binary and an optional SIMD replacement with scalar fallback. */
 export interface AESOperationKernel {
-  /** Scalar or SIMD binary for the requested mode and direction. */
+  /** Scalar binary for the requested mode and direction. */
   kernel: WasmBinary;
+  /** SIMD binary for the same operation. Setup selects `kernel` when SIMD is unsupported. */
+  kernelSimd?: WasmBinary;
   aes?: never;
   inverse?: never;
   ctr?: never;
@@ -30,10 +31,12 @@ export interface AESOperationKernel {
   forwardSimd?: never;
 }
 
-/** One caller-owned operation instance, with no split fallback instances. */
+/** Caller-owned scalar operation instance and optional SIMD replacement. */
 export interface AESOperationKernelInstances {
-  /** Scalar or SIMD instance for the requested mode and direction. */
+  /** Scalar instance for the requested mode and direction. */
   kernel: WebAssembly.Instance;
+  /** SIMD instance for the same operation when the caller has instantiated it. */
+  kernelSimd?: WebAssembly.Instance;
   /** Imported fixed memory, when the instance does not re-export it. */
   memory?: WebAssembly.Memory;
   aes?: never;
@@ -45,7 +48,7 @@ export interface AESOperationKernelInstances {
   forwardSimd?: never;
 }
 
-/** Pass exact module bytes or instances. GCM uses two pages; exact CBC decryption and XTS kernels use one. */
+/** Pass one scalar module and an optional SIMD module, or caller-owned instances. GCM uses two pages; other kernels use one. */
 export type AESOperationOptions<M extends AESMode, D extends 'encrypt' | 'decrypt'> = {
   /** Maximum bytes per call; defaults to 65536 bytes with bounded working windows. */
   capacity?: number;
@@ -85,7 +88,7 @@ export interface AESDecipher<M extends AESMode> extends Session {
   /** Decrypt or unwrap one complete message. GCM never exposes unauthenticated plaintext. */
   readonly decrypt: Decrypt<M>;
 }
-/** Create an encryptor for one AES mode. `modules: { kernel }` is exact and has no fallback. */
+/** Create an encryptor for one AES mode. A supplied SIMD module falls back synchronously to its scalar `kernel`. */
 export function createAESCipher<M extends AESMode>(mode: M, key: Uint8Array, options: AESOperationOptions<M, 'encrypt'>): AESCipher<M>;
-/** Create a decryptor for one AES mode. `modules: { kernel }` is exact and has no fallback. */
+/** Create a decryptor for one AES mode. A supplied SIMD module falls back synchronously to its scalar `kernel`. */
 export function createAESDecipher<M extends AESMode>(mode: M, key: Uint8Array, options: AESOperationOptions<M, 'decrypt'>): AESDecipher<M>;

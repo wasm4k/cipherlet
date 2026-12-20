@@ -18,6 +18,10 @@ function open(mode, key, options, encrypt) {
   else if (mode === 'ctr') method = 'ctr';
   else if (wrap) method = mode + (encrypt ? 'Wrap' : 'Unwrap');
   else method = mode + (encrypt ? 'Encrypt' : 'Decrypt');
+  var suppliedKernels = options.modules || options.instances;
+  if (suppliedKernels && Object.prototype.hasOwnProperty.call(suppliedKernels, 'kernelSimd') &&
+      !Object.prototype.hasOwnProperty.call(suppliedKernels, 'kernel'))
+    throw new Error('AES SIMD kernel requires a scalar fallback');
   var single = options.modules && Object.prototype.hasOwnProperty.call(options.modules, 'kernel') ||
     options.instances && Object.prototype.hasOwnProperty.call(options.instances, 'kernel');
   if (single) {
@@ -31,8 +35,8 @@ function open(mode, key, options, encrypt) {
   var selectedModules = options.modules || options.instances;
   var hasCcmCtr = !!selectedModules && Object.prototype.hasOwnProperty.call(selectedModules, 'ctr');
   var hasCcmCtrSimd = !!selectedModules && Object.prototype.hasOwnProperty.call(selectedModules, 'ctrSimd');
-  if (mode === 'ccm' && selectedModules && hasCcmCtr === hasCcmCtrSimd)
-    throw new Error('CCM requires exactly one CTR kernel');
+  if (mode === 'ccm' && selectedModules && !hasCcmCtr)
+    throw new Error('CCM requires a scalar CTR kernel');
   var standaloneCtrSimd = mode === 'ccm' && hasCcmCtrSimd;
   function backend(options, xts, owner) {
     var core = aesWasm.openSelected(options, xts, owner, inverse, counter,

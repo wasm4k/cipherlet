@@ -5,17 +5,23 @@ export interface ChaCha20Backend {
   readonly __chacha20Backend: true;
 }
 
-/** Independently capped, freestanding ChaCha20/Poly1305 binaries. */
-export type ChaCha20Modules =
-  /** Exact scalar kernel. */
-  { chacha: WasmBinary; chachaSimd?: never } |
-  /** Exact SIMD kernel. No scalar module is loaded; unsupported SIMD throws. */
-  { chachaSimd: WasmBinary; chacha?: never };
+/** Independently capped, freestanding scalar kernel with an optional SIMD accelerator. */
+export interface ChaCha20Modules {
+  /** Scalar kernel used directly or when SIMD is unsupported. */
+  chacha: WasmBinary;
+  /** Optional SIMD kernel selected synchronously when supported. */
+  chachaSimd?: WasmBinary;
+}
 
-/** Caller-owned instances for either the scalar path or an exact SIMD kernel. */
-export type ChaCha20Instances =
-  { chacha: WebAssembly.Instance; chachaSimd?: never; memory?: WebAssembly.Memory } |
-  { chachaSimd: WebAssembly.Instance; chacha?: never; memory?: WebAssembly.Memory };
+/** Caller-owned scalar instance and optional SIMD instance on shared fixed memory. */
+export interface ChaCha20Instances {
+  /** Scalar instance used directly or when SIMD is unavailable. */
+  chacha: WebAssembly.Instance;
+  /** Optional SIMD instance, which can only be provided by a runtime that supports it. */
+  chachaSimd?: WebAssembly.Instance;
+  /** Imported fixed memory when neither instance exports it. */
+  memory?: WebAssembly.Memory;
+}
 
 /** Options evaluated only during explicit synchronous setup. */
 export interface ChaCha20Options {
@@ -23,9 +29,9 @@ export interface ChaCha20Options {
   backend: ChaCha20Backend;
   /** Logical maximum plaintext/stream bytes; minimum 16, default 65536. Memory stays at one 64 KiB page. */
   capacity?: number;
-  /** One module loaded by the caller before setup. */
+  /** Scalar module and optional SIMD module loaded by the caller before setup. */
   modules?: ChaCha20Modules;
-  /** One caller-owned instance on one page. */
+  /** Caller-owned scalar instance and optional SIMD instance using one shared page. */
   instances?: ChaCha20Instances;
 }
 

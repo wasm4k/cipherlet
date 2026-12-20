@@ -13,12 +13,12 @@ if (modules.chachaSimd && typeof WebAssembly.validate === 'function' && WebAssem
   const names = WebAssembly.Module.exports(new WebAssembly.Module(modules.chachaSimd)).map(item => item.name);
   const complete = ['r', 'h', 'k', 'u', 'f', 'b'].every(name => names.includes(name));
   if (complete) {
-    const exact = { chachaSimd: modules.chachaSimd };
+    const exact = { chacha: modules.chacha, chachaSimd: modules.chachaSimd };
     exactChecks = checkChaCha(lib, exact, vectors, false, ['simd']);
     exactExtendedChecks = checkChaCha(lib, exact, chachaVectors(true), true, ['simd']);
   } else {
     assert.throws(() => lib.createChaCha20(new Uint8Array(32), {
-      backend: 'wasm', modules: { chachaSimd: modules.chachaSimd }
+      backend: 'wasm', modules: exact
     }), /complete ChaCha SIMD kernel/);
   }
 }
@@ -54,15 +54,16 @@ for (const extended of [false, true]) for (const backend of ['js', 'wasm']) {
   ctx.destroy();
 }
 assert.throws(() => lib.createChaCha20(new Uint8Array(16)), /key/);
-assert.throws(() => lib.createChaCha20(new Uint8Array(32), { backend: 'wasm' }), /modules/);
-assert.throws(() => lib.createChaCha20(new Uint8Array(32), { backend: 'wasm', modules: { chacha: new Uint8Array(4097) } }), /size/);
-assert.throws(() => lib.createChaCha20(new Uint8Array(32), { backend: 'wasm', modules: { chachaSimd: new Uint8Array(4097) } }), /size/);
-assert.throws(() => lib.createChaCha20(new Uint8Array(32), { backend: 'wasm', modules } ), /exactly one/);
-assert.throws(() => lib.createXChaCha20(new Uint8Array(32), { backend: 'wasm', modules } ), /exactly one/);
-assert.throws(() => lib.createChaCha20(new Uint8Array(32), { backend: 'wasm', modules: { chachaSimd: new Uint8Array([0]) } }));
-assert.throws(() => lib.createChaCha20(new Uint8Array(32), {
-  backend: 'wasm', modules: { chachaSimd: new Uint8Array([0]) }
-}));
+assert.throws(() => lib.createChaCha20(new Uint8Array(32), { backend: 'wasm' }), /scalar fallback/);
+assert.throws(() => lib.createChaCha20(new Uint8Array(32), { backend: 'wasm', modules: { chacha: new Uint8Array([0]) } }));
+const scalarFallback = lib.createChaCha20(new Uint8Array(32), {
+  backend: 'wasm', modules: { chacha: modules.chacha, chachaSimd: new Uint8Array([0]) }
+});
+assert.equal(scalarFallback.simd, false);
+scalarFallback.destroy();
+const both = lib.createChaCha20(new Uint8Array(32), { backend: 'wasm', modules });
+assert.equal(both.simd, typeof WebAssembly.validate === 'function' && WebAssembly.validate(modules.chachaSimd));
+both.destroy();
 for (const capacity of [-1, 15, NaN, Infinity, 0x80000000]) assert.throws(() => lib.createChaCha20(new Uint8Array(32), { capacity }), /capacity/);
 
 // Independent integer-polynomial oracle probes Poly1305 reduction and carries.
@@ -166,4 +167,4 @@ try {
   const result = await webcrypto.subtle.encrypt({ name: 'ChaCha20-Poly1305', iv: new Uint8Array(v.nonce), additionalData: new Uint8Array(v.aad) }, key, new Uint8Array(v.input));
   assert.deepEqual(new Uint8Array(result), new Uint8Array(v.sealed)); subtleChecks++;
 } catch (error) { if (error.name !== 'NotSupportedError') throw error; }
-console.log(`ChaCha20/Poly1305: ${checks} API checks; XChaCha20/Poly1305: ${extendedChecks}; exact SIMD-only: ${exactChecks} and ${exactExtendedChecks}; polynomial checks, ${boundaryChecks} boundary states and ${finishChecks} final carries including ES5 multiplication; ${subtleChecks} supported SubtleCrypto comparisons`);
+console.log(`ChaCha20/Poly1305: ${checks} API checks; XChaCha20/Poly1305: ${extendedChecks}; optional SIMD: ${exactChecks} and ${exactExtendedChecks}; polynomial checks, ${boundaryChecks} boundary states and ${finishChecks} final carries including ES5 multiplication; ${subtleChecks} supported SubtleCrypto comparisons`);

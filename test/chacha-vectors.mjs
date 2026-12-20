@@ -106,7 +106,7 @@ export function checkChaCha(library, modules, vectors, extended = false, variant
     for (const capacity of [Math.max(16, v.input.length), ...([255, 256, 257, 8191, 16383].includes(v.input.length) ? [65536] : [])]) {
     const backend = variant === 'js' ? 'js' : 'wasm';
     const selected = variant === 'scalar' ? { chacha: modules.chacha } :
-      variant === 'simd' ? { chachaSimd: modules.chachaSimd } : undefined;
+      variant === 'simd' ? { chacha: modules.chacha, chachaSimd: modules.chachaSimd } : undefined;
     const key = new Uint8Array(v.key), nonce = new Uint8Array(v.nonce), aad = new Uint8Array(v.aad);
     const backing = new Uint8Array(v.input.length + 3), input = backing.subarray(1, v.input.length + 1);
     input.set(v.input);

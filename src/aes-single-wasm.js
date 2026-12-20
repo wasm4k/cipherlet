@@ -14,9 +14,9 @@ function sub(bytes, x) {
     (bytes[(x >>> 16) & 255] << 16) | (bytes[x >>> 24] << 24);
 }
 
-// The exact CTR SIMD module keeps its hot loop and key planes in Wasm. Its
-// scalar schedule and forward T-tables are initialized here so setup still
-// uses one Wasm module and the shared fixed memory layout.
+// The standalone CTR SIMD module keeps its hot loop and key planes in Wasm.
+// Its scalar schedule and forward T-tables are initialized here so setup uses
+// the same fixed memory layout as the scalar fallback.
 function seedForwardTables(bytes, words) {
   var i, s, d, v;
   for (i = 0; i < 256; i++) {
@@ -129,7 +129,7 @@ function backendFor(mode, encrypt) {
   function backend(options, xts, owner) {
     var pages = mode === 'gcm' ? 2 : 1;
     var kernels = wasm.kernels(options, pages, owner);
-    var kernel = kernels.get('kernel');
+    var kernel = kernels.get('kernelSimd', true) || kernels.get('kernel');
     var bytes = new Uint8Array(kernels.buffer), words = new Uint32Array(kernels.buffer);
 
     if (owner) owner.clear(bytes);
@@ -226,11 +226,11 @@ function backendFor(mode, encrypt) {
   return backend;
 }
 
-/** @internal Open one exact directional AES-XTS kernel, with no fallback. */
+/** @internal Open a directional AES-XTS scalar kernel with optional SIMD. */
 function xtsBackendFor(encrypt) {
   function backend(options, xts, owner) {
     var kernels = wasm.kernels(options, 1, owner);
-    var kernel = kernels.get('kernel');
+    var kernel = kernels.get('kernelSimd', true) || kernels.get('kernel');
     var bytes = new Uint8Array(kernels.buffer), words = new Uint32Array(kernels.buffer);
     var scalar = encrypt ? kernel.s : kernel.z;
     var accelerated = encrypt ? kernel.x && !kernel.t : kernel.y && !kernel.t;
@@ -270,6 +270,6 @@ function xtsBackendFor(encrypt) {
   return backend;
 }
 
-/** @internal Open one exact AES Wasm module without optional fallback kernels. */
+/** @internal Open one AES mode kernel with an optional SIMD replacement. */
 exports.backendFor = backendFor;
 exports.xtsBackendFor = xtsBackendFor;

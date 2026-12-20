@@ -20,14 +20,14 @@ function openAES(options, xts, owner, inverse, counter, inverseAccelerator, forw
   var b = new Uint8Array(kernels.buffer), words = new Uint32Array(kernels.buffer), IV = 9184;
   var enc = kernels.get('aes'), dec = inverse ? kernels.get('inverse') : null;
   var gh = gcm ? kernels.get('ghash') : null;
-  var ctr = counter && !standaloneCtrSimd ? kernels.get('ctr') : null;
-  var simd = counter && (!standaloneCcmCtr || standaloneCtrSimd) ?
-    kernels.get('ctrSimd', !standaloneCtrSimd) : null;
+  var simd = counter && (!standaloneCcmCtr || standaloneCtrSimd) ? kernels.get('ctrSimd', true) : null;
+  var ctr = counter && (!standaloneCtrSimd || !simd) ? kernels.get('ctr') : null;
   var inverseSimd = inverseAccelerator ? kernels.get('inverseSimd', true) : null;
   var forwardSimd = forwardAccelerator ? kernels.get('forwardSimd', true) : null;
   // CCM starts at one and its length field bounds every message before
-  // the counter can wrap. The exact kernel owns the scalar edges too.
-  var counterRun = standaloneCtrSimd ? simd.r : simd ? runCounter : ctr && ctr.r;
+  // the counter can wrap. A supported standalone kernel handles the stream,
+  // with the scalar ctr module selected during setup when SIMD is unavailable.
+  var counterRun = standaloneCtrSimd && simd ? simd.r : simd ? runCounter : ctr && ctr.r;
   if (owner) {
     owner.clear(b);
     seedSbox(b);
@@ -70,7 +70,7 @@ function openAES(options, xts, owner, inverse, counter, inverseAccelerator, forw
     d: !xts && inverseSimd ? runInverse : dec && dec.r, h: gh && gh.k, u: gcm && (simd ? simd.u : gh.u),
     inverseSimd: inverseSimd, forwardSimd: forwardSimd,
     inverseKey: dec && dec.k,
-    simdKey: standaloneCtrSimd ? simd.v :
+    simdKey: standaloneCtrSimd && simd ? simd.v :
       simd ? simd.k : inverseSimd ? inverseSimd.k : forwardSimd && forwardSimd.k
   };
 }

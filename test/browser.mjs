@@ -116,7 +116,9 @@ try {
       fallback.destroy(); checks++;
     }
     const exactCtrKey = crypto.getRandomValues(new Uint8Array(32));
-    const exactCtr = cipherlet.createAESCipher('ctr', exactCtrKey, { modules: { kernel: modules.aesCtrSimd } });
+    const exactCtr = cipherlet.createAESCipher('ctr', exactCtrKey, {
+      modules: { kernel: modules.aesCtr, kernelSimd: modules.aesCtrSimd }
+    });
     if (!exactCtr.simd) throw new Error('exact CTR SIMD module was not selected');
     for (const size of [1, 16, 128, 257, 4097]) {
       const input = crypto.getRandomValues(new Uint8Array(size)), counter = crypto.getRandomValues(new Uint8Array(16));

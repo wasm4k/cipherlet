@@ -144,8 +144,9 @@ for (const supplied of ['modules', 'instances']) for (const direction of ['encry
     const key = Uint8Array.from(row.key), iv = Uint8Array.from(row.nonce);
     const aad = Uint8Array.from(row.aad), input = Uint8Array.from(encrypting ? row.input : row.cipher);
     const expected = Uint8Array.from(encrypting ? row.cipher : row.input);
-    const binaryTarget = supplied === 'modules' ? { kernel: binary } : exact({ kernel: binary }, 2);
-    const allowed = new Set(supplied === 'modules' ? ['kernel'] : ['kernel', 'memory']);
+    const pair = { kernel: aesSingle.aesGcm, kernelSimd: binary };
+    const binaryTarget = supplied === 'modules' ? pair : exact(pair, 2);
+    const allowed = new Set(supplied === 'modules' ? ['kernel', 'kernelSimd'] : ['kernel', 'kernelSimd', 'memory']);
     const target = new Proxy(binaryTarget, { get(object, name) {
       assert(allowed.has(name), 'unexpected exact AES-GCM SIMD lookup: ' + String(name));
       return object[name];
@@ -172,7 +173,9 @@ for (const supplied of ['modules', 'instances']) for (const direction of ['encry
 for (const keyLength of [16, 24, 32]) {
   const key = Uint8Array.from({ length: keyLength }, (_, index) => index * 29 + 7);
   const iv = new Uint8Array(12).fill(23), aad = Uint8Array.from({ length: 23 }, (_, index) => index * 7 + 1);
-  const ctx = createAESCipher('gcm', key, { modules: { kernel: aesSingle.aesGcmSimd }, capacity: 65536 });
+  const ctx = createAESCipher('gcm', key, {
+    modules: { kernel: aesSingle.aesGcm, kernelSimd: aesSingle.aesGcmSimd }, capacity: 65536
+  });
   for (const length of [64, 96, 112, 4096, 64]) {
     const input = Uint8Array.from({ length }, (_, index) => index * 13 + 5);
     const native = createCipheriv('aes-' + keyLength * 8 + '-gcm', key, iv);
@@ -195,8 +198,9 @@ if (aesSingle.aesCbcDecryptSimd) for (const supplied of ['modules', 'instances']
       const input = Uint8Array.from({ length }, (_, index) => index * 37 + length);
       const native = createCipheriv('aes-' + keyLength * 8 + '-cbc', key, iv);
       const ciphertext = Buffer.concat([native.update(input), native.final()]);
-      const target = supplied === 'modules' ? { kernel: binary } : exact({ kernel: binary }, 1);
-      const allowed = new Set(supplied === 'modules' ? ['kernel'] : ['kernel', 'memory']);
+      const pair = { kernel: aesSingle.aesInverse, kernelSimd: binary };
+      const target = supplied === 'modules' ? pair : exact(pair, 1);
+      const allowed = new Set(supplied === 'modules' ? ['kernel', 'kernelSimd'] : ['kernel', 'kernelSimd', 'memory']);
       const exactTarget = new Proxy(target, { get(object, name) {
         assert(allowed.has(name), 'unexpected exact CBC SIMD lookup: ' + String(name));
         return object[name];
@@ -218,7 +222,8 @@ if (aesSingle.aesCbcDecryptSimd) for (const supplied of ['modules', 'instances']
   const aliasCipher = createCipheriv('aes-128-cbc', aliasKey, aliasIv);
   const aliasCiphertext = Buffer.concat([aliasCipher.update(aliasInput), aliasCipher.final()]);
   const aliasStorage = Uint8Array.from(aliasCiphertext);
-  const aliasTarget = supplied === 'modules' ? { kernel: binary } : exact({ kernel: binary }, 1);
+  const aliasPair = { kernel: aesSingle.aesInverse, kernelSimd: binary };
+  const aliasTarget = supplied === 'modules' ? aliasPair : exact(aliasPair, 1);
   const aliasCtx = createAESDecipher('cbc', aliasKey, {
     [supplied]: aliasTarget, capacity: 65536
   });
@@ -234,7 +239,8 @@ if (aesSingle.aesCbcDecryptSimd) for (const supplied of ['modules', 'instances']
   const invalid = createCipheriv('aes-128-cbc', key, iv);
   invalid.setAutoPadding(false);
   const invalidCiphertext = invalid.update(new Uint8Array(16));
-  const target = supplied === 'modules' ? { kernel: binary } : exact({ kernel: binary }, 1);
+  const pair = { kernel: aesSingle.aesInverse, kernelSimd: binary };
+  const target = supplied === 'modules' ? pair : exact(pair, 1);
   const ctx = createAESDecipher('cbc', key, { [supplied]: target, capacity: 65536 });
   const untouched = new Uint8Array(16).fill(73);
   assert.equal(ctx.decrypt(iv, invalidCiphertext, untouched), -1, 'exact CBC SIMD rejects bad padding');
@@ -257,7 +263,7 @@ for (const candidate of [
     const expected = Uint8Array.from(encrypting ? row.cipher : row.input);
     const binaryTarget = supplied === 'modules' ? { kernel: candidate.binary } :
       exact({ kernel: candidate.binary }, 1);
-    const allowed = new Set(supplied === 'modules' ? ['kernel'] : ['kernel', 'memory']);
+    const allowed = new Set(supplied === 'modules' ? ['kernel', 'kernelSimd'] : ['kernel', 'kernelSimd', 'memory']);
     const target = new Proxy(binaryTarget, { get(object, name) {
       assert(allowed.has(name), 'unexpected exact XTS lookup: ' + String(name));
       return object[name];
@@ -309,10 +315,10 @@ for (const ctrName of ['ctr', 'ctrSimd']) for (const supplied of ['modules', 'in
     const aad = Uint8Array.from(row.aad || []), encrypting = direction === 'encrypt';
     const input = Uint8Array.from(encrypting ? row.input : row.cipher);
     const expected = Uint8Array.from(encrypting ? row.cipher : row.input);
-    const modules = { aes: aes.aes,
-      [ctrName]: ctrName === 'ctr' ? aesSingle.aesCtr : aesSingle.aesCtrSimd };
+    const modules = { aes: aes.aes, ctr: aesSingle.aesCtr };
+    if (ctrName === 'ctrSimd') modules.ctrSimd = aesSingle.aesCtrSimd;
     const rawTarget = supplied === 'modules' ? modules : exact(modules, 1);
-    const allowed = new Set(supplied === 'modules' ? ['aes', ctrName] : ['memory', 'aes', ctrName]);
+    const allowed = new Set(supplied === 'modules' ? ['aes', 'ctr', 'ctrSimd'] : ['memory', 'aes', 'ctr', 'ctrSimd']);
     const target = new Proxy(rawTarget, { get(object, name) {
       assert(allowed.has(name), 'unexpected exact CCM lookup: ' + String(name));
       return object[name];
@@ -334,6 +340,26 @@ for (const ctrName of ['ctr', 'ctrSimd']) for (const supplied of ['modules', 'in
     if (rawTarget.memory) assert(new Uint8Array(rawTarget.memory.buffer).every(byte => byte === 0));
     checked++;
   }
+const ccmFallbackRow = ccmPairs.find(row => row.input.length === 17 && row.nonce.length === 12 && row.tagLength === 128);
+if (ccmFallbackRow && aesSingle.aesCtrSimd) {
+  const savedValidate = WebAssembly.validate;
+  try {
+    WebAssembly.validate = function () { return false; };
+    const row = ccmFallbackRow, key = Uint8Array.from(row.key), nonce = Uint8Array.from(row.nonce);
+    const input = Uint8Array.from(row.input), aad = Uint8Array.from(row.aad || []);
+    const expected = Uint8Array.from(row.cipher);
+    const ctx = createAESCipher('ccm', key, {
+      modules: { aes: aes.aes, ctr: aesSingle.aesCtr, ctrSimd: aesSingle.aesCtrSimd }
+    });
+    const output = new Uint8Array(expected.length);
+    assert.equal(ctx.simd, false, 'CCM selects scalar when SIMD validation fails');
+    assert.equal(ctx.encrypt(nonce, input, output, aad, row.tagLength), expected.length);
+    assert.deepEqual(output, expected, 'CCM scalar fallback ciphertext');
+    ctx.destroy();
+  } finally {
+    WebAssembly.validate = savedValidate;
+  }
+}
 let counterChecks = 0;
 for (const keyLength of [16, 24, 32]) {
   const key = new Uint8Array(keyLength).fill(37);
@@ -361,8 +387,8 @@ for (const keyLength of [16, 24, 32]) {
 }
 for (const supplied of ['modules', 'instances']) for (const keyLength of [16, 24, 32]) {
   const key = new Uint8Array(keyLength).fill(37);
-  const target = supplied === 'modules' ? { kernel: aesSingle.aesCtrSimd } :
-    exact({ kernel: aesSingle.aesCtrSimd }, 1);
+  const pair = { kernel: aesSingle.aesCtr, kernelSimd: aesSingle.aesCtrSimd };
+  const target = supplied === 'modules' ? pair : exact(pair, 1);
   const ctx = createAESCipher('ctr', key, { [supplied]: target, capacity: 8192 });
   assert.equal(ctx.simd, true, 'exact CTR SIMD selection');
   const carry = new Uint8Array(16); carry[15] = 255;
@@ -401,7 +427,8 @@ const key = new Uint8Array(32).fill(43), nonce = new Uint8Array(12);
 const raw = new Uint8Array(65537).fill(27), oracle = createCipheriv('chacha20', key, new Uint8Array(16));
 const expected = new Uint8Array(Buffer.concat([oracle.update(raw), oracle.final()]));
 for (const field of Object.keys(chacha)) for (const supplied of ['modules', 'instances']) {
-  const binaries = pick([field], chacha), target = supplied === 'modules' ? binaries : exact(binaries, 1);
+  const binaries = field === 'chacha' ? { chacha: chacha.chacha } : chacha;
+  const target = supplied === 'modules' ? binaries : exact(binaries, 1);
   const ctx = createChaCha20Xor(key, { [supplied]: target, capacity: raw.length });
   assert.equal(ctx.simd, field === 'chachaSimd');
   assert.equal(ctx.encrypt, undefined);
@@ -416,18 +443,33 @@ for (const field of Object.keys(chacha)) for (const supplied of ['modules', 'ins
   if (target.memory) assert(new Uint8Array(target.memory.buffer).every(byte => byte === 0));
 }
 const invalid = new Uint8Array([0, 17]);
-assert.throws(() => createChaCha20Xor(key, { modules: { chachaSimd: invalid } }));
-assert.throws(() => createChaCha20Xor(key, { modules: { chachaSimd: invalid, chacha: chacha.chacha } }), /exactly one/);
+const validate = WebAssembly.validate;
+try {
+  WebAssembly.validate = function () { return false; };
+  const fallback = createChaCha20Xor(key, {
+    modules: { chacha: chacha.chacha, chachaSimd: chacha.chachaSimd }
+  });
+  assert.equal(fallback.simd, false, 'raw ChaCha selects scalar when SIMD validation fails');
+  fallback.destroy();
+  const invalidFallback = createChaCha20Xor(key, { modules: { chacha: chacha.chacha, chachaSimd: invalid } });
+  assert.equal(invalidFallback.simd, false, 'invalid optional SIMD falls back to scalar');
+  invalidFallback.destroy();
+} finally {
+  WebAssembly.validate = validate;
+}
 if (chacha.chachaSimd) {
-  const modules = Object.create({ get chacha() { throw Error('unselected scalar kernel read'); } });
-  modules.chachaSimd = chacha.chachaSimd;
+  var fallbackReads = 0;
+  const modules = { chachaSimd: chacha.chachaSimd };
+  Object.defineProperty(modules, 'chacha', { get() { fallbackReads++; return chacha.chacha; } });
   const single = createChaCha20Xor(key, { modules });
   assert(single.simd);
+  assert.equal(fallbackReads, 0, 'supported raw ChaCha SIMD does not initialize scalar Wasm');
   single.destroy();
 }
 const xVectors = chachaVectors(true).filter(row => [0, 1, 63, 64, 255, 256, 257, 4096, 65537].includes(row.input.length));
 for (const field of Object.keys(chacha)) for (const supplied of ['modules', 'instances']) {
-  const binaries = pick([field], chacha), target = supplied === 'modules' ? binaries : exact(binaries, 1);
+  const binaries = field === 'chacha' ? { chacha: chacha.chacha } : chacha;
+  const target = supplied === 'modules' ? binaries : exact(binaries, 1);
   for (const row of xVectors) {
     const ctx = createXChaCha20Xor(Uint8Array.from(row.key), {
       [supplied]: target, capacity: Math.max(16, row.input.length)
@@ -448,15 +490,28 @@ for (const field of Object.keys(chacha)) for (const supplied of ['modules', 'ins
     if (target.memory) assert(new Uint8Array(target.memory.buffer).every(byte => byte === 0));
   }
 }
-assert.throws(() => createXChaCha20Xor(key, { modules: { chachaSimd: invalid } }));
-assert.throws(() => createXChaCha20Xor(key, { modules: { chachaSimd: invalid, chacha: chacha.chacha } }), /exactly one/);
+try {
+  WebAssembly.validate = function () { return false; };
+  const fallback = createXChaCha20Xor(key, {
+    modules: { chacha: chacha.chacha, chachaSimd: chacha.chachaSimd }
+  });
+  assert.equal(fallback.simd, false, 'raw XChaCha selects scalar when SIMD validation fails');
+  fallback.destroy();
+  const invalidFallback = createXChaCha20Xor(key, { modules: { chacha: chacha.chacha, chachaSimd: invalid } });
+  assert.equal(invalidFallback.simd, false, 'invalid optional XChaCha SIMD falls back to scalar');
+  invalidFallback.destroy();
+} finally {
+  WebAssembly.validate = validate;
+}
 if (chacha.chachaSimd) {
-  const modules = Object.create({ get chacha() { throw Error('unselected XChaCha scalar kernel read'); } });
-  modules.chachaSimd = chacha.chachaSimd;
+  var xFallbackReads = 0;
+  const modules = { chachaSimd: chacha.chachaSimd };
+  Object.defineProperty(modules, 'chacha', { get() { xFallbackReads++; return chacha.chacha; } });
   const single = createXChaCha20Xor(key, { modules });
   assert(single.simd);
+  assert.equal(xFallbackReads, 0, 'supported raw XChaCha SIMD does not initialize scalar Wasm');
   single.destroy();
 }
 assert.throws(() => createAESCipher('bad', key, { modules: {} }), /unknown/);
 console.log('Directional Wasm sessions:', checked, 'split AES cases and', singleChecks,
-  'single-kernel AES cases;', counterChecks, 'single-kernel CTR edge checks; exact module selection, caller-owned memory erasure, raw ChaCha/XChaCha and unsupported-SIMD rejection passed');
+  'single-kernel AES cases;', counterChecks, 'single-kernel CTR edge checks; synchronous scalar fallback selection, caller-owned memory erasure and raw ChaCha/XChaCha checks passed');

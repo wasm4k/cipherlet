@@ -5,8 +5,9 @@ var wasm = require('./wasm-instances.js');
 var createSession = require('./wasm-session.js');
 
 /**
- * Prepare raw IETF ChaCha20 XOR on one fixed Wasm page using exactly one
- * supplied scalar or SIMD kernel. Unsupported SIMD throws during setup.
+ * Prepare raw IETF ChaCha20 XOR on one fixed Wasm page using a supplied scalar
+ * kernel and, when available, an optional SIMD kernel. Setup selects the scalar
+ * kernel synchronously when the host cannot use SIMD.
  * No Poly1305 session.
  * @param {Uint8Array} key A 32-byte key, copied during setup.
  * @param {import('./chacha20-wasm-xor').ChaChaXorOptions} options Caller-loaded binaries or exact instances.
@@ -15,18 +16,17 @@ var createSession = require('./wasm-session.js');
 exports.createChaCha20Xor = function (key, options) {
   options = options || {};
   var supplied = options.instances || options.modules;
-  var scalar = supplied && Object.prototype.hasOwnProperty.call(supplied, 'chacha');
-  var simd = supplied && Object.prototype.hasOwnProperty.call(supplied, 'chachaSimd');
-  if (scalar === simd) throw new Error('select exactly one ChaCha Wasm kernel');
-  var selected = simd ? 'chachaSimd' : 'chacha';
+  if (!supplied || !Object.prototype.hasOwnProperty.call(supplied, 'chacha'))
+    throw new Error('ChaCha scalar fallback required');
   function backend(options, variant, owner) {
     var kernels = wasm.kernels(options, 1, owner);
-    var stream = kernels.get(selected);
+    var simd = kernels.get('chachaSimd', true);
+    var stream = simd || kernels.get('chacha');
     var b = new Uint8Array(kernels.buffer);
     if (owner) owner.clear(b);
-    return { backend: 'wasm', simd: selected === 'chachaSimd', bytes: b, words: new Uint32Array(kernels.buffer), r: stream.r };
+    return { backend: 'wasm', simd: !!simd, bytes: b, words: new Uint32Array(kernels.buffer), r: stream.r };
   }
   backend.withInstances = wasm.withInstances;
-  backend.instanceName = selected;
+  backend.instanceName = 'chacha';
   return createSession(createChaCha20, backend, key, options, false, 'xor', 'xor');
 };
