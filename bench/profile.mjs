@@ -105,7 +105,7 @@ if (scope === 'lifetime') {
   const pages = isAES ? 2 : 1;
   const memory = backend === 'wasm' ? new WebAssembly.Memory({ initial: pages, maximum: pages }) : null;
   const javascript = memory ? null : (isAES ? aesJS : isSalsa ? salsaJS : chachaJS)({});
-  const buffer = memory ? memory.buffer : javascript.buffer, bytes = new Uint8Array(buffer);
+  const buffer = memory ? memory.buffer : javascript.bytes.buffer, bytes = new Uint8Array(buffer);
   const instance = name => new WebAssembly.Instance(new WebAssembly.Module(modules[name]), { e: { m: memory } }).exports;
   const p = isAES ? 11712 : 256, windowSize = isAES ? 53248 : 65280;
   let length = Math.min(size, windowSize);
@@ -131,7 +131,7 @@ if (scope === 'lifetime') {
       run = memory ? () => inv.r(p, length, nr) : () => core.d(p, length, nr);
     }
   } else {
-    const core = memory ? instance(algorithm) : javascript.core;
+    const core = memory ? instance(algorithm) : javascript;
     bytes.set(f.key); bytes.set(f.iv12, 32); bytes.set(f.key, 64); core.k();
     const accelerator = algorithm + 'Simd';
     if (algorithm === 'salsa' && memory && modules[accelerator] && mode === 'xor')
