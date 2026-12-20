@@ -85,9 +85,16 @@ try {
     const nativeKey = names.includes('native')
       ? await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']) : null;
     const libraries = Object.fromEntries(libraryNames.map(name => [name, globalThis[name]]));
-    const contexts = Object.fromEntries(names.filter(name => ['js', 'scalar', 'wasm'].includes(name)).map(name => [name, cipherlet.createAES(key, {
-      backend: name === 'js' ? 'js' : 'wasm', modules: name === 'scalar' ? scalarModules : modules, capacity
-    })]));
+    const contextSets = new Map();
+    function contextsFor(mode) {
+      if (!contextSets.has(mode)) {
+        contextSets.set(mode, Object.fromEntries(names.filter(name => ['js', 'scalar', 'wasm'].includes(name)).map(name => [name, cipherlet.createAES(key, {
+          backend: name === 'js' ? 'js' : 'wasm', modules: name === 'scalar' ? scalarModules : modules,
+          capacity, gcm: mode === 'gcm'
+        })])));
+      }
+      return contextSets.get(mode);
+    }
     const rows = [];
     for (const size of sizes) {
       const { input } = fixture(keyBits, size, pattern);
@@ -95,6 +102,7 @@ try {
         const active = comparisons.filter(c => supports(c.baseline, mode) && supports(c.candidate, mode));
         if (!active.length) continue;
         const activeNames = [...new Set(active.flatMap(c => [c.baseline, c.candidate]))];
+        const contexts = contextsFor(mode);
         const iv = mode === 'gcm' ? iv12 : iv16;
         const ciphertext = new Uint8Array(vectors[mode + size]);
         for (const direction of directions) {
@@ -117,8 +125,9 @@ try {
         }
       }
     }
-    for (const ctx of Object.values(contexts)) ctx.destroy();
-    return { engine: navigator.userAgent, samples, sampleMilliseconds: duration, warmupMilliseconds: warmup, keyBits, capacity, pattern, references, simd: !!contexts.wasm?.simd,
+    const contexts = contextSets.get('gcm') || contextSets.values().next().value;
+    for (const contextSet of contextSets.values()) for (const ctx of Object.values(contextSet)) ctx.destroy();
+    return { engine: navigator.userAgent, samples, sampleMilliseconds: duration, warmupMilliseconds: warmup, keyBits, capacity, pattern, references, simd: !!contexts?.wasm?.simd,
       policy: nativeKey ? 'SubtleCrypto.encrypt: retained CryptoKey, one awaited call per message, native output allocation; cipherlet: retained key, synchronous call, reused output'
         : 'warm public APIs; cipherlet and StableLib retain keys; awasm clone retains key/IV/AAD; caller outputs where supported; complete streaming calls; no workers', results: rows };
   }, { binaries: modules, keyBits, capacity: Number(process.env.BENCH_CAPACITY || 0), duration, warmup, samples: Number(process.env.BENCH_SAMPLES || 15), sizes, modes, directions, comparisons, names, vectors, pattern, references, libraryNames: Object.keys(grouped) });
