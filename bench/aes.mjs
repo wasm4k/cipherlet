@@ -102,6 +102,8 @@ for (const size of sizes) {
       if (comparesAwasm) {
         assert(references.awasm?.backendSimd?.[mode] !== undefined,
           `awasm comparison has no inspected ${mode} target`);
+        if (mode === 'gcm') assert.equal(references.awasm.backendSimd[mode], true,
+          'awasm-noble AES-GCM comparison must use its SIMD target');
         if (simdModule) assert(cipherletSimd,
           `awasm comparison requires the cipherlet SIMD target for ${mode} ${direction}`);
       }

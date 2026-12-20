@@ -1,6 +1,6 @@
 // Guard the tracked snapshot independently of the generated per-release report.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runtimeSources } from './runtime-sources.mjs';
@@ -8,8 +8,8 @@ import { runtimeSources } from './runtime-sources.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const file = join(root, 'docs/performance.md');
 const [command = '--check', buildDirectory] = process.argv.slice(2);
-if (!['--check', '--reset'].includes(command) || process.argv.length > 4)
-  throw new Error('Usage: node tools/performance-doc.mjs [--check | --reset] [audited-build-directory]');
+if (command !== '--check' || process.argv.length > 4)
+  throw new Error('Usage: node tools/performance-doc.mjs --check [audited-build-directory]');
 
 // A docs-only commit or a CRLF checkout does not change a measurement. A
 // change to the code timed, its build, the adapters or the statistic does.
@@ -29,8 +29,6 @@ for (const name of inputs.sort()) {
   hash.update(name + '\0').update(text).update('\0');
 }
 const stamp = '<!-- performance-inputs: ' + hash.digest('hex') + ' -->';
-const emptyPage = '# Performance against reference libraries and native APIs\n\n' + stamp +
-  '\n\n**Not measured.** No current external comparisons are recorded for these inputs.\n';
 const contents = existsSync(file) ? readFileSync(file, 'utf8').replace(/\r\n/g, '\n') : '';
 const stamps = contents.match(/^<!-- performance-inputs: .* -->$/gm) || [];
 const recorded = [...contents.matchAll(/^Wasm module set SHA-256: `([a-f0-9]{64})`\.$/gm)];
@@ -47,11 +45,5 @@ if (buildDirectory) {
 }
 const currentInputs = stamps.length === 1 && stamps[0] === stamp;
 const currentBuild = recorded.length === 1 && (!binaryDigest || recorded[0][1] === binaryDigest);
-if (contents === emptyPage || (currentInputs && currentBuild)) {
-  console.log('Performance snapshot is current' + (contents === emptyPage ? ' (not measured).' : '.'));
-} else if (command === '--reset') {
-  writeFileSync(file, emptyPage);
-  console.log('Cleared stale results from docs/performance.md.');
-} else {
-  throw new Error('Stale docs/performance.md: measurement inputs or Wasm digest differ. Run --reset with the same build directory, then add current measurements when available.');
-}
+if (currentInputs && currentBuild) console.log('Performance snapshot is current.');
+else throw new Error('Stale docs/performance.md: measurement inputs or Wasm digest differ. Update the tracked comparison document without clearing its measurements.');
