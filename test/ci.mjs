@@ -10,6 +10,7 @@ const scratch = mkdtempSync(join(resolve(process.env.CRYPTO4K_BUILD_DIR), 'ci-gu
 const bin = join(scratch, 'bin'), stage = join(scratch, 'stage'), artifacts = join(scratch, 'artifacts');
 for (const directory of [bin, join(stage, 'package'), artifacts]) mkdirSync(directory, { recursive: true });
 const metadata = JSON.parse(readFileSync('package.json'));
+const publishTag = metadata.version.includes('-') ? 'next' : 'latest';
 delete metadata.scripts;
 const commit = '1'.repeat(40), runId = '123', filename = metadata.name + '-' + metadata.version + '.tgz';
 writeFileSync(join(stage, 'package/package.json'), JSON.stringify(metadata));
@@ -40,7 +41,7 @@ if (args[0] === 'whoami') {
 writeFileSync(join(bin, 'npm'), fakeNpm); chmodSync(join(bin, 'npm'), 0o755);
 const environment = { ...process.env, PATH: bin + ':' + dirname(process.execPath) + ':' + process.env.PATH,
   GITHUB_REPOSITORY: 'wasm4k/cipherlet', GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'workflow_dispatch',
-  GITHUB_SHA: commit, GITHUB_RUN_ID: runId, RELEASE_VERSION: metadata.version, NPM_TAG: 'latest', NPM_AUTH: 'token',
+  GITHUB_SHA: commit, GITHUB_RUN_ID: runId, RELEASE_VERSION: metadata.version, NPM_TAG: publishTag, NPM_AUTH: 'token',
   NODE_AUTH_TOKEN: 'synthetic-test-token', NPM_TEST_TRACE: trace, NPM_TEST_OWNER: '', NPM_TEST_EXISTING: '' };
 let checks = 0;
 function run(extra = {}, ok = false) {
@@ -58,6 +59,8 @@ for (const invalid of [
   { NPM_AUTH: 'unknown' }, { NODE_AUTH_TOKEN: '' }, { GITHUB_SHA: '2'.repeat(40) },
   { GITHUB_RUN_ID: '456' }, { GITHUB_RUN_ID: '12' }, { NPM_AUTH: 'oidc' }
 ]) assert.deepEqual(run(invalid), [], 'Reject invalid publication before invoking npm');
+if (publishTag === 'next')
+  assert.deepEqual(run({ NPM_TAG: 'latest' }), [], 'Require the next tag for prereleases');
 assert.deepEqual(run({ NPM_TEST_OWNER: 'someone-else' }).map(args => args[0]), ['whoami']);
 writeFileSync(join(artifacts, 'SHA256SUMS'), '0'.repeat(64) + '  ' + filename + '\n');
 assert.deepEqual(run(), [], 'Reject modified artifact before npm');
@@ -72,7 +75,7 @@ const oidc = run({ NPM_AUTH: 'oidc', NODE_AUTH_TOKEN: '' }, true);
 assert.deepEqual(oidc.map(args => args[0]), ['view', 'publish']);
 const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64');
 assert.deepEqual(run({ NPM_TEST_EXISTING: JSON.stringify({ 'dist.integrity': integrity,
-  'dist-tags': { latest: metadata.version } }) }, true).map(args => args[0]), ['whoami', 'view']);
+  'dist-tags': { [publishTag]: metadata.version } }) }, true).map(args => args[0]), ['whoami', 'view']);
 for (const existing of [
   { 'dist.integrity': 'wrong', 'dist-tags': { latest: metadata.version } },
   { 'dist.integrity': integrity, 'dist-tags': { latest: '999.0.0' } }
