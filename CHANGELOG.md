@@ -1,6 +1,6 @@
 # Release notes
 
-## Unreleased
+## 0.2.0-rc.0 - 2026-12-21
 
 All Wasm cipher factories accept caller-owned kernel instances. An application
 can select a set for each context and reuse it after destruction. The library
@@ -27,7 +27,7 @@ private kernel ABI changed; replace adapters and Wasm assets together.
 
 ## 0.1.0
 
-`cipherlet@0.1.0` is prepared for the first public release on the `latest` npm tag.
+`cipherlet@0.1.0` was the first public release on the `latest` npm tag.
 
 The release provides AES-CTR, CBC, GCM, CCM, KW, KWP and XTS;
 ChaCha20/XChaCha20 with Poly1305; and Salsa20/XSalsa20 with XSalsa20 secretbox.

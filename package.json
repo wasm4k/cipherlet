@@ -1,6 +1,6 @@
 {
   "name": "cipherlet",
-  "version": "0.1.0",
+  "version": "0.2.0-rc.0",
   "description": "Small freestanding synchronous WebAssembly ciphers with an ES5 fallback",
   "type": "commonjs",
   "sideEffects": false,

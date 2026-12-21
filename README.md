@@ -5,14 +5,15 @@ modes, freestanding Wasm kernels and optional handwritten ES5 JavaScript
 backends. Every packaged Wasm binary is at most 4096 bytes. The package has no runtime
 dependencies or installation hooks.
 
-The first public release is `0.1.0`, using the `latest` distribution tag.
-Pin the release you deploy:
+The latest public release is `0.1.0` on npm's `latest` tag. This checkout
+prepares `0.2.0-rc.0` for the `next` tag. Pin the release you deploy:
 
 ```sh
 npm install --save-exact cipherlet@0.1.0
 ```
 
-For local review before publication, install `./cipherlet-0.1.0.tgz` instead.
+For local review of the prerelease candidate, install
+`./cipherlet-0.2.0-rc.0.tgz` instead.
 Import the algorithm, backend and binary payloads you use. Each entry has
 separate CommonJS and native, tree-shakable ESM files with TypeScript declarations.
 There is no aggregate package-root entry.
