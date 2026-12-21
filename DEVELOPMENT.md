@@ -62,16 +62,20 @@ reference versions and the CI run link; raw samples remain separate CI artifacts
 [Current performance](docs/performance.md) is the tracked snapshot of public
 operations against external libraries and native APIs. CI and packaging check
 its fingerprint of runtime, build and benchmark inputs and the SHA-256 of the
-actual Wasm module set. If either changes, update or extend its measurements
+actual Wasm module set. Public reports show runtime and native-library major
+versions with generic platform details. They omit patch-level versions and CPU
+models.
+If the fingerprint or module digest changes, update or extend its measurements
 and input stamp, then run
 `node tools/performance-doc.mjs --check "$CRYPTO4K_BUILD_DIR"` after the build.
 Do not clear the tracked comparison document when inputs change. The check
 prints the current binary digest and fails without modifying the document when
 the stamp is stale. Documentation-only changes need no update. Replace or
 extend the snapshot with measurements of that implementation; Git keeps the
-history. Keep compiler settings, measured binaries, engine, API and reference
-versions identifiable. Remeasure if any of those change, even if the sources
-are identical. See the [benchmark guide](bench/README.md#refreshing-the-performance-page)
+history. Keep compiler settings, measured binaries, engine family, API and
+reference-library versions identifiable. Remeasure if the compiler settings,
+measured binaries, engine family, API or reference versions change, even if the
+sources are identical. See the [benchmark guide](bench/README.md#refreshing-the-performance-page)
 for the comparisons and reporting rules.
 
 For the first publication, select `token` and set the `npm` environment's

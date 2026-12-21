@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpus } from 'node:os';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -82,8 +81,13 @@ for (const task of tasks) {
 const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 const run = process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID
   ? 'https://github.com/' + process.env.GITHUB_REPOSITORY + '/actions/runs/' + process.env.GITHUB_RUN_ID : undefined;
+const environment = {
+  runtime: 'Node ' + process.versions.node.split('.')[0],
+  platform: process.platform,
+  architecture: process.arch
+};
 const summary = { name: metadata.name, version: metadata.version, suite: mode, commit, run, sourceHash, binaries,
-  environment: { runtime: 'Node ' + process.version, platform: process.platform, architecture: process.arch, cpu: cpus()[0]?.model },
+  environment,
   samples: 9, sampleMilliseconds: full ? 15 : 10, warmupMilliseconds: 100, keyBits: 256, capacity: 65536,
   elapsedSeconds: (performance.now() - started) / 1000, references, cases };
 const cell = value => String(value).replace(/[|\r\n]/g, ' ');
@@ -108,7 +112,7 @@ for (const row of cases) for (const [name, comparison] of Object.entries(row.com
     comparison.median.toFixed(2) + 'x', comparison.lower95.toFixed(2) + '–' + comparison.upper95.toFixed(2), result].join(' | ') + ' |');
 }
 lines.push('', 'Reference packages: ' + Object.values(references).map(value => '`' + value.package + '@' + value.version + '`').join(', ') + '.',
-  'Native comparisons use OpenSSL ' + process.versions.openssl + ' through Node crypto.', '',
+  'Native comparisons use OpenSSL ' + process.versions.openssl.split('.')[0] + '.x through Node crypto.', '',
   'Runtime source SHA-256: `' + sourceHash + '`.', '', '| Wasm binary | SHA-256 |', '| --- | --- |');
 if (references.awasm?.backendSimd) lines.splice(lines.length - 4, 0,
   'awasm-noble Wasm SIMD targets by operation: ' + Object.entries(references.awasm.backendSimd)

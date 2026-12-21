@@ -1,6 +1,6 @@
 # Performance
 
-<!-- performance-inputs: 977d6e9de5edde45bb3bf156645da095813e053000d80c5013b0b40ce320f546 -->
+<!-- performance-inputs: afb806ef504a3afe7305fb8fa5c9e3027b09e9fafe38bf9dad4a6d7bddcc478c -->
 
 **December 20, 2026 · Node 22 · Chromium 159 · x86-64 CPU**
 

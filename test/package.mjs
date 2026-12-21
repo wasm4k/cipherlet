@@ -66,6 +66,12 @@ if (process.env.CRYPTO4K_REQUIRE_MEASUREMENTS === '1') {
   const report = readFileSync(join(installed, 'PERFORMANCE.md'), 'utf8');
   assert.equal(report, readFileSync(join(build, 'measurements/PERFORMANCE.md'), 'utf8'));
   assert(report.includes('`cipherlet@' + metadata.version + '`'));
+  const environment = report.split('\n').find(line => /^Node \d+; /.test(line));
+  assert(environment && environment.split('; ').length === 3, 'Performance report exposes more than runtime major and platform architecture');
+  assert(!/\bNode v?\d+\.\d+\.\d+\b/.test(report), 'Runtime patch version in performance report');
+  assert(!/\b(?:Chrome|Chromium)\s+\d+\.\d+\.\d+\.\d+\b/.test(report), 'Browser build version in performance report');
+  assert(!/\bOpenSSL \d+\.\d+\.\d+\b/.test(report), 'Native library patch version in performance report');
+  assert(!/\b(?:Intel|AMD|Ryzen|Xeon|i[3579]-\d{4,})\b/i.test(report), 'Host CPU identifier in performance report');
   for (const name of readdirSync(join(installed, 'wasm'))) {
     assert(report.includes(createHash('sha256').update(readFileSync(join(installed, 'wasm', name))).digest('hex')),
       'Measurements identify the shipped binary: ' + name);
