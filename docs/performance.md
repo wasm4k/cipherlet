@@ -1,6 +1,6 @@
 # Performance
 
-<!-- performance-inputs: afb806ef504a3afe7305fb8fa5c9e3027b09e9fafe38bf9dad4a6d7bddcc478c -->
+<!-- performance-inputs: b68765617a54fd0467e07a43c7a2ed7b44bcaf88e45537c5b14500e532d4bd33 -->
 
 **December 20, 2026 · Node 22 · Chromium 159 · x86-64 CPU**
 
@@ -14,6 +14,8 @@
 References are noble-ciphers 2.4.0, awasm-noble 0.1.4, Node/OpenSSL 3.x, Chromium SubtleCrypto, and libsodium 1.x.
 
 The tables show cipherlet throughput divided by the named reference. A value above 1.00 means cipherlet is faster. Each paired cell is encrypt/decrypt. **†** marks a run that failed the paired-sample spread gate. **n/m** means not measured. **—** means the reference has no matching API. The AES and stream rows use AES-256 where applicable, a 64 KiB capacity, 400 ms warmup, and eleven adjacent 60 ms paired samples on 4 KiB and 64 KiB messages. The key-wrap rows cover 4 KiB only and use 4 KiB capacity. Native rows use the call policies noted below. The libsodium rows use eleven 80 ms pairs after 400 ms warmup.
+
+The Noble-ciphers 2.4.0 table below is the December 20 snapshot. Its authenticated stream rows predate the December 24 JavaScript Poly1305 change. Current measurements for those APIs against Noble-ciphers 2.5.0 are listed under the Poly1305 follow-up.
 
 Each timed call processes one complete message. Cipherlet prepares a context and key before timing and reuses caller output. Noble and awasm use their public adapters, including their setup and allocation behavior. Cipherlet exposes no chunked update/final operation, so these tables compare full-message APIs. AWASM target labels come from inspected binaries. SIMD rows use SIMD-enabled cipherlet builds and the selected runtime backend.
 
@@ -160,6 +162,28 @@ The reference's generated AES-CTR/CBC modules allocate 161 Wasm pages and GCM al
 
 ## Implementation and measurement notes
 
+### JavaScript Poly1305 follow-up (2026-12-24)
+
+The handwritten JavaScript fallback now uses 22-bit limbs and reduces two
+blocks together for inputs of at least 256 bytes. In independent paired
+comparisons against the previous implementation, qualified ChaCha20-Poly1305,
+XChaCha20-Poly1305 and XSalsa20-Poly1305 cases ranged from 1.12–1.25× at 64 B,
+1.19–1.31× at 256 B, 1.30–1.38× at 4 KiB, and 1.30–1.38× at 64 KiB across
+Node 22, Chromium 159 and Firefox 159. Each process used 950 ms warmup and
+fifteen adjacent 85 ms paired samples. Only rows passing the recorded host-load,
+placement and spread gates contribute to these ranges. This comparison isolates
+the JavaScript change. The separate Noble-ciphers 2.5.0 comparison used two
+Chromium runs with 850 ms warmup and fifteen adjacent 75 ms pairs. Every row
+below passed the load, placement and spread gates. The ranges combine encrypt
+and decrypt medians across both runs. Node runs did not qualify consistently
+under host load, so the external-reference table reports Chromium.
+
+| Operation | 4 KiB Chromium | 64 KiB Chromium |
+| --- | ---: | ---: |
+| ChaCha20-Poly1305 | 1.30–1.33× | 1.22–1.25× |
+| XChaCha20-Poly1305 | 1.30–1.31× | 1.21–1.23× |
+| XSalsa20-Poly1305 | 1.61–1.82× | 1.30× |
+
 hash-wasm provides hashes, HMAC and KDFs without AES or stream-cipher modes, so it has no comparable row. See the [hash-wasm algorithm list](https://github.com/Daninet/hash-wasm/blob/master/README.md). BearSSL, RustCrypto, BoringSSL, AWS-LC, OpenSSL, LibreSSL, Mbed TLS, Zig and rust-aes-wasm remain implementation research references. Their APIs or build targets do not provide matching public-call comparisons for this package.
 
 ### Secondary AES JavaScript references
@@ -182,4 +206,4 @@ Long-run profiles attributed roughly 73% of Wasm GCM samples to SIMD CTR and 19%
 An attempted fused CCM payload module fit at 3,188 bytes and passed CCM correctness and audit checks. Complete public calls ran at 0.65–0.79x the current implementation. A smaller Salsa round-loop module measured 0.96x for Salsa and 0.96–0.99x for XSalsa/secretbox before host-noisy rows were discounted. A JavaScript AES-CTR change that skipped redundant input loads stayed within about 1% of current code in Node and Chromium. These candidates were rejected.
 
 Wasm module set SHA-256: `ef4eb5c300b87144f8611591eba62c43a342042efdc2381ca8b29c10afa085ab`.
-Runtime source SHA-256: `72a1baf7bd9f2aaad2f01c9c628fbcaab5e2595fcca98ddf207ba8924fd19787`.
+Runtime source SHA-256: `32b4df995de46bc57c5a9a2d7a0ec8e642d59c37608370d48d1333dc8db2dd0a`.

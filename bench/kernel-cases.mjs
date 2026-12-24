@@ -2,7 +2,7 @@ import { measureRuns } from './measure.mjs';
 
 // Private-core diagnostics: no public-call speed claim may use these timings.
 export function runKernelCases(oursBytes, reference, options, expected) {
-  const { cipher, mode, size, key, nonce, samples, duration } = options;
+  const { cipher, mode, size, key, nonce } = options;
   const memory = new WebAssembly.Memory({ initial: 1, maximum: 1 });
   const bytes = new Uint8Array(memory.buffer), core = new WebAssembly.Instance(
     new WebAssembly.Module(oursBytes), { e: { m: memory } }).exports;
@@ -31,8 +31,8 @@ export function runKernelCases(oursBytes, reference, options, expected) {
       !a.every((x, i) => x === expected[i] && b[i] === x)) throw new Error('Kernel oracle mismatch: ' + cipher + '/' + mode);
   }
   verify(); init();
-  const result = measureRuns([{ name: 'ours', fn: ours }, { name: 'reference', fn: theirs }],
-    { samples, duration, comparisons: [{ name: 'scalarKernelVsScalarAwasm', baseline: 'reference', candidate: 'ours' }] });
+  const result = measureRuns([{ name: 'reference', fn: theirs }, { name: 'ours', fn: ours }],
+    { ...options, comparisons: [{ name: 'scalarKernelVsScalarAwasm', baseline: 'reference', candidate: 'ours' }] });
   verify();
   return { cipher, mode, size, ...result };
 }

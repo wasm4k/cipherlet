@@ -107,13 +107,18 @@ if (scope === 'lifetime') {
   const javascript = memory ? null : (isAES ? aesJS : isSalsa ? salsaJS : chachaJS)({});
   const buffer = memory ? memory.buffer : javascript.bytes.buffer, bytes = new Uint8Array(buffer);
   const instance = name => new WebAssembly.Instance(new WebAssembly.Module(modules[name]), { e: { m: memory } }).exports;
-  const p = isAES ? 11712 : 256, windowSize = isAES ? 53248 : 65280;
+  const p = isAES ? 11824 : isSalsa ? 288 : 256;
+  const windowSize = isAES ? 53248 : isSalsa ? 65024 : 65280;
   let length = Math.min(size, windowSize);
   bytes.set(f.input.subarray(0, length), p);
   if (isAES) {
-    const core = memory ? instance('aes') : javascript.core, inverse = memory ? instance('inverse') : core;
+    const core = memory ? instance('aes') : javascript, inverse = memory ? instance('inverse') : core;
     const hash = memory ? instance('ghash') : core, nr = keyBits / 32 + 6;
-    core.t(); if (memory) inverse.t(); bytes.set(f.key, 8704); core.k(keyBits / 32); if (memory) inverse.k(nr);
+    // The JS factory initializes both tables. Wasm exports explicit initializers.
+    if (memory) { core.t(); inverse.t(); }
+    bytes.set(f.key, 8704);
+    core.k(keyBits / 32);
+    if (memory) inverse.k(nr);
     core.r(9216, 16, nr, 0, 128); (memory ? hash.k : hash.h)();
     bytes.set(f.iv16, 9184); bytes[9199] &= 248;
     if (mode === 'ctr') {
@@ -131,13 +136,18 @@ if (scope === 'lifetime') {
       run = memory ? () => inv.r(p, length, nr) : () => core.d(p, length, nr);
     }
   } else {
-    const core = memory ? instance(algorithm) : javascript;
-    bytes.set(f.key); bytes.set(f.iv12, 32); bytes.set(f.key, 64); core.k();
-    const accelerator = algorithm + 'Simd';
-    if (algorithm === 'salsa' && memory && modules[accelerator] && mode === 'xor')
+    // ChaCha SIMD includes its own Poly1305. Salsa uses the scalar module for authentication.
+    const accelerator = modules?.[algorithm + 'Simd'] && (!isSalsa || mode === 'xor');
+    if (isSalsa && accelerator)
       assert(size % 256 === 0, 'Salsa SIMD requires complete four-block batches');
-    const stream = memory && modules[accelerator] ? instance(accelerator) : core;
-    run = mode === 'poly1305' ? () => core.u(p, length) : () => stream.r(p, length, 1, 0);
+    const core = memory ? instance(accelerator ? algorithm + 'Simd' : algorithm) : javascript;
+    bytes.set(f.key);
+    bytes.set(isSalsa ? f.iv16.subarray(0, 8) : f.iv12, 32);
+    if (mode === 'poly1305') {
+      bytes.set(f.key, 64);
+      core.k();
+      run = () => core.u(p, length);
+    } else run = () => core.r(p, length, 1, 0);
   }
   if (size > length) {
     const kernel = run;

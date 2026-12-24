@@ -58,7 +58,9 @@ const entries = {};
 if (names.includes('noble')) entries.noble = { entry: resolve((salsa ? process.env.NOBLE_SALSA : process.env.NOBLE_CHACHA) || ('references/noble-ciphers/src/' + (salsa ? 'salsa' : 'chacha') + '.ts')) };
 if (names.includes('awasm') || names.includes('awasmClone')) {
   assert(process.env.AWASM_NOBLE, 'Set AWASM_NOBLE');
-  entries.awasm = { entry: resolve(process.env.AWASM_NOBLE), backends: { xor: salsa ? 'salsa20' : 'chacha20', aead: salsa ? 'salsa_poly1305' : 'chacha_poly1305' } };
+  const targets = { xor: salsa ? 'salsa20' : 'chacha20', aead: salsa ? 'salsa_poly1305' : 'chacha_poly1305' };
+  entries.awasm = { entry: resolve(process.env.AWASM_NOBLE),
+    backends: Object.fromEntries(options.modes.map(mode => [mode, targets[mode]])) };
 }
 const references = referenceMetadata(entries), load = salsa ? loadSalsaModules : loadChaChaModules;
 const modules = load(dir), vectors = {};
@@ -160,7 +162,7 @@ if (!browserMode) {
   } finally { await browser.close(); server.close(); }
 }
 writeFileSync(join(dir, algorithm + (browserMode ? '-browser-benchmark.json' : '-benchmark.json')), JSON.stringify({ engine, openssl: names.includes('native') ? process.versions.openssl : undefined, options, references, selectedSimd, moduleHashes,
-  policy: 'warm public APIs; cipherlet retains its key; awasm clone retains key/nonce/AAD but allocates stream scratch; caller outputs where supported; awasm one-shot AEAD and OpenSSL allocate; libsodium reuses outputs; no workers', results }, null, 2) + '\n');
+  policy: 'warm public APIs; cipherlet retains its key; awasm clone retains key/nonce/AAD but allocates stream scratch; noble, awasm and libsodium reuse caller outputs; OpenSSL allocates; no workers', results }, null, 2) + '\n');
 if (process.env.BENCH_GATE === '1' && results.some(row => Object.values(row.comparisons).some(c => !c.stable || c.lower95 <= 1))) process.exitCode = 1;
 if (process.env.BENCH_VARIANT_GATE === '1' && (!selectedSimd.wasm || results.filter(row => row.size >= 4096)
   .some(row => !row.comparisons.wasmVsScalar.stable || row.comparisons.wasmVsScalar.lower95 < 1.2))) process.exitCode = 1;

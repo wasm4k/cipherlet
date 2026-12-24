@@ -206,7 +206,7 @@ Compatibility depends on both the runtime and the module loader:
 
 | Layer | Required features |
 | --- | --- |
-| JavaScript backend and embedded-byte decoder | ES5, `ArrayBuffer`, `Uint8Array`/`Uint32Array` with `set`/`subarray`, and a little-endian host. `Math.imul` and typed-array `fill` have fallbacks. |
+| JavaScript backend and embedded-byte decoder | ES5, `ArrayBuffer`, `Uint8Array`/`Uint32Array` with `set`/`subarray`, and a little-endian host. Typed-array `fill` has a fallback. |
 | Scalar Wasm backend | The above plus WebAssembly MVP and synchronous `Module`, `Instance` and `Memory` constructors. CSP must permit Wasm compilation. |
 | Optional SIMD | Fixed-width SIMD128. Optional accelerators are checked during synchronous setup and select their supplied scalar kernels when unsupported. |
 | Module loading | CommonJS or a bundler for the ES5 files; native ESM support for `.mjs` files. Browsers need resolved URLs or a bundler/import map for bare package names. |

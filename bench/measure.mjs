@@ -85,6 +85,8 @@ function pairedStatistics(baselineSamples, candidateSamples) {
 export async function measureAsyncBaseline(baseline, candidate, comparison, options) {
   const { samples, duration, warmup } = sampleOptions(options);
   const baselineSamples = [], candidateSamples = [];
+  // Opt-in trace used by the benchmark regression test, outside timed calls.
+  const sampleOrder = options.captureOrder ? [] : null;
   async function timeBaseline(milliseconds) {
     const start = performance.now(); let count = 0, elapsed;
     do {
@@ -93,17 +95,23 @@ export async function measureAsyncBaseline(baseline, candidate, comparison, opti
     } while (elapsed < milliseconds);
     return elapsed * 1e6 / count;
   }
+  if (options.reverse) timeSync(candidate, warmup);
   await timeBaseline(warmup);
-  timeSync(candidate, warmup);
+  if (!options.reverse) timeSync(candidate, warmup);
   for (let i = 0; i < samples; i++) {
-    if (i % 2 === 0) baselineSamples.push(await timeBaseline(duration));
+    const candidateFirst = (i % 2 === 1) !== !!options.reverse;
+    if (sampleOrder) sampleOrder.push(candidateFirst ? comparison.candidate : comparison.baseline,
+      candidateFirst ? comparison.baseline : comparison.candidate);
+    if (!candidateFirst) baselineSamples.push(await timeBaseline(duration));
     candidateSamples.push(timeSync(candidate, duration));
-    if (i % 2 === 1) baselineSamples.push(await timeBaseline(duration));
+    if (candidateFirst) baselineSamples.push(await timeBaseline(duration));
   }
-  return {
+  const result = {
     ns: { [comparison.baseline]: median(baselineSamples), [comparison.candidate]: median(candidateSamples) },
     comparisons: { [comparison.name]: pairedStatistics(baselineSamples, candidateSamples) }
   };
+  if (sampleOrder) result.sampleOrder = sampleOrder;
+  return result;
 }
 
 export function measureRuns(runs, options) {

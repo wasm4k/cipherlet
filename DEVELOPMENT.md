@@ -101,10 +101,11 @@ AES backends initialize tables during setup and expose direct key-setup
 functions. Do not add another state wrapper or forwarding setup closures.
 
 AES reserves bytes 0..8703 for tables, 8704..9791 for keys and mode state, and
-9792..11711 for SIMD key bitplanes. Its 53,248-byte payload window starts at
-11712; GCM's GHASH table fills page two. ChaCha uses 256 bytes of state and a
-65,280-byte window. Salsa reserves 256 bytes of state and 32 bytes of secretbox
-scratch, followed by a 65,216-byte window and 32 bytes of tail space. These
+9792..11711 for SIMD key bitplanes. A 112-byte gap for aligned SIMD prefixes
+precedes the 53,248-byte payload window at 11824. GCM's GHASH table fills
+page two. ChaCha uses 256 bytes of state and a 65,280-byte window. Salsa
+reserves 256 bytes of state and 32 bytes of secretbox scratch, followed by
+a 65,024-byte window and 224 bytes of tail space. These
 layouts are private and must match the exact JavaScript/backend/kernel revision.
 
 ```sh

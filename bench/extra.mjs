@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import lib from '../test/library.js';
 import { loadModules } from '../tools/modules.mjs';
-import { fixture } from './cases.mjs';
+import { fixture, passesAesVariantGate } from './cases.mjs';
 import { runExtra } from './extra-cases.mjs';
 import { referenceMetadata } from './references.mjs';
 const dir=process.env.CRYPTO4K_BUILD_DIR, browserMode=process.argv.includes('--browser');
@@ -48,7 +48,11 @@ function native({mode,direction,key,iv,aad,source}) {
 const vectors={},entries={},modules=loadModules(dir);
 for(const mode of modes)for(const size of options.sizes){const f=fixture(mode==='xts'?options.keyBits*2:options.keyBits,size);vectors[mode+'-'+size]=native({mode,direction:'encrypt',key:f.key,iv:mode==='ccm'?f.iv12:f.iv16,aad:f.aad,source:f.input});}
 if(names.includes('noble'))entries.noble={entry:resolve(process.env.NOBLE_CIPHERS||'references/noble-ciphers/src/aes.ts')};
-if(names.includes('awasm')){assert(process.env.AWASM_NOBLE);entries.awasm={entry:resolve(process.env.AWASM_NOBLE),backends:{kw:'aes_kw',kwp:'aes_kwp'}};}
+if (names.includes('awasm')) {
+  assert(process.env.AWASM_NOBLE, 'Set AWASM_NOBLE');
+  entries.awasm = { entry: resolve(process.env.AWASM_NOBLE),
+    backends: Object.fromEntries(modes.map(mode => [mode, 'aes_' + mode])) };
+}
 const references=referenceMetadata(entries);
 let results,engine;
 if(!browserMode){const libraries={lib,native};for(const [name,e] of Object.entries(entries))libraries[name]=await import(pathToFileURL(e.entry));results=runExtra(libraries,modules,vectors,options);engine=process.version;}
@@ -69,8 +73,4 @@ else {
 writeFileSync(join(dir,'extra-'+(browserMode?'browser-':'')+'benchmark.json'),JSON.stringify({engine,openssl:names.includes('native')?process.versions.openssl:undefined,options,references,
   policy:'warm complete public operations; cipherlet retains keys and reuses outputs; references/native include per-message setup and output allocation',results},null,2)+'\n');
 if(process.env.BENCH_GATE==='1'&&results.some(r=>Object.values(r.comparisons).some(c=>!c.stable||c.lower95<=1)))process.exitCode=1;
-if(process.env.BENCH_VARIANT_GATE==='1') {
-  assert(select.includes('wasmVsScalar'),'Variant gate requires wasmVsScalar');
-  const selected=results.filter(r=>r.size>=4096);assert(selected.length,'Variant gate requires inputs of at least 4096 bytes');
-  if(selected.some(r=>!r.comparisons.wasmVsScalar.stable||r.comparisons.wasmVsScalar.lower95<1.2))process.exitCode=1;
-}
+if (process.env.BENCH_VARIANT_GATE === '1' && !passesAesVariantGate(results)) process.exitCode = 1;

@@ -34,7 +34,7 @@ export function makeChaChaRun(name, contexts, libraries, args) {
       };
       dispose = () => prepared.destroy();
     } else fn = mode === 'xor' ? () => raw(key, iv)[direction](source, output)
-      : () => aead(key, iv, salsa ? undefined : aad)[direction](source);
+      : () => aead(key, iv, salsa ? undefined : aad)[direction](source, output);
   } else if (name === 'native') {
     fn = () => libraries.native(args);
   } else if (name === 'sodium') {
@@ -45,7 +45,7 @@ export function makeChaChaRun(name, contexts, libraries, args) {
 }
 
 export function runChaCha(libraries, modules, candidateModules, vectors, options) {
-  const { samples, duration, comparisons, sizes, modes, directions, capacity, extended, salsa } = options;
+  const { comparisons, sizes, modes, directions, capacity, extended, salsa } = options;
   const key = fixture(256, 0).key, contexts = {}, results = [];
   const names = [...new Set(comparisons.flatMap(c => [c.baseline, c.candidate]))];
   const core = salsa ? 'salsa' : 'chacha';
@@ -70,7 +70,7 @@ export function runChaCha(libraries, modules, candidateModules, vectors, options
     const args = { mode, direction, key: f.key, iv, aad: f.aad, source, expected, extended, salsa };
     const runs = names.map(name => makeChaChaRun(name, contexts, libraries, args));
     for (const run of runs) verifyRun(run, expected);
-    const measured = measureRuns(runs, { samples, duration, warmup: options.warmup, comparisons });
+    const measured = measureRuns(runs, options);
     for (const run of runs) { verifyRun(run, expected); run.dispose?.(); }
     results.push({ size, mode, direction, ...measured });
     console.log(size, mode, direction, Object.entries(measured.comparisons).map(([name, c]) =>

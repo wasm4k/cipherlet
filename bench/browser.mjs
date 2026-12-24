@@ -6,13 +6,14 @@ import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { createCipheriv } from 'node:crypto';
-import { loadModules } from '../tools/modules.mjs';
+import { loadAESModeModules, loadModules } from '../tools/modules.mjs';
 import { selectComparisons } from './measure.mjs';
-import { fixture, supports } from './cases.mjs';
+import { fixture, passesAesVariantGate, supports } from './cases.mjs';
 import { referenceEntries, referenceMetadata } from './references.mjs';
 const dir = process.env.CRYPTO4K_BUILD_DIR;
 const duration = Number(process.env.BENCH_MS || 100);
 const warmup = process.env.BENCH_WARMUP_MS === undefined ? Math.max(250, duration * 3) : Number(process.env.BENCH_WARMUP_MS);
+const reverse = process.env.BENCH_REVERSE === '1';
 const keyBits = Number(process.env.BENCH_KEY_BITS || 256);
 const comparisons = selectComparisons(process.env.BENCH_COMPARE?.split(','));
 const names = [...new Set(comparisons.flatMap(c => [c.baseline, c.candidate]))];
@@ -60,7 +61,9 @@ for (const size of sizes) for (const mode of modes) {
   if (mode === 'gcm') chunks.push(cipher.getAuthTag());
   vectors[mode + size] = [...Buffer.concat(chunks)];
 }
-const modules = Object.fromEntries(Object.entries(loadModules(dir)).map(([key, bytes]) => [key, [...bytes]]));
+const binaries = loadModules(dir);
+if (names.includes('mergedScalar')) Object.assign(binaries, loadAESModeModules(dir));
+const modules = Object.fromEntries(Object.entries(binaries).map(([key, bytes]) => [key, [...bytes]]));
 const html = '<!doctype html>' + Object.keys(resources).map(path => '<script' + (path === '/asmcrypto.js' ? ' type="module"' : '') + ' src="' + path + '"></script>').join('');
 for (const name of ['cases', 'measure'])
   resources['/' + name + '.mjs'] = readFileSync(new URL('./' + name + '.mjs', import.meta.url));
@@ -74,12 +77,12 @@ try {
   const page = await browser.newPage();
   page.on('console', message => console.log(message.text()));
   await page.goto('http://127.0.0.1:' + server.address().port);
-  const report = await page.evaluate(async ({ binaries, duration, warmup, samples, sizes, modes, directions, comparisons, names, vectors, keyBits, capacity, pattern, references, libraryNames }) => {
+  const report = await page.evaluate(async ({ binaries, duration, warmup, reverse, samples, sizes, modes, directions, comparisons, names, vectors, keyBits, capacity, pattern, references, libraryNames }) => {
     capacity = capacity || Math.max(...sizes);
     if (capacity < Math.max(...sizes)) throw new Error('BENCH_CAPACITY must cover every input');
     const modules = Object.fromEntries(Object.entries(binaries).map(([k, v]) => [k, new Uint8Array(v)]));
     const scalarModules = { ...modules }; delete scalarModules.ctrSimd; delete scalarModules.inverseSimd; delete scalarModules.forwardSimd;
-    const { fixture, supports, makeRun, verifyRun, verifyBytes } = await import('/cases.mjs');
+    const { createMergedScalar, fixture, makeRun, selectedAesSimd, supports, verifyRun, verifyBytes } = await import('/cases.mjs');
     const { measureRuns, measureAsyncBaseline } = await import('/measure.mjs');
     const { key, iv16, iv12, aad } = fixture(keyBits, 0, pattern);
     const nativeKey = names.includes('native')
@@ -107,38 +110,39 @@ try {
         const ciphertext = new Uint8Array(vectors[mode + size]);
         for (const direction of directions) {
           const source = direction === 'encrypt' ? input : ciphertext, expected = direction === 'encrypt' ? ciphertext : input;
-          const runs = activeNames.filter(name => name !== 'native').map(name => makeRun(name, contexts, libraries, { mode, direction, key, iv, aad, source, expected }));
+          const mergedScalar = activeNames.includes('mergedScalar')
+            ? createMergedScalar(cipherlet, modules, mode, direction, key, capacity) : null;
+          const operationContexts = mergedScalar ? { ...contexts, mergedScalar } : contexts;
+          const backendTargets = { cipherletSimd: selectedAesSimd(contexts.wasm, modules, mode, direction),
+            mergedScalar: !!mergedScalar, awasmSimd: references.awasm?.backendSimd?.[mode] };
+          const runs = activeNames.filter(name => name !== 'native').map(name =>
+            makeRun(name, operationContexts, libraries, { mode, direction, key, iv, aad, source, expected }));
           for (const run of runs) verifyRun(run, expected);
           const algorithm = { name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 };
           const encrypt = () => crypto.subtle.encrypt(algorithm, nativeKey, source);
           if (nativeKey) verifyBytes('SubtleCrypto', new Uint8Array(await encrypt()), expected);
           const startedAt = Date.now();
-          const options = { samples, duration, warmup, comparisons: active };
+          const options = { samples, duration, warmup, reverse, comparisons: active };
           const measurement = nativeKey ? await measureAsyncBaseline(encrypt, runs[0].fn, active[0], options)
             : measureRuns(runs, options);
           const finishedAt = Date.now();
           if (nativeKey) verifyBytes('SubtleCrypto', new Uint8Array(await encrypt()), expected);
           for (const run of runs) { verifyRun(run, expected); run.dispose?.(); }
-          const row = { size, mode, direction, startedAt, finishedAt, ...measurement };
+          if (mergedScalar) mergedScalar.destroy();
+          const row = { size, mode, direction, backendTargets, startedAt, finishedAt, ...measurement };
           const summary = Object.entries(measurement.comparisons).map(([name, c]) => `${name} ${c.median.toFixed(2)}x (95% lower ${c.lower95.toFixed(2)}x, ${c.stable ? 'stable' : 'noisy'})`).join('; ');
           rows.push(row); console.log(`${size} ${mode} ${direction}: ${summary}`);
         }
       }
     }
-    const contexts = contextSets.get('gcm') || contextSets.values().next().value;
     for (const contextSet of contextSets.values()) for (const ctx of Object.values(contextSet)) ctx.destroy();
-    return { engine: navigator.userAgent, samples, sampleMilliseconds: duration, warmupMilliseconds: warmup, keyBits, capacity, pattern, references, simd: !!contexts?.wasm?.simd,
+    return { engine: navigator.userAgent, samples, sampleMilliseconds: duration, warmupMilliseconds: warmup, reverse, keyBits, capacity, pattern, references, simd: rows.some(row => row.backendTargets.cipherletSimd),
       policy: nativeKey ? 'SubtleCrypto.encrypt: retained CryptoKey, one awaited call per message, native output allocation; cipherlet: retained key, synchronous call, reused output'
         : 'warm public APIs; cipherlet and StableLib retain keys; awasm clone retains key/IV/AAD; caller outputs where supported; complete streaming calls; no workers', results: rows };
-  }, { binaries: modules, keyBits, capacity: Number(process.env.BENCH_CAPACITY || 0), duration, warmup, samples: Number(process.env.BENCH_SAMPLES || 15), sizes, modes, directions, comparisons, names, vectors, pattern, references, libraryNames: Object.keys(grouped) });
+  }, { binaries: modules, keyBits, capacity: Number(process.env.BENCH_CAPACITY || 0), duration, warmup, reverse, samples: Number(process.env.BENCH_SAMPLES || 15), sizes, modes, directions, comparisons, names, vectors, pattern, references, libraryNames: Object.keys(grouped) });
   report.browserVersion = browser.version();
   assert(report.results.length, 'No supported benchmark cases selected');
   writeFileSync(resolve(dir, 'browser-benchmark.json'), JSON.stringify(report, null, 2) + '\n');
   if (process.env.BENCH_GATE === '1' && report.results.some(r => Object.values(r.comparisons).some(c => !c.stable || c.lower95 <= 1))) process.exitCode = 1;
-  if (process.env.BENCH_VARIANT_GATE === '1') {
-    assert(report.simd, 'Build with --features=simd128 for the variant gate');
-    const accelerated = report.results.filter(r => r.size >= 4096 && (r.mode !== 'cbc' || (modules.inverseSimd && r.direction === 'decrypt')));
-    assert(accelerated.length, 'The variant gate needs bulk CTR/GCM or accelerated CBC decryption cases');
-    if (accelerated.some(r => !r.comparisons.wasmVsScalar?.stable || r.comparisons.wasmVsScalar.lower95 < 1.2)) process.exitCode = 1;
-  }
+  if (process.env.BENCH_VARIANT_GATE === '1' && !passesAesVariantGate(report.results)) process.exitCode = 1;
 } finally { await browser.close(); server.close(); }

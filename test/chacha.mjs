@@ -71,18 +71,14 @@ const { chachaJS } = createRequire(import.meta.url)('../src/chacha-js.js');
 const prime = (1n << 130n) - 5n, clamp = 0x0ffffffc0ffffffc0ffffffc0fffffffn;
 function little(b) { let v = 0n; for (let i = b.length - 1; i >= 0; i--) v = (v << 8n) | BigInt(b[i]); return v; }
 let boundaryChecks = 0, finishChecks = 0;
-for (const backend of ['js', 'js-es5', 'wasm']) {
+for (const backend of ['js', 'wasm']) {
   const memory = backend === 'wasm' ? new WebAssembly.Memory({ initial: 1, maximum: 1 }) : null;
-  const imul = Math.imul;
-  if (backend === 'js-es5') Math.imul = undefined;
-  const javascript = memory ? null : chachaJS();
-  const buffer = memory ? memory.buffer : javascript.bytes.buffer, b = new Uint8Array(buffer);
-  let core;
-  try { core = memory ? new WebAssembly.Instance(new WebAssembly.Module(modules.chacha), { e: { m: memory } }).exports : javascript; }
-  finally { Math.imul = imul; }
-  // Long all-ones cases exercise unsigned half-sum carries across repeated
-  // reductions, as well as persistence across separate update calls.
-  for (const keyByte of [0, 1, 0x7f, 0xff]) for (const messageByte of [0, 1, 0x80, 0xff]) for (const blocks of [0, 1, 2, 3, 31, 127, 1023]) {
+  const core = memory ? new WebAssembly.Instance(new WebAssembly.Module(modules.chacha),
+    { e: { m: memory } }).exports : chachaJS();
+  const buffer = memory ? memory.buffer : core.bytes.buffer, b = new Uint8Array(buffer);
+  // All-ones messages cover repeated carries and split updates across the
+  // 16-block threshold for processing pairs in the JS implementation.
+  for (const keyByte of [0, 1, 0x7f, 0xff]) for (const messageByte of [0, 1, 0x80, 0xff]) for (const blocks of [0, 1, 2, 3, 16, 17, 18, 31, 127, 1023]) {
     const key = new Uint8Array(32).fill(keyByte), msg = new Uint8Array(blocks * 16).fill(messageByte);
     let h = 0n, r = little(key.subarray(0, 16)) & clamp;
     for (let p = 0; p < msg.length; p += 16) h = ((h + little(msg.subarray(p, p + 16)) + (1n << 128n)) * r) % prime;
@@ -103,7 +99,7 @@ for (const backend of ['js', 'js-es5', 'wasm']) {
     }
     return out;
   }
-  for (let trial = 0; trial < 48; trial++) {
+  for (let trial = 0; trial < 96; trial++) {
     const key = randomBytes(32), msg = randomBytes(16 * [1, 2, 3, 17, 257][trial % 5]);
     const r = little(key.subarray(0, 16)) & clamp;
     let h = 0n;
@@ -111,40 +107,53 @@ for (const backend of ['js', 'js-es5', 'wasm']) {
       h = ((h + little(msg.subarray(p, p + 16)) + (1n << 128n)) * r) % prime;
     b.set(key, 64); core.k(); b.set(msg, 256);
     for (let p = 0; p < msg.length;) {
-      const n = Math.min(msg.length - p, 16 * (1 + trial % 11));
+      const n = Math.min(msg.length - p, 16 * (1 + trial % 35));
       core.u(256 + p, n); p += n;
     }
     core.f();
     assert.equal(little(b.subarray(176, 192)),
       (h + little(key.subarray(16))) & ((1n << 128n) - 1n), backend + ' mixed polynomial');
   }
-  const words = new Uint32Array(buffer), width = memory ? 32n : 13n;
-  const count = memory ? 5 : 10, mask = (1n << width) - 1n;
-  // Exercise the JS accumulator invariant at its boundary, including a loose
-  // 14-bit second limb. Compare every update with the independent polynomial,
-  // using both full and partial blocks and the ES5 multiplication fallback.
-  if (!memory) for (const partial of [false, true]) for (const keyByte of [255, 127, 1])
-    for (const top of [0, 4095, 8191]) for (const second of [8191, 8274, 16383]) {
-      const key = new Uint8Array(32).fill(keyByte), r = little(key.subarray(0, 16)) & clamp;
-      b.set(key, 64); core.k(); words.fill(8191, 34, 44); words[35] = second; words[43] = top;
-      let h = 0n;
-      for (let i = 9; i >= 0; i--) h = (h << 13n) + BigInt(words[34 + i]);
-      for (let block = 0; block < 8; block++) {
-        b.fill(block % 2 ? 128 : 255, 256, 272);
-        h = ((h + little(b.subarray(256, 272)) + (partial ? 0n : 1n << 128n)) * r) % prime;
-        core.u(256, 16, partial);
-        let actual = 0n;
-        for (let i = 9; i >= 0; i--) actual = (actual << 13n) + BigInt(words[34 + i]);
-        assert.equal(actual % prime, h, backend + ' boundary polynomial');
-        for (let i = 0; i < 10; i++) assert(words[34 + i] <= (i === 1 ? 16383 : 8191), 'accumulator bound');
-        boundaryChecks++;
+  const words = new Uint32Array(buffer), width = memory ? 32n : 22n;
+  const count = memory ? 5 : 6, mask = (1n << width) - 1n;
+  // Exercise both JS carry schedules, including a final unpaired block.
+  // The sixth limb can hold multiples of 2^130 until finalization.
+  if (!memory) {
+    const base = 1 << 22;
+    function accumulator() {
+      let value = 0n;
+      for (let i = count - 1; i >= 0; i--) {
+        const limb = words[34 + i];
+        assert(limb < base + 2048, 'accumulator bound');
+        value = (value << width) + BigInt(limb);
       }
-      core.f();
-      assert.equal(little(b.subarray(176, 192)),
-        (h + little(key.subarray(16))) & ((1n << 128n) - 1n), backend + ' boundary tag');
+      return value;
     }
+    for (const keyByte of [255, 127, 1]) for (const top of [0, (1 << 20) - 1, base - 1, base + 2047])
+      for (const lower of [base - 1, base + 2047]) {
+        const key = new Uint8Array(32).fill(keyByte), r = little(key.subarray(0, 16)) & clamp;
+        b.set(key, 64); core.k();
+        words.fill(lower, 34, 39); words[39] = top;
+        let h = accumulator();
+        for (const length of [256, 16, 240, 272, 512, 15]) {
+          const partial = length < 16;
+          const end = 256 + Math.max(16, length);
+          b.fill(255, 256, end);
+          if (partial) b[256 + length] = 1;
+          for (let p = 256; p < end; p += 16)
+            h = ((h + little(b.subarray(p, p + 16)) + (partial ? 0n : 1n << 128n)) * r) % prime;
+          core.u(256, length, partial);
+          assert.equal(accumulator() % prime, h, 'JS boundary polynomial');
+          boundaryChecks++;
+        }
+        core.f();
+        assert.equal(little(b.subarray(176, 192)),
+          (h + little(key.subarray(16))) & ((1n << 128n) - 1n), 'JS boundary tag');
+      }
+  }
   // Probe canonical reduction and carries across each 32-bit tag word.
   const finishValues = [0n, 1n, prime - 1n, prime, prime + 1n, prime + 5n, prime + 25n];
+  if (!memory) finishValues.push(2n * prime, 3n * prime + 1n, 4n * prime - 1n, (1n << 132n) - 1n);
   for (const bits of [32n, 64n, 96n, 128n])
     for (const delta of [-1n, 0n, 1n]) finishValues.push((1n << bits) + delta);
   const tagMask = (1n << 128n) - 1n;
@@ -167,4 +176,4 @@ try {
   const result = await webcrypto.subtle.encrypt({ name: 'ChaCha20-Poly1305', iv: new Uint8Array(v.nonce), additionalData: new Uint8Array(v.aad) }, key, new Uint8Array(v.input));
   assert.deepEqual(new Uint8Array(result), new Uint8Array(v.sealed)); subtleChecks++;
 } catch (error) { if (error.name !== 'NotSupportedError') throw error; }
-console.log(`ChaCha20/Poly1305: ${checks} API checks; XChaCha20/Poly1305: ${extendedChecks}; optional SIMD: ${exactChecks} and ${exactExtendedChecks}; polynomial checks, ${boundaryChecks} boundary states and ${finishChecks} final carries including ES5 multiplication; ${subtleChecks} supported SubtleCrypto comparisons`);
+console.log(`ChaCha20/Poly1305: ${checks} API checks; XChaCha20/Poly1305: ${extendedChecks}; optional SIMD: ${exactChecks} and ${exactExtendedChecks}; polynomial checks, ${boundaryChecks} boundary states and ${finishChecks} final carries; ${subtleChecks} supported SubtleCrypto comparisons`);

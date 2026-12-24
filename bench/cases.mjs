@@ -22,6 +22,40 @@ export function supports(name, mode) {
   return name !== 'stablelib' || mode === 'ctr' || mode === 'gcm';
 }
 
+// An AES context reports SIMD if any optional accelerator is available.
+// A variant comparison needs the accelerator for this specific direction.
+export function aesSimdModule(mode, direction) {
+  if (mode === 'ctr' || mode === 'gcm' || mode === 'ccm') return 'ctrSimd';
+  if (mode === 'cbc' && direction === 'decrypt') return 'inverseSimd';
+  if (mode === 'xts') return direction === 'decrypt' ? 'inverseSimd' : 'forwardSimd';
+  return null;
+}
+
+export function selectedAesSimd(context, modules, mode, direction) {
+  const name = aesSimdModule(mode, direction);
+  if (!context?.simd || !name || !modules[name]) return false;
+  return typeof WebAssembly.validate === 'function' && WebAssembly.validate(modules[name]);
+}
+
+export function passesAesVariantGate(results) {
+  const bulk = results.filter(row => row.size >= 4096 && aesSimdModule(row.mode, row.direction));
+  if (!bulk.length) return false;
+  return bulk.every(row => {
+    const comparison = row.comparisons.wasmVsScalar;
+    return row.backendTargets.cipherletSimd && comparison?.stable && comparison.lower95 >= 1.2;
+  });
+}
+
+export function createMergedScalar(lib, modules, mode, direction, key, capacity) {
+  let kernel;
+  if (mode === 'ctr') kernel = modules.aesCtr;
+  else if (mode === 'gcm') kernel = modules.aesGcm;
+  else if (mode === 'cbc') kernel = direction === 'encrypt' ? modules.aes : modules.aesInverse;
+  else throw new Error('No standalone scalar kernel for ' + mode);
+  const options = { modules: { kernel }, capacity };
+  return direction === 'encrypt' ? lib.createAESCipher(mode, key, options) : lib.createAESDecipher(mode, key, options);
+}
+
 export function makeRun(name, contexts, libraries, args) {
   const { mode, direction, key, iv, aad, source, expected } = args;
   const output = new Uint8Array(mode === 'cbc' && direction === 'decrypt' ? source.length : expected.length);

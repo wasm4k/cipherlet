@@ -72,10 +72,9 @@ export function referenceMetadata(entries) {
       if (backend === 'wasm') metadata.backendSimd = {};
       for (const [mode, stem] of Object.entries(backends || { ctr: 'aes_ctr', cbc: 'aes_cbc', gcm: 'aes_gcm' })) {
         const file = join(dir, 'targets', backend, stem + '.js');
-        if (existsSync(file)) {
-          metadata.backendHashes[mode] = hash(file);
-          if (backend === 'wasm') metadata.backendSimd[mode] = targetSimd(file);
-        }
+        if (!existsSync(file)) throw new Error(`${pkg.name} ${pkg.version} has no ${backend} target for ${stem}`);
+        metadata.backendHashes[mode] = hash(file);
+        if (backend === 'wasm') metadata.backendSimd[mode] = targetSimd(file);
       }
     }
     return [name, metadata];

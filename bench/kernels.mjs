@@ -23,6 +23,8 @@ const references = referenceMetadata({ awasm: { entry: resolve(process.env.AWASM
 assert(references.awasm.scalarBuild?.modules[stem]?.simd === false, 'Use an audited scalar reference');
 const ours = [...readFileSync(join(dir, cipher + '.wasm'))], f = fixture(256, 0);
 const options = { cipher, mode, key: [...f.key], nonce: [...(cipher === 'salsa' ? f.iv16.subarray(0, 8) : f.iv12)],
+  reverse: process.env.BENCH_REVERSE === '1',
+  warmup: process.env.BENCH_WARMUP_MS === undefined ? undefined : Number(process.env.BENCH_WARMUP_MS),
   samples: +(process.env.BENCH_SAMPLES || 15), duration: +(process.env.BENCH_MS || 200) };
 const sizes = (process.env.BENCH_SIZES || '4096,65216').split(',').map(Number), vectors = {};
 for (const size of sizes) {

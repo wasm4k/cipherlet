@@ -41,7 +41,9 @@ async function wasmExports(directory) {
 
 function sampleGroup(name, url) {
   if (name === '(garbage collector)') return 'gc';
-  if (/^(?:js-to-wasm|wasm-to-js)(?::|$)/.test(name)) return 'boundary';
+  // V8 can attribute an entire asm.js loop to a js-to-wasm entry frame.
+  if (/^(?:js-to-wasm|wasm-to-js)(?::|$)/.test(name))
+    return url.endsWith('/src/aes-js.js') ? 'asmJsEntry' : 'boundary';
   if (url.startsWith('wasm://')) return 'wasm';
   if (!url && (name === 'Instance' || name === 'Memory')) return 'nativeConstruction';
   if (!url) return 'engineOrUnknown';

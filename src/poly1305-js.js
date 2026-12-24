@@ -1,88 +1,223 @@
 'use strict';
 
-// Handwritten exact 13-bit arithmetic shared by ChaCha and secretbox.
+// Poly1305 for both ChaCha and secretbox. Each group of six 22-bit limbs
+// spans 132 bits. Since 2^130 = 5 mod p, carries past limb five wrap at 20.
+// Keep the same limbs in the fixed page between short and long updates.
 module.exports = function (w) {
-  // Every product is below 2^30. imul removes speculative overflow checks;
-  // the ordinary multiplication fallback is exact on ES5-only engines.
-  var mul = Math.imul || function (a, b) { return (a * b) | 0; };
   function key() {
-    // Extract clamped limbs from four words instead of overlapping byte loads.
-    var i,t0=w[16]&0x0fffffff,t1=w[17]&0x0ffffffc,t2=w[18]&0x0ffffffc,t3=w[19]&0x0ffffffc;
-    w[16]=t0;w[17]=t1;w[18]=t2;w[19]=t3;
-    w[24]=t0&8191;w[25]=(t0>>>13)&8191;w[26]=((t0>>>26)|(t1<<6))&8191;
-    w[27]=(t1>>>7)&8191;w[28]=((t1>>>20)|(t2<<12))&8191;
-    w[29]=(t2>>>1)&8191;w[30]=(t2>>>14)&8191;w[31]=((t2>>>27)|(t3<<5))&8191;
-    w[32]=(t3>>>8)&8191;w[33]=t3>>>21;
-    for(i=34;i<44;i++)w[i]=0;
+    var t0 = w[16] & 0x0fffffff, t1 = w[17] & 0x0ffffffc;
+    var t2 = w[18] & 0x0ffffffc, t3 = w[19] & 0x0ffffffc;
+    // Keep the pad in words 20..23 and discard unused bytes of block zero.
+    w[16] = w[17] = w[18] = w[19] = 0;
+    w[30] = w[31] = 0;
+    w[24] = t0 & 4194303;
+    w[25] = ((t0 >>> 22) | (t1 << 10)) & 4194303;
+    w[26] = ((t1 >>> 12) | (t2 << 20)) & 4194303;
+    w[27] = (t2 >>> 2) & 4194303;
+    w[28] = ((t2 >>> 24) | (t3 << 8)) & 4194303;
+    w[29] = t3 >>> 14;
+    for (var i = 34; i < 40; i++) w[i] = 0;
   }
-  function update(p,n,partial) {
-    var r0=w[24]|0,r1=w[25]|0,r2=w[26]|0,r3=w[27]|0,r4=w[28]|0;
-    var r5=w[29]|0,r6=w[30]|0,r7=w[31]|0,r8=w[32]|0,r9=w[33]|0;
-    var s1=(r1*5)|0,s2=(r2*5)|0,s3=(r3*5)|0,s4=(r4*5)|0,s5=(r5*5)|0,s6=(r6*5)|0,s7=(r7*5)|0,s8=(r8*5)|0,s9=(r9*5)|0;
-    var h0=w[34]|0,h1=w[35]|0,h2=w[36]|0,h3=w[37]|0,h4=w[38]|0;
-    var h5=w[39]|0,h6=w[40]|0,h7=w[41]|0,h8=w[42]|0,h9=w[43]|0;
-    var t0,t1,t2,t3,d0,d1,d2,d3,d4,d5,d6,d7,d8,d9,end=p+n,hibit=partial?0:2048,carry,c1;
-    for (; p<end; p+=16) {
-      t0=w[p>>>2]; t1=w[(p+4)>>>2]; t2=w[(p+8)>>>2]; t3=w[(p+12)>>>2];
-      h0=(h0+(t0&8191))|0; h1=(h1+((t0>>>13)&8191))|0; h2=(h2+(((t0>>>26)|(t1<<6))&8191))|0;
-      h3=(h3+((t1>>>7)&8191))|0; h4=(h4+(((t1>>>20)|(t2<<12))&8191))|0;
-      h5=(h5+((t2>>>1)&8191))|0; h6=(h6+((t2>>>14)&8191))|0; h7=(h7+(((t2>>>27)|(t3<<5))&8191))|0;
-      h8=(h8+((t3>>>8)&8191))|0; h9=(h9+((t3>>>21)|hibit))|0;
-      // Two five-product passes, following BearSSL's ctmul32 schedule.
-      // Each pass carries across all ten limbs; combine its final carry with
-      // the other pass before folding 2^130 back to 5. Keep the passes separate:
-      // products stay below 2^30 and sums below 2^32. Unsigned shifts recover
-      // carry even when a sum crosses 2^31. See NOTICE for attribution.
-      carry=0;
-      d0=(carry+mul(h0,r0)+mul(h1,s9)+mul(h2,s8)+mul(h3,s7)+mul(h4,s6))|0; carry=d0>>>13; d0&=8191;
-      d1=(carry+mul(h0,r1)+mul(h1,r0)+mul(h2,s9)+mul(h3,s8)+mul(h4,s7))|0; carry=d1>>>13; d1&=8191;
-      d2=(carry+mul(h0,r2)+mul(h1,r1)+mul(h2,r0)+mul(h3,s9)+mul(h4,s8))|0; carry=d2>>>13; d2&=8191;
-      d3=(carry+mul(h0,r3)+mul(h1,r2)+mul(h2,r1)+mul(h3,r0)+mul(h4,s9))|0; carry=d3>>>13; d3&=8191;
-      d4=(carry+mul(h0,r4)+mul(h1,r3)+mul(h2,r2)+mul(h3,r1)+mul(h4,r0))|0; carry=d4>>>13; d4&=8191;
-      d5=(carry+mul(h0,r5)+mul(h1,r4)+mul(h2,r3)+mul(h3,r2)+mul(h4,r1))|0; carry=d5>>>13; d5&=8191;
-      d6=(carry+mul(h0,r6)+mul(h1,r5)+mul(h2,r4)+mul(h3,r3)+mul(h4,r2))|0; carry=d6>>>13; d6&=8191;
-      d7=(carry+mul(h0,r7)+mul(h1,r6)+mul(h2,r5)+mul(h3,r4)+mul(h4,r3))|0; carry=d7>>>13; d7&=8191;
-      d8=(carry+mul(h0,r8)+mul(h1,r7)+mul(h2,r6)+mul(h3,r5)+mul(h4,r4))|0; carry=d8>>>13; d8&=8191;
-      d9=(carry+mul(h0,r9)+mul(h1,r8)+mul(h2,r7)+mul(h3,r6)+mul(h4,r5))|0; carry=d9>>>13; d9&=8191;
-      c1=carry;
-      carry=0;
-      d0=(carry+d0+mul(h5,s5)+mul(h6,s4)+mul(h7,s3)+mul(h8,s2)+mul(h9,s1))|0; carry=d0>>>13; d0&=8191;
-      d1=(carry+d1+mul(h5,s6)+mul(h6,s5)+mul(h7,s4)+mul(h8,s3)+mul(h9,s2))|0; carry=d1>>>13; d1&=8191;
-      d2=(carry+d2+mul(h5,s7)+mul(h6,s6)+mul(h7,s5)+mul(h8,s4)+mul(h9,s3))|0; carry=d2>>>13; d2&=8191;
-      d3=(carry+d3+mul(h5,s8)+mul(h6,s7)+mul(h7,s6)+mul(h8,s5)+mul(h9,s4))|0; carry=d3>>>13; d3&=8191;
-      d4=(carry+d4+mul(h5,s9)+mul(h6,s8)+mul(h7,s7)+mul(h8,s6)+mul(h9,s5))|0; carry=d4>>>13; d4&=8191;
-      d5=(carry+d5+mul(h5,r0)+mul(h6,s9)+mul(h7,s8)+mul(h8,s7)+mul(h9,s6))|0; carry=d5>>>13; d5&=8191;
-      d6=(carry+d6+mul(h5,r1)+mul(h6,r0)+mul(h7,s9)+mul(h8,s8)+mul(h9,s7))|0; carry=d6>>>13; d6&=8191;
-      d7=(carry+d7+mul(h5,r2)+mul(h6,r1)+mul(h7,r0)+mul(h8,s9)+mul(h9,s8))|0; carry=d7>>>13; d7&=8191;
-      d8=(carry+d8+mul(h5,r3)+mul(h6,r2)+mul(h7,r1)+mul(h8,r0)+mul(h9,s9))|0; carry=d8>>>13; d8&=8191;
-      d9=(carry+d9+mul(h5,r4)+mul(h6,r3)+mul(h7,r2)+mul(h8,r1)+mul(h9,r0))|0; carry=d9>>>13; d9&=8191;
-      carry=(carry+c1)|0;
-      h0=(d0+carry*5)|0; h1=(d1+(h0>>>13))|0; h0&=8191;
-      h2=d2; h3=d3; h4=d4; h5=d5; h6=d6; h7=d7; h8=d8; h9=d9;
+
+  // Combine two complete blocks per reduction for long windows. Computing
+  // q = r^2 once per window avoids keeping a second key in the context.
+  function updatePairs(p, n) {
+    var mask = 4194303, inverse = 1 / 4194304;
+    var t0, t1, t2, t3;
+    var r0 = w[24], r1 = w[25], r2 = w[26];
+    var r3 = w[27], r4 = w[28], r5 = w[29];
+    // Symmetric cross terms leave 21 distinct products in the square.
+    var q0 = r0 * r0 + 20 * (r3 * r3 + 2 * (r1 * r5 + r2 * r4));
+    var q1 = 2 * r0 * r1 + 40 * (r2 * r5 + r3 * r4);
+    var q2 = r1 * r1 + 2 * r0 * r2 + 20 * (r4 * r4 + 2 * r3 * r5);
+    var q3 = 2 * (r0 * r3 + r1 * r2) + 40 * r4 * r5;
+    var q4 = r2 * r2 + 2 * (r0 * r4 + r1 * r3) + 20 * r5 * r5;
+    var q5 = 2 * (r0 * r5 + r1 * r4 + r2 * r3);
+    q1 += (q0 * inverse) | 0;
+    q2 += (q1 * inverse) | 0;
+    q3 += (q2 * inverse) | 0;
+    q4 += (q3 * inverse) | 0;
+    q5 += (q4 * inverse) | 0;
+    q0 = (q0 & mask) + 20 * ((q5 * inverse) | 0);
+    q1 = (q1 & mask) + (q0 >>> 22);
+    q0 &= mask;
+    q2 &= mask;
+    q3 &= mask;
+    q4 &= mask;
+    q5 &= mask;
+
+    // Split each operand at 66 bits. For x = 2^66 we have x^2 = 20 mod p.
+    // The product (a+bx)(r+sx) shares (a+b)r between its two coefficients.
+    // Add b(20s-r) to the low coefficient and a(s-r) to the high one.
+    var rLow0 = 20 * r3 - r0, rLow1 = 20 * r4 - r1, rLow2 = 20 * r5 - r2;
+    var qLow0 = 20 * q3 - q0, qLow1 = 20 * q4 - q1, qLow2 = 20 * q5 - q2;
+    var rHigh0 = r3 - r0, rHigh1 = r4 - r1, rHigh2 = r5 - r2;
+    var qHigh0 = q3 - q0, qHigh1 = q4 - q1, qHigh2 = q5 - q2;
+
+    var h0 = w[34], h1 = w[35], h2 = w[36];
+    var h3 = w[37], h4 = w[38], h5 = w[39];
+    var i, end = (p + n) >>> 2;
+    var a0, a1, a2, a3, a4, a5, b0, b1, b2, b3, b4, b5;
+    var sumA0, sumA1, sumA2, sumB0, sumB1, sumB2, shared, wrap;
+    var d0, d1, d2, d3, d4, d5, u0, u1, u2, u3, u4, u5;
+
+    for (i = p >>> 2; i < end; i += 8) {
+      t0 = w[i]; t1 = w[i + 1]; t2 = w[i + 2]; t3 = w[i + 3];
+      a0 = h0 + (t0 & mask);
+      a1 = h1 + (((t0 >>> 22) | (t1 << 10)) & mask);
+      a2 = h2 + (((t1 >>> 12) | (t2 << 20)) & mask);
+      a3 = h3 + ((t2 >>> 2) & mask);
+      a4 = h4 + (((t2 >>> 24) | (t3 << 8)) & mask);
+      a5 = h5 + ((t3 >>> 14) | 262144);
+
+      t0 = w[i + 4]; t1 = w[i + 5]; t2 = w[i + 6]; t3 = w[i + 7];
+      b0 = t0 & mask;
+      b1 = ((t0 >>> 22) | (t1 << 10)) & mask;
+      b2 = ((t1 >>> 12) | (t2 << 20)) & mask;
+      b3 = (t2 >>> 2) & mask;
+      b4 = ((t2 >>> 24) | (t3 << 8)) & mask;
+      b5 = (t3 >>> 14) | 262144;
+
+      // Two successive updates are (h + block0) * q + block1 * r.
+      // Each product uses nine groups of three multiplies. Contributions
+      // crossing the 66-bit split exchange their low and high coefficients
+      // and multiply the old high coefficient by 20.
+      sumA0 = a0 + a3; sumA1 = a1 + a4; sumA2 = a2 + a5;
+      sumB0 = b0 + b3; sumB1 = b1 + b4; sumB2 = b2 + b5;
+      shared = sumA0 * q0 + sumB0 * r0;
+      wrap = sumA1 * q2 + sumA2 * q1 + sumB1 * r2 + sumB2 * r1;
+      d0 = shared + a3 * qLow0 + b3 * rLow0
+         + 20 * (wrap + a1 * qHigh2 + a2 * qHigh1 + b1 * rHigh2 + b2 * rHigh1);
+      d3 = shared + a0 * qHigh0 + b0 * rHigh0
+         + wrap + a4 * qLow2 + a5 * qLow1 + b4 * rLow2 + b5 * rLow1;
+
+      shared = sumA0 * q1 + sumA1 * q0 + sumB0 * r1 + sumB1 * r0;
+      wrap = sumA2 * q2 + sumB2 * r2;
+      d1 = shared + a3 * qLow1 + a4 * qLow0 + b3 * rLow1 + b4 * rLow0
+         + 20 * (wrap + a2 * qHigh2 + b2 * rHigh2);
+      d4 = shared + a0 * qHigh1 + a1 * qHigh0 + b0 * rHigh1 + b1 * rHigh0
+         + wrap + a5 * qLow2 + b5 * rLow2;
+
+      shared = sumA0 * q2 + sumA1 * q1 + sumA2 * q0 + sumB0 * r2 + sumB1 * r1 + sumB2 * r0;
+      d2 = shared + a3 * qLow2 + a4 * qLow1 + a5 * qLow0
+         + b3 * rLow2 + b4 * rLow1 + b5 * rLow0;
+      d5 = shared + a0 * qHigh2 + a1 * qHigh1 + a2 * qHigh0
+         + b0 * rHigh2 + b1 * rHigh1 + b2 * rHigh0;
+
+      // With B = 2^22, h < B + 2048 and q < B + 128 per limb. Even d0
+      // (one normal and five wrapped terms per product) is below 304*B^2.
+      // The sums and signed intermediates are exact below 2^53. Each
+      // first carry fits in 31 bits. Propagate all six in parallel.
+      u0 = (d0 & mask) + 20 * ((d5 * inverse) | 0);
+      u1 = (d1 & mask) + ((d0 * inverse) | 0);
+      u2 = (d2 & mask) + ((d1 * inverse) | 0);
+      u3 = (d3 & mask) + ((d2 * inverse) | 0);
+      u4 = (d4 & mask) + ((d3 * inverse) | 0);
+      u5 = (d5 & mask) + ((d4 * inverse) | 0);
+      // d5 < 19*B^2 gives u0 < 381*B. Since d4 < 76*B^2, u5 < 77*B.
+      // The second pass restores the h bound, including 20 times the wrap.
+      h0 = (u0 & mask) + 20 * (u5 >>> 22);
+      h1 = (u1 & mask) + (u0 >>> 22);
+      h2 = (u2 & mask) + (u1 >>> 22);
+      h3 = (u3 & mask) + (u2 >>> 22);
+      h4 = (u4 & mask) + (u3 >>> 22);
+      h5 = (u5 & mask) + (u4 >>> 22);
     }
-    w[34]=h0; w[35]=h1; w[36]=h2; w[37]=h3; w[38]=h4;
-    w[39]=h5; w[40]=h6; w[41]=h7; w[42]=h8; w[43]=h9;
+
+    w[34] = h0; w[35] = h1; w[36] = h2;
+    w[37] = h3; w[38] = h4; w[39] = h5;
   }
+
+  function update(p, n, partial) {
+    // A short secretbox block already contains its terminating byte.
+    // For complete blocks set bit 128 in the sixth limb.
+    if (n >= 256 && !partial) {
+      var wholePairs = n & ~31;
+      updatePairs(p, wholePairs);
+      if (n === wholePairs) return;
+      p += wholePairs;
+      n -= wholePairs;
+    }
+    var mask = 4194303, inverse = 1 / 4194304;
+    var t0, t1, t2, t3;
+    var r0 = w[24], r1 = w[25], r2 = w[26];
+    var r3 = w[27], r4 = w[28], r5 = w[29];
+    var low0 = 20 * r3 - r0, low1 = 20 * r4 - r1, low2 = 20 * r5 - r2;
+    var high0 = r3 - r0, high1 = r4 - r1, high2 = r5 - r2;
+    var h0 = w[34], h1 = w[35], h2 = w[36];
+    var h3 = w[37], h4 = w[38], h5 = w[39];
+    var i, end = p + n, highBit = partial ? 0 : 262144;
+    var a0, a1, a2, a3, a4, a5, sum0, sum1, sum2, shared, wrap;
+    var d0, d1, d2, d3, d4, d5, u0, u1, u2, u3, u4, u5;
+
+    for (; p < end; p += 16) {
+      i = p >>> 2;
+      t0 = w[i]; t1 = w[i + 1]; t2 = w[i + 2]; t3 = w[i + 3];
+      a0 = h0 + (t0 & mask);
+      a1 = h1 + (((t0 >>> 22) | (t1 << 10)) & mask);
+      a2 = h2 + (((t1 >>> 12) | (t2 << 20)) & mask);
+      a3 = h3 + ((t2 >>> 2) & mask);
+      a4 = h4 + (((t2 >>> 24) | (t3 << 8)) & mask);
+      a5 = h5 + ((t3 >>> 14) | highBit);
+
+      // Use the same split product and carry bounds as updatePairs.
+      sum0 = a0 + a3; sum1 = a1 + a4; sum2 = a2 + a5;
+      shared = sum0 * r0;
+      wrap = sum1 * r2 + sum2 * r1;
+      d0 = shared + a3 * low0 + 20 * (wrap + a1 * high2 + a2 * high1);
+      d3 = shared + a0 * high0 + wrap + a4 * low2 + a5 * low1;
+
+      shared = sum0 * r1 + sum1 * r0;
+      wrap = sum2 * r2;
+      d1 = shared + a3 * low1 + a4 * low0 + 20 * (wrap + a2 * high2);
+      d4 = shared + a0 * high1 + a1 * high0 + wrap + a5 * low2;
+
+      shared = sum0 * r2 + sum1 * r1 + sum2 * r0;
+      d2 = shared + a3 * low2 + a4 * low1 + a5 * low0;
+      d5 = shared + a0 * high2 + a1 * high1 + a2 * high0;
+
+      u0 = (d0 & mask) + 20 * ((d5 * inverse) | 0);
+      u1 = (d1 & mask) + ((d0 * inverse) | 0);
+      u2 = (d2 & mask) + ((d1 * inverse) | 0);
+      u3 = (d3 & mask) + ((d2 * inverse) | 0);
+      u4 = (d4 & mask) + ((d3 * inverse) | 0);
+      u5 = (d5 & mask) + ((d4 * inverse) | 0);
+
+      h0 = (u0 & mask) + 20 * (u5 >>> 22);
+      h1 = (u1 & mask) + (u0 >>> 22);
+      h2 = (u2 & mask) + (u1 >>> 22);
+      h3 = (u3 & mask) + (u2 >>> 22);
+      h4 = (u4 & mask) + (u3 >>> 22);
+      h5 = (u5 & mask) + (u4 >>> 22);
+    }
+
+    w[34] = h0; w[35] = h1; w[36] = h2;
+    w[37] = h3; w[38] = h4; w[39] = h5;
+  }
+
   function finish() {
-    var i,c=0,g,mask;
-    // Fully carry, then select h or h-p without a secret-dependent branch.
-    for (i=0; i<10; i++) { c+=w[34+i]; w[34+i]=c&8191; c=Math.floor(c/8192); }
-    c*=5;
-    for (i=0; i<10; i++) { c+=w[34+i]; w[34+i]=c&8191; c=c>>>13; }
-    c=5;
-    for (i=0; i<10; i++) { c+=w[34+i]; c=c>>>13; }
-    mask=-c; c=5;
-    for (i=0; i<10; i++) {
-      g=w[34+i]+c; c=g>>>13; w[34+i]=(w[34+i]&~mask)|(g&8191&mask);
-    }
-    // Four exact 33-bit sums; word stores retain the low 32 bits.
-    c=((w[34]|(w[35]<<13)|(w[36]<<26))>>>0)+w[20]; w[44]=c; g=Math.floor(c/4294967296);
-    c=((w[36]>>>6)|(w[37]<<7)|(w[38]<<20))>>>0;
-    c+=w[21]+g; w[45]=c;
-    g=Math.floor(c/4294967296);
-    c=(((w[38]>>>12)|(w[39]<<1)|(w[40]<<14)|(w[41]<<27))>>>0)+w[22]+g; w[46]=c;
-    g=Math.floor(c/4294967296);
-    w[47]=(((w[41]>>>5)|(w[42]<<8)|(w[43]<<21))>>>0)+w[23]+g;
+    var mask = 4194303;
+    // Normalize the last carries and fold multiples of 2^130 back to five.
+    var h0 = w[34], h1 = w[35] + (h0 >>> 22);
+    var h2 = w[36] + (h1 >>> 22), h3 = w[37] + (h2 >>> 22);
+    var h4 = w[38] + (h3 >>> 22), h5 = w[39] + (h4 >>> 22);
+    h0 = (h0 & mask) + 5 * (h5 >>> 20);
+    h1 &= mask; h2 &= mask; h3 &= mask; h4 &= mask; h5 &= 1048575;
+
+    // h is now less than 2p. The carry from h + 5 selects the final
+    // reduction. Only the low 128 bits of the sum with the pad survive.
+    var c = (h0 + 5) >>> 22;
+    c = (c + h1) >>> 22; c = (c + h2) >>> 22;
+    c = (c + h3) >>> 22; c = (c + h4) >>> 22;
+    c = (c + h5) >>> 20;
+    // Add the loose low limb so its final carry reaches the next word.
+    c = c * 5 + h0 + ((h1 << 22) >>> 0) + w[20];
+    w[44] = c;
+    c = (((h1 >>> 10) | (h2 << 12)) >>> 0) + w[21] + Math.floor(c / 4294967296);
+    w[45] = c;
+    c = (((h2 >>> 20) | (h3 << 2) | (h4 << 24)) >>> 0) + w[22] + Math.floor(c / 4294967296);
+    w[46] = c;
+    w[47] = (((h4 >>> 8) | (h5 << 14)) >>> 0) + w[23] + Math.floor(c / 4294967296);
   }
-  return { k:key, u:update, f:finish };
+  return { k: key, u: update, f: finish };
 };

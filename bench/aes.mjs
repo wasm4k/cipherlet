@@ -8,7 +8,7 @@ import { cpus } from 'node:os';
 import lib from '../test/library.js';
 import { loadAESModeModules, loadModules } from '../tools/modules.mjs';
 import { measureRuns, selectComparisons } from './measure.mjs';
-import { fixture, supports, makeRun, verifyRun } from './cases.mjs';
+import { aesSimdModule, createMergedScalar, fixture, makeRun, passesAesVariantGate, selectedAesSimd, supports, verifyRun } from './cases.mjs';
 import { referenceEntries, referenceMetadata, loadReferences } from './references.mjs';
 
 const dir = process.env.CRYPTO4K_BUILD_DIR;
@@ -27,10 +27,12 @@ libraries.native = ({ mode, direction, key, iv, aad, source }) => {
   if (mode === 'gcm' && !decrypt) parts.push(cipher.getAuthTag());
   return Buffer.concat(parts);
 };
-const modules = loadModules(dir), modeModules = loadAESModeModules(dir), scalarModules = { ...modules };
+const modules = loadModules(dir), scalarModules = { ...modules };
+const mergedModules = names.includes('mergedScalar') ? { ...modules, ...loadAESModeModules(dir) } : null;
 delete scalarModules.ctrSimd; delete scalarModules.inverseSimd; delete scalarModules.forwardSimd;
 const samples = Number(process.env.BENCH_SAMPLES || 15), duration = Number(process.env.BENCH_MS || 100);
 const warmup = process.env.BENCH_WARMUP_MS === undefined ? undefined : Number(process.env.BENCH_WARMUP_MS);
+const reverse = process.env.BENCH_REVERSE === '1';
 const sizes = (process.env.BENCH_SIZES || '16,1024,16384,65536,1048576').split(',').map(Number);
 const capacity = Number(process.env.BENCH_CAPACITY || Math.max(...sizes));
 assert(capacity >= Math.max(...sizes), 'BENCH_CAPACITY must cover every input');
@@ -50,29 +52,9 @@ function contextsFor(mode) {
   }
   return contextSets.get(mode);
 }
-function createMergedScalar(mode, direction) {
-  var kernel;
-  if (mode === 'ctr') kernel = modeModules.aesCtr;
-  else if (mode === 'gcm') kernel = modeModules.aesGcm;
-  else if (mode === 'cbc') kernel = direction === 'encrypt' ? modules.aes : modeModules.aesInverse;
-  else throw new Error('No standalone scalar kernel for ' + mode);
-  var options = { modules: { kernel: kernel }, capacity: capacity };
-  return direction === 'encrypt' ? lib.createAESCipher(mode, key, options) :
-    lib.createAESDecipher(mode, key, options);
-}
 function comparesWasmWithAwasm(comparison) {
   return comparison.candidate === 'wasm' &&
     (comparison.baseline === 'awasm' || comparison.baseline === 'awasmStream' || comparison.baseline === 'awasmClone');
-}
-function simdModuleFor(mode, direction) {
-  if (mode === 'cbc') return direction === 'decrypt' ? modules.inverseSimd : null;
-  return mode === 'ctr' || mode === 'gcm' ? modules.ctrSimd : null;
-}
-function selectedCipherletSimd(mode, direction) {
-  var bytes = simdModuleFor(mode, direction);
-  // This mirrors wasm-instances.js optional-module selection. The general AES
-  // context has one aggregate `simd` flag, so it cannot identify a mode target.
-  return !!bytes && typeof WebAssembly.validate === 'function' && WebAssembly.validate(bytes);
 }
 function cipherletTarget(mode, direction, simd) {
   if (!simd) return 'scalar';
@@ -97,8 +79,8 @@ for (const size of sizes) {
     const ciphertext = new Uint8Array(Buffer.concat(chunks));
     for (const direction of (process.env.BENCH_DIRECTIONS || 'encrypt,decrypt').split(',')) {
       const comparesAwasm = active.some(comparesWasmWithAwasm);
-      const simdModule = simdModuleFor(mode, direction);
-      const cipherletSimd = activeNames.includes('wasm') && selectedCipherletSimd(mode, direction);
+      const simdModule = modules[aesSimdModule(mode, direction)];
+      const cipherletSimd = activeNames.includes('wasm') && selectedAesSimd(contexts.wasm, modules, mode, direction);
       if (comparesAwasm) {
         assert(references.awasm?.backendSimd?.[mode] !== undefined,
           `awasm comparison has no inspected ${mode} target`);
@@ -107,17 +89,14 @@ for (const size of sizes) {
         if (simdModule) assert(cipherletSimd,
           `awasm comparison requires the cipherlet SIMD target for ${mode} ${direction}`);
       }
-      if (process.env.BENCH_VARIANT_GATE === '1' && activeNames.includes('wasm')) {
-        assert(cipherletSimd || !simdModuleFor(mode, direction),
-          `SIMD variant target was not selected for ${mode} ${direction}`);
-      }
       const source = direction === 'encrypt' ? input : ciphertext;
       const expected = direction === 'encrypt' ? ciphertext : input;
-      const mergedContext = activeNames.includes('mergedScalar') ? createMergedScalar(mode, direction) : null;
+      const mergedContext = activeNames.includes('mergedScalar')
+        ? createMergedScalar(lib, mergedModules, mode, direction, key, capacity) : null;
       const operationContexts = mergedContext ? { ...contexts, mergedScalar: mergedContext } : contexts;
       const runs = activeNames.map(name => makeRun(name, operationContexts, libraries, { mode, direction, key, iv, aad, source, expected }));
       for (const run of runs) verifyRun(run, expected);
-      const measurement = measureRuns(runs, { samples, duration, warmup, comparisons: active }), stats = measurement.comparisons;
+      const measurement = measureRuns(runs, { samples, duration, warmup, reverse, comparisons: active }), stats = measurement.comparisons;
       for (const run of runs) { verifyRun(run, expected); run.dispose?.(); }
       if (mergedContext) mergedContext.destroy();
       var mergedKernel;
@@ -143,12 +122,8 @@ for (const size of sizes) {
 }
 assert(results.length, 'No supported benchmark cases selected');
 const report = { engine: process.version, openssl: names.includes('native') ? process.versions.openssl : undefined, cpu: cpus()[0]?.model, samples, sampleMilliseconds: duration, warmupMilliseconds: warmup ?? Math.max(250, duration * 3), keyBits, capacity, pattern, simd: results.some(r => r.backendTargets.cipherletSimd),
-  references, policy: 'warm public APIs; cipherlet, mergedScalar and StableLib retain keys; awasm clone retains key/IV/AAD; native includes setup and output allocation; caller outputs where supported; complete streaming calls; no workers', results };
+  reverse, references, policy: 'warm public APIs; cipherlet, mergedScalar and StableLib retain keys; awasm clone retains key/IV/AAD; native includes setup and output allocation; caller outputs where supported; complete streaming calls; no workers', results };
 writeFileSync(resolve(dir, 'benchmark.json'), JSON.stringify(report, null, 2) + '\n');
 for (const contexts of contextSets.values()) for (const ctx of Object.values(contexts)) ctx.destroy();
 if (process.env.BENCH_GATE === '1' && results.some(r => Object.values(r.comparisons).some(c => !c.stable || c.lower95 <= 1))) process.exitCode = 1;
-if (process.env.BENCH_VARIANT_GATE === '1') {
-  const accelerated = results.filter(r => r.size >= 4096 && r.backendTargets.cipherletSimd);
-  assert(accelerated.length, 'The variant gate needs bulk cases with a selected SIMD target');
-  if (accelerated.some(r => !r.comparisons.wasmVsScalar?.stable || r.comparisons.wasmVsScalar.lower95 < 1.2)) process.exitCode = 1;
-}
+if (process.env.BENCH_VARIANT_GATE === '1' && !passesAesVariantGate(results)) process.exitCode = 1;

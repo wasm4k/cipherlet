@@ -21,7 +21,8 @@ BENCH_MODES=gcm BENCH_DIRECTIONS=encrypt BENCH_SIZES=4096 BENCH_CAPACITY=65536 \
   BENCH_COMPARE=wasmVsNative node bench/aes.mjs
 ```
 
-Repeat in independent processes and apply the host-load, sample-spread and
+Repeat in independent processes with `BENCH_REVERSE=1` on the second run
+to reverse warmup and the first pair. Apply the host-load, sample-spread and
 confidence checks. Record the measured revision, date, build, engine, reference
 versions and key/output lifetimes. Report the median of paired baseline
 time divided by cipherlet time with its 95% interval. Identify any result that
@@ -71,9 +72,13 @@ Set `AWASM_NOBLE` to the compiled `wasm.js` entry and optionally `NOBLE_CIPHERS`
 to its AES entry. `AWASM_JS` defaults to `js.js` beside `AWASM_NOBLE`.
 Set `ASMCRYPTO` to `asmcrypto.all.es5.mjs`, and `STABLELIB` to
 the `node_modules/@stablelib` directory containing `aes`, `ctr`, and `gcm`.
-The adapters were checked with noble-ciphers 2.4.0, awasm-noble 0.1.4,
-asmCrypto 2.3.2, and StableLib 2.0.1. Reports record installed versions and
+The adapters were checked with noble-ciphers 2.4.0 and 2.5.0, awasm-noble
+0.1.4 and 0.2.0, asmCrypto 2.3.2 and StableLib 2.0.1. Reports record versions and
 entry hashes. The defaults remain noble, awasm, and the scalar/SIMD comparison.
+Keep awasm-noble 0.1.4 for raw Salsa20/XSalsa20, KW/KWP and the generated JS
+reference. [Version 0.2.0](https://github.com/paulmillr/awasm-noble/blob/0.2.0/README.md)
+omits those targets. For its secretbox comparison select `BENCH_CIPHER=xsalsa`
+and `BENCH_MODES=aead`.
 `scalarVsAwasm` removes all our optional SIMD modules during setup; it works for
 AES, ChaCha/XChaCha, Salsa/XSalsa and key wrapping in Node and Chromium.
 `wasmVsAwasm` uses the modules available in the build manifest. Keep each pair
@@ -96,8 +101,9 @@ when changing their version or build; reports retain their hashes.
 Load asmCrypto's published module unchanged in the browser: bundling it with
 esbuild strips `"use asm"` and disables its intended optimization path.
 
-To compare scalar with scalar, install the reference package's pinned
-`@awasm/compiler` in scratch, then run:
+To compare scalar with scalar, use the published awasm-noble package with
+both source and shipped wrappers. Install its pinned `@awasm/compiler` in
+scratch (0.1.3 for the 0.1.4 tarball), then run:
 
 ```sh
 AWASM_COMPILER="$REFERENCE_COMPILER/codegen.js" \
@@ -159,6 +165,11 @@ mask while a busy-loop probe did not follow it. Verify actual CPU placement
 before relying on sibling-load qualification; checking affinity masks alone
 is insufficient on that host.
 
+When a change of direction or message size produces a large timing jump,
+repeat that case in isolation. Compare two separately loaded copies of the
+same build to check warmup bias. An unstable control invalidates the comparison
+even if the paired spread passes.
+
 For implementation research, inspect [RustCrypto's fixsliced AES and compact
 variant](https://docs.rs/aes/latest/src/aes/lib.rs.html),
 [BearSSL's portable AES/GHASH](https://www.bearssl.org/constanttime.html),
@@ -179,12 +190,10 @@ implementations are not directly equivalent to the available Wasm operations.
 and awasm-noble; add `--browser` for Chromium. Use `BENCH_MODES=xor,aead` and the
 same size, direction, capacity and sampling settings as AES. `NOBLE_CHACHA`
 optionally selects a different noble ChaCha entry. Both implementations support
-caller outputs for raw streams; noble also accepts an AEAD output, while the
-awasm AEAD adapter allocates. `BENCH_COMPARE=wasmVsNative,jsVsNative` adds a Node-only
+caller outputs for raw streams and AEAD. The adapters reuse these outputs.
+`BENCH_COMPARE=wasmVsNative,jsVsNative` adds a Node-only
 comparison including native per-message setup and output allocation. Each
 adapter is checked against native expected bytes before and after timing.
-Use `BENCH_REVERSE=1` for reversed warmup and starting order in an independent
-pair repeat.
 Use `BENCH_COMPARE=wasmVsScalar BENCH_VARIANT_GATE=1` to enforce the 20% ChaCha
 SIMD retention gate for selected inputs of at least 4 KiB. Keep scalar and SIMD
 reference results distinct; optional module availability changes the outcome.
@@ -331,8 +340,9 @@ PROFILE_SCOPE=kernel PROFILE_CIPHER=chacha PROFILE_MODE=poly1305 \
   bench/profile.mjs > "$CRYPTO4K_BUILD_DIR/wasm-code.log" 2>&1
 ```
 
-V8's `--print-opt-code --print-opt-code-filter=update` inspects handwritten
-Poly1305's optimized JavaScript. `--print-wasm-code` includes baseline and
+V8's `--print-opt-code --print-opt-code-filter=updatePairs` inspects the bulk
+JavaScript Poly1305 loop. Use `update` for short inputs and tails.
+`--print-wasm-code` includes baseline and
 optimized kernel machine code; compare the optimized tier. Engine register
 spills use its native stack, independently of the audited absence of a Wasm
 linear-memory stack. Distinguish warmup deoptimizations from recurring cipher
@@ -341,7 +351,9 @@ with tracing disabled and paired public-operation comparisons in both engines.
 
 `node bench/profile-report.mjs profile.cpuprofile` reports exclusive,
 time-weighted samples by function. It separates Wasm kernels, JS/Wasm boundary
-calls, native memory/instance constructors, GC and harness/Node frames. The
+calls, native memory/instance constructors, GC and harness/Node frames.
+V8 can charge AES asm.js execution to an entry frame in `aes-js.js`.
+The report groups those samples under `asmJsEntry`. The
 transfer group covers work attributed to `load`, `copy`, `source` and `shift` in
 the original `src/buffer.js`; it includes their checks, and native or inlined
 work can be charged to a caller. Bundled profiles need source locations
@@ -362,7 +374,8 @@ must never be presented as application throughput.
 `BENCH_CIPHER=salsa` or `xsalsa` uses the same stream harness with the Salsa
 references (`NOBLE_SALSA` optionally overrides noble's entry). Raw Salsa uses
 `xor` only; XSalsa also supports `aead` for secretbox. Noble secretbox requires
-extra caller scratch, allocated outside timing; awasm secretbox allocates.
+extra caller scratch, allocated outside timing. The awasm secretbox adapter
+reuses an exact-length destination.
 Expected bytes use an independent Salsa/Poly1305 oracle. Native comparisons use
 the optional libsodium adapter. Compare the SIMD build separately from scalar.
 
@@ -379,7 +392,8 @@ implementation with Node/OpenSSL, using the same policy as `wasmVsNative`.
 `BENCH_KEY_BITS=128` or `256` selects each half of the XTS key.
 `BENCH_VARIANT_GATE=1` requires stable lower confidence bounds of at least 1.2
 for the selected cases of at least 4 KiB. Include smaller sizes separately to
-check dispatch overhead and scalar fallback behavior.
+check dispatch overhead and scalar fallback behavior. A selection without a
+bulk case mapped to a SIMD kernel fails the gate.
 
 To measure the one-direction public Wasm entries, run `node bench/wasm-sessions.mjs`.
 It encrypts with AES-CBC and AES-GCM and runs raw ChaCha20 XOR, using only the
