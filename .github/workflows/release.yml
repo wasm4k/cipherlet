@@ -6,7 +6,7 @@ on:
       version:
         description: Committed package version (no v prefix)
         required: true
-        default: '0.2.0-rc.0'
+        default: '0.2.0'
         type: string
       publish:
         description: Publish the verified tarball to npm
@@ -16,7 +16,7 @@ on:
         description: npm distribution tag (prereleases require next)
         type: choice
         options: [latest, next]
-        default: next
+        default: latest
       npm_auth:
         description: Token for first publication, OIDC after configuring the trusted publisher
         type: choice

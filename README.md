@@ -5,15 +5,12 @@ modes, freestanding Wasm kernels and optional handwritten ES5 JavaScript
 backends. Every packaged Wasm binary is at most 4096 bytes. The package has no runtime
 dependencies or installation hooks.
 
-The latest public release is `0.1.0` on npm's `latest` tag. This checkout
-prepares `0.2.0-rc.0` for the `next` tag. Pin the release you deploy:
+Pin the release so that the adapters and Wasm binaries stay in sync.
 
 ```sh
-npm install --save-exact cipherlet@0.1.0
+npm install --save-exact cipherlet@0.2.0
 ```
 
-For local review of the prerelease candidate, install
-`./cipherlet-0.2.0-rc.0.tgz` instead.
 Import the algorithm, backend and binary payloads you use. Each entry has
 separate CommonJS and native, tree-shakable ESM files with TypeScript declarations.
 There is no aggregate package-root entry.
@@ -105,12 +102,13 @@ bundlers.
 
 If a Wasm session only encrypts or only decrypts, use
 [`createAESCipher` or `createAESDecipher`](docs/usage.md#one-mode-and-direction).
-Pass `{ modules: { kernel, kernelSimd } }` when a standalone SIMD kernel is
-available. `kernel` is the scalar fallback. CTR and GCM each have standalone
-scalar and SIMD choices. CCM uses `aes.wasm` and scalar `aes-ctr.wasm`, with
-optional `aes-ctr-simd.wasm`. GCM uses two fixed pages; other listed kernels use one. CBC
-encryption and key wrapping use `aes.wasm`. CBC decryption and key unwrapping
-use `aes-inverse.wasm`. XTS sessions use directional scalar modules
+Pass `{ modules: { kernel, kernelSimd } }` for CTR, GCM or CBC decryption.
+`kernel` is the required scalar binary. CTR and GCM can each select a standalone
+SIMD kernel. CBC decryption uses `aes-inverse.wasm` with optional
+`inverse-simd.wasm` for full batches. CCM uses `aes.wasm` and a scalar CTR
+kernel with an optional matching accelerator. GCM uses two fixed pages.
+The other modes use one. CBC encryption and key wrapping use `aes.wasm`.
+Key unwrapping uses `aes-inverse.wasm`. XTS sessions use directional scalar modules
 `aes-xts-forward.wasm` and `aes-xts-decrypt.wasm`. ChaCha and Salsa kernels each
 include extended-nonce derivation and Poly1305 where applicable.
 
@@ -133,12 +131,12 @@ not reject caller-supplied modules by size. Custom binaries and prepared handles
 must use the matching private ABI and fixed-memory contract. Oversized, modified,
 or mismatched modules are unsupported and have undefined behavior.
 
-In this checkout, Wasm factories also accept `options.instances` in place of
+Wasm factories also accept `options.instances` in place of
 `modules`. The application can choose an exact kernel set from its own pool and
 return it after `destroy()`. The library does not track instance or memory
 ownership; reusing a memory while a context is live is undefined behavior. See
 [caller-owned Wasm instances](docs/usage.md#caller-owned-wasm-instances) for
-the contract. This option is not in the published 0.1.0 package.
+the contract.
 
 Raw assets are available as `cipherlet/wasm/<name>.wasm`. Node applications can
 resolve them with `require.resolve('cipherlet/wasm/chacha.wasm')` and read them

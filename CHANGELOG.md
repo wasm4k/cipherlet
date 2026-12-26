@@ -1,29 +1,31 @@
 # Release notes
 
-## 0.2.0-rc.0 - 2026-12-21
+## 0.2.0 - 2026-12-26
+
+Upgrade the JavaScript adapters and cached Wasm assets together. The private
+kernel ABI changed, including the single-kernel AES-GCM path that combines
+payload counter and GHASH work.
 
 All Wasm cipher factories accept caller-owned kernel instances. An application
-can select a set for each context and reuse it after destruction. The library
-does not track instance or memory ownership; reusing memory while a context is
-live is undefined behavior.
+can select a set for each context and reuse it after destruction. Repeating
+`destroy()` on an old context leaves its former workspace untouched. The
+caller must keep the workspace exclusive while a context is live.
 
-Directional Wasm AES sessions load only the kernels for the selected mode
-and direction. Raw ChaCha20 XOR and the full ChaCha/Salsa stream APIs require
-a scalar kernel and can accept a matching SIMD instance. Both API families
-reuse existing Wasm binaries and accept caller-owned memory. AES
-CTR, GCM and CBC decryption sessions, CCM's CTR kernel, and the ChaCha and
-Salsa stream families accept an optional SIMD accelerator beside the required
-scalar fallback. Setup selects scalar Wasm when SIMD is unavailable. Salsa's
-SIMD module processes four-block batches and leaves short inputs and tails to
-the scalar kernel.
+Use `createAESCipher` or `createAESDecipher` to load only the kernels for one
+mode and direction. CTR, GCM and CBC decryption accept an optional SIMD
+accelerator alongside the required scalar kernel. CBC decryption uses
+`inverse-simd` for bulk work and `aes-inverse` for short inputs and tails.
+CCM accepts both the general and standalone CTR pairs.
+
+New raw ChaCha20 and XChaCha20 XOR sessions accept caller-owned memory.
+The ChaCha and Salsa families select optional SIMD during synchronous setup
+and fall back to scalar Wasm. The JavaScript Poly1305 implementation now
+processes pairs of blocks on long inputs.
 
 The 4096-byte Wasm limit is checked during release builds and packaging. Runtime
 setup accepts caller-provided modules without enforcing that limit. Oversized,
 modified or ABI-incompatible caller modules are unsupported and have undefined
 behavior. Cross-realm Uint8Array keys are accepted.
-
-The single-kernel AES-GCM binary fuses payload counter and GHASH work. Its
-private kernel ABI changed; replace adapters and Wasm assets together.
 
 ## 0.1.0
 

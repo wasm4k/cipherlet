@@ -71,8 +71,10 @@ const calls = run({}, true);
 assert.deepEqual(calls.map(args => args[0]), ['whoami', 'view', 'publish']);
 assert.equal(calls[1][1], 'cipherlet@' + metadata.version);
 assert(calls[2].includes(join(artifacts, filename)) && calls[2].includes('--ignore-scripts') && calls[2].includes('--access=public'));
+assert.equal(calls[2][calls[2].indexOf('--tag') + 1], publishTag);
 const oidc = run({ NPM_AUTH: 'oidc', NODE_AUTH_TOKEN: '' }, true);
 assert.deepEqual(oidc.map(args => args[0]), ['view', 'publish']);
+assert.equal(oidc[1][oidc[1].indexOf('--tag') + 1], publishTag);
 const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64');
 assert.deepEqual(run({ NPM_TEST_EXISTING: JSON.stringify({ 'dist.integrity': integrity,
   'dist-tags': { [publishTag]: metadata.version } }) }, true).map(args => args[0]), ['whoami', 'view']);

@@ -1,6 +1,6 @@
 {
   "name": "cipherlet",
-  "version": "0.2.0-rc.0",
+  "version": "0.2.0",
   "description": "Small freestanding synchronous WebAssembly ciphers with an ES5 fallback",
   "type": "commonjs",
   "sideEffects": false,
@@ -194,7 +194,7 @@
     "build": "python3 tools/build.py --features=simd128",
     "package": "node tools/package.mjs",
     "prepack": "node tools/package.mjs --check-staged",
-    "test": "node test/measure.mjs && node test/aes.mjs && node test/chacha.mjs && node test/salsa.mjs && node test/aes-modes.mjs && node test/runtime.mjs",
+    "test": "node test/measure.mjs && node test/aes.mjs && node test/chacha.mjs && node test/salsa.mjs && node test/aes-modes.mjs && node test/runtime.mjs && node test/instances.mjs && node test/wasm-sessions.mjs",
     "test:package": "node test/package.mjs",
     "test:fuzz": "node test/fuzz.mjs",
     "ci:quick": "node tools/ci/run.mjs quick",

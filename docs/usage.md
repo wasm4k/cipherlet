@@ -133,15 +133,15 @@ try {
 ```
 
 For a mode that has a standalone kernel, pass `{ modules: { kernel } }` instead
-of the split module map for scalar Wasm. When a standalone SIMD kernel exists,
-include it as `kernelSimd` beside the required scalar `kernel`. Setup selects
+of the split module map for scalar Wasm. Include an optional SIMD accelerator
+as `kernelSimd` beside the required scalar `kernel`. Setup selects
 the scalar module synchronously when the host cannot use SIMD. Import the
 matching entries from `cipherlet/bytes/<name>`:
 
-| Operation | Scalar | SIMD | Pages |
+| Operation | Required scalar kernels | Optional SIMD | Pages |
 | --- | --- | --- | ---: |
 | CTR, either direction | `aes-ctr` | `aes-ctr-simd` | 1 |
-| CCM, either direction | `aes` + `aes-ctr` | `aes` + `aes-ctr-simd` | 1 |
+| CCM, either direction | `aes` + `aes-ctr` | `aes-ctr-simd` | 1 |
 | GCM, either direction | `aes-gcm` | `aes-gcm-simd` | 2 |
 | CBC encrypt; KW/KWP wrap | `aes` | None | 1 |
 | CBC decrypt | `aes-inverse` | `inverse-simd` | 1 |
@@ -157,13 +157,25 @@ fields under `instances`.
 ```js
 import { createAESDecipher } from 'cipherlet/aes-wasm-session';
 import aesInverse from 'cipherlet/bytes/aes-inverse';
+import inverseSimd from 'cipherlet/bytes/inverse-simd';
 
-var decipher = createAESDecipher('cbc', key, { modules: { kernel: aesInverse } });
+var decipher = createAESDecipher('cbc', key, {
+  modules: { kernel: aesInverse, kernelSimd: inverseSimd }
+});
+try {
+  var length = decipher.decrypt(iv, ciphertext, output);
+  if (length === -1) throw new Error('Invalid CBC padding');
+} finally {
+  decipher.destroy();
+}
 ```
 
-CCM is the two-module case and does not accept `{ kernel }`. Pass
-`{ aes, ctr: aesCtr }`, optionally adding `ctrSimd: aesCtrSimd` beside the
-scalar CTR fallback. AES-CTR processes its counter loop inside Wasm. GCM can use either
+For CBC decryption, keep `aes-inverse` available for short inputs and tails
+even when `inverse-simd` handles full batches. CCM requires separate AES and
+CTR kernels. Pass `{ aes, ctr: aesCtr }` and optionally `ctrSimd: aesCtrSimd`
+from the `aes-ctr` and `aes-ctr-simd` entries. You can also reuse the general
+AES set with `{ aes, ctr, ctrSimd }` from `aes`, `ctr` and `ctr-simd`.
+AES-CTR processes its counter loop inside Wasm. GCM can use either
 the scalar `aes-gcm` module or supply it with the standalone SIMD
 `aes-gcm-simd` module. Both use two fixed memory pages for AES state and the
 GHASH table. GCM and CCM decryption use forward AES and never require `inverse`.
@@ -190,8 +202,8 @@ page and handles its own extended nonce.
 
 ### Caller-owned Wasm instances
 
-The development version accepts `instances` instead of `modules` on all six
-factories. Supply the actual `WebAssembly.Instance` objects under the same names
+All Wasm factories and directional sessions accept `instances` in place of
+`modules`. Supply the actual `WebAssembly.Instance` objects under the same names
 as their binaries. This lets the application choose which slot to use and when
 to return it. Opening a key context this way constructs no Wasm module, instance
 or memory. JS context setup, key initialization and erasure still run.
@@ -236,7 +248,8 @@ check that supplied kernels use the same memory, or prevent a second live
 context from clearing or overwriting it. Reusing a memory while any context is
 live, growing it, or passing buffers backed by it is undefined behavior; the
 caller must manage these cases. The workspace is cleared on open and destroyed
-with its context. A destroyed context stays unusable.
+with its context. A destroyed context stays unusable. Calling its `destroy()`
+again leaves the workspace available to its new owner.
 
 An instance does not expose its original binary. When you instantiate kernels
 yourself, use the matching release's audited artifacts. The factory cannot
@@ -271,13 +284,13 @@ try {
 For direct browser ESM loading, serve `dist/esm/` and `wasm/` from the same
 release under a versioned directory. Relative imports inside `dist/esm/` must
 keep their directory structure. For example, serve the package at
-`/vendor/cipherlet/0.1.0/`, and put this code in an external module script:
+`/vendor/cipherlet/0.2.0/`, and put this code in an external module script:
 
 ```js
-import { createChaCha20 } from '/vendor/cipherlet/0.1.0/dist/esm/chacha20.mjs';
-import { chachaWasm } from '/vendor/cipherlet/0.1.0/dist/esm/chacha-wasm.mjs';
+import { createChaCha20 } from '/vendor/cipherlet/0.2.0/dist/esm/chacha20.mjs';
+import { chachaWasm } from '/vendor/cipherlet/0.2.0/dist/esm/chacha-wasm.mjs';
 
-fetch('/vendor/cipherlet/0.1.0/wasm/chacha.wasm').then(function (response) {
+fetch('/vendor/cipherlet/0.2.0/wasm/chacha.wasm').then(function (response) {
   if (!response.ok) throw new Error('Wasm download failed');
   return response.arrayBuffer();
 }).then(function (buffer) {
