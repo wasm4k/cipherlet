@@ -12,22 +12,35 @@ function aesWasm(options, xts, owner) {
   return openAES(options, xts, owner, true, !xts, true, xts);
 }
 
+// Both the split and standalone inverse kernels use the same CBC accelerator.
+function cbcDecrypt(scalar, simd) {
+  return function runInverse(p, n, rounds) {
+    if (n < 256) { scalar(p, n, rounds); return; }
+    var body = n & ~127;
+    simd(p, body, rounds);
+    // The accelerator preserves the last ciphertext block in IV for chaining.
+    if (body < n) scalar(p + body, n - body, rounds);
+  };
+}
+
 // A direction-specific session can leave the opposite direction's tables,
 // schedule and instance out entirely. The general factory still supplies both.
-function openAES(options, xts, owner, inverse, counter, inverseAccelerator, forwardAccelerator, standaloneCtrSimd, standaloneCcmCtr) {
+function openAES(options, xts, owner, inverse, counter, inverseAccelerator, forwardAccelerator, ccm) {
   var gcm = !xts && options.gcm !== false, pages = gcm ? 2 : 1;
   var kernels = wasm.kernels(options, pages, owner);
   var b = new Uint8Array(kernels.buffer), words = new Uint32Array(kernels.buffer), IV = 9184;
   var enc = kernels.get('aes'), dec = inverse ? kernels.get('inverse') : null;
   var gh = gcm ? kernels.get('ghash') : null;
-  var simd = counter && (!standaloneCcmCtr || standaloneCtrSimd) ? kernels.get('ctrSimd', true) : null;
-  var ctr = counter && (!standaloneCtrSimd || !simd) ? kernels.get('ctr') : null;
+  var simd = counter ? kernels.get('ctrSimd', true) : null;
+  // CCM can use either CTR pair. Only aes-ctr-simd exports v and handles
+  // unaligned counters and tails itself. ctr-simd needs k and scalar edges.
+  var standaloneCtr = ccm && simd && simd.v;
+  var ctr = counter && !standaloneCtr ? kernels.get('ctr') : null;
   var inverseSimd = inverseAccelerator ? kernels.get('inverseSimd', true) : null;
   var forwardSimd = forwardAccelerator ? kernels.get('forwardSimd', true) : null;
   // CCM starts at one and its length field bounds every message before
-  // the counter can wrap. A supported standalone kernel handles the stream,
-  // with the scalar ctr module selected during setup when SIMD is unavailable.
-  var counterRun = standaloneCtrSimd && simd ? simd.r : simd ? runCounter : ctr && ctr.r;
+  // the counter can wrap, so the standalone kernel can run directly.
+  var counterRun = standaloneCtr ? simd.r : simd ? runCounter : ctr && ctr.r;
   if (owner) {
     owner.clear(b);
     seedSbox(b);
@@ -38,13 +51,6 @@ function openAES(options, xts, owner, inverse, counter, inverseAccelerator, forw
     if (mode === 1) counterRun(p, n, rounds, bits);
     else if (mode === 3) enc.m(p, n, rounds);
     else enc.r(p, n, rounds, mode);
-  }
-  function runInverse(p, n, rounds) {
-    if (n < 256) { dec.r(p, n, rounds); return; }
-    var body = n & ~127;
-    inverseSimd.r(p, body, rounds);
-    // The accelerator preserves the last ciphertext block in IV for chaining.
-    if (body < n) dec.r(p + body, n - body, rounds);
   }
   function counterLow(low) {
     words[IV / 4 + 3] = (low >>> 24) | ((low >>> 8) & 65280) | ((low << 8) & 16711680) | (low << 24);
@@ -67,15 +73,17 @@ function openAES(options, xts, owner, inverse, counter, inverseAccelerator, forw
     bytes: b, words: words, backend: 'wasm', simd: !!(simd || inverseSimd || forwardSimd),
     inverseTables: !!dec,
     a: enc.a, k: enc.k, w: enc.w, v: dec && dec.w, x: enc.x, r: xts ? enc.r : run,
-    d: !xts && inverseSimd ? runInverse : dec && dec.r, h: gh && gh.k, u: gcm && (simd ? simd.u : gh.u),
+    d: !xts && inverseSimd ? cbcDecrypt(dec.r, inverseSimd.r) : dec && dec.r,
+    h: gh && gh.k, u: gcm && (simd ? simd.u : gh.u),
     inverseSimd: inverseSimd, forwardSimd: forwardSimd,
     inverseKey: dec && dec.k,
-    simdKey: standaloneCtrSimd && simd ? simd.v :
+    simdKey: standaloneCtr ? simd.v :
       simd ? simd.k : inverseSimd ? inverseSimd.k : forwardSimd && forwardSimd.k
   };
 }
 /** @internal Open only the Wasm kernels needed by a mode and direction. */
 aesWasm.openSelected = openAES;
+aesWasm.cbcDecrypt = cbcDecrypt;
 aesWasm.withInstances = wasm.withInstances;
 aesWasm.instanceName = 'aes';
 exports.aesWasm = aesWasm;

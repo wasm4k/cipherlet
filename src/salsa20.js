@@ -115,6 +115,7 @@ function initializeSalsa(key, options, capacity, nonceFactory, core) {
     },
     /** Erase all fixed storage and permanently disable operations. Safe to repeat. @returns {void} */
     destroy: function () {
+      if (dead) return;
       if (typeof b.fill === 'function') {
         b.fill(0);
       } else {

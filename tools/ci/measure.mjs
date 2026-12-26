@@ -73,7 +73,12 @@ for (const task of tasks) {
   assert(report.results.length > 0, task.name + ' produced no measurements');
   for (const row of report.results) {
     for (const ns of Object.values(row.ns)) assert(Number.isFinite(ns) && ns > 0, 'Invalid timing');
+    // AES can select different accelerators by direction. Stream reports
+    // record selection once for the whole context.
+    const cipherletSimd = row.backendTargets?.cipherletSimd ?? report.selectedSimd?.wasm;
+    assert.equal(typeof cipherletSimd, 'boolean', 'Missing Wasm target for ' + task.name);
     cases.push({ algorithm: task.name, mode: row.mode, direction: row.direction, bytes: row.size, ns: row.ns,
+      cipherletSimd,
       comparisons: Object.fromEntries(Object.entries(row.comparisons).map(([name, comparison]) => [name, {
         median: comparison.median, lower95: comparison.lower95, upper95: comparison.upper95,
         relativeIqr: comparison.relativeIqr, baselineIqr: comparison.baselineIqr,
@@ -101,7 +106,7 @@ const lines = ['# CI performance measurements', '',
   'Serial public operations with 100 ms warmup per implementation, nine adjacent paired samples and alternating order. Each sample lasts at least ' + summary.sampleMilliseconds + ' ms. These short CI windows can include JIT tiering and are diagnostic, not an optimization gate. Keys are 256 bits; XTS uses a pair of 256-bit keys. Capacity is 65536 bytes. Fixed synthetic inputs and nonces are for measurement only.', '',
   'cipherlet retains prepared keys and reuses caller outputs. Noble and awasm use their one-shot APIs with reused outputs for CTR, CBC and stream ciphers, including authenticated streams. Their GCM, KW and KWP calls allocate outputs. Native OpenSSL comparisons include per-call setup and output allocation. Loading, compilation and key setup are excluded from cipherlet timings.', '',
   'These measurements describe one run, not a portable speed guarantee. Ratios compare paired samples; the interval is a bootstrap 95% interval. A comparison is inconclusive if the ratio IQR exceeds 10%, either timing IQR exceeds 15%, or its interval crosses 1. Noise never fails publication; correctness failures do.', '',
-  'JS is the handwritten backend; scalar is scalar Wasm; Wasm enables available SIMD with scalar tails. ns/op is the median time per complete call. In a comparison named A Vs B, A is the candidate, B the baseline, and a ratio above 1 favors A.', '',
+  'JS is the handwritten backend. Scalar uses scalar Wasm. Wasm enables available SIMD with scalar tails. When an operation has no accelerator, wasmVsScalar measures the same scalar kernel twice as a control. ns/op is the median time per complete call. In a comparison named A Vs B, A is the candidate, B the baseline, and a ratio above 1 favors A.', '',
   '| Algorithm / mode | Direction | Bytes | JS ns/op | Scalar ns/op | Wasm ns/op |',
   '| --- | --- | ---: | ---: | ---: | ---: |'];
 for (const row of cases) lines.push('| ' + [row.algorithm + '/' + row.mode, row.direction, row.bytes,
@@ -109,8 +114,10 @@ for (const row of cases) lines.push('| ' + [row.algorithm + '/' + row.mode, row.
 lines.push('', '| Algorithm / mode | Direction | Bytes | Comparison | Speed ratio | 95% interval | Result |',
   '| --- | --- | ---: | --- | ---: | --- | --- |');
 for (const row of cases) for (const [name, comparison] of Object.entries(row.comparisons)) {
-  const result = !comparison.stable || (comparison.lower95 <= 1 && comparison.upper95 >= 1) ? 'inconclusive'
-    : comparison.lower95 > 1 ? 'candidate faster in this run' : 'candidate slower in this run';
+  let result = 'inconclusive';
+  if (name === 'wasmVsScalar' && !row.cipherletSimd) result = 'same scalar kernel (control)';
+  else if (comparison.stable && comparison.lower95 > 1) result = 'candidate faster in this run';
+  else if (comparison.stable && comparison.upper95 < 1) result = 'candidate slower in this run';
   lines.push('| ' + [row.algorithm + '/' + row.mode, row.direction, row.bytes, name,
     comparison.median.toFixed(2) + 'x', comparison.lower95.toFixed(2) + '–' + comparison.upper95.toFixed(2), result].join(' | ') + ' |');
 }

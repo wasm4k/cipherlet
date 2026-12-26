@@ -286,6 +286,7 @@ function initializeAES(key, options, capacity, xts, core) {
     gcmDecrypt: decryptGCM,
     /** Erase the context's complete fixed buffer and permanently disable its operations. @returns {void} */
     destroy: function () {
+      if (dead) return;
       if (typeof b.fill === 'function') {
         b.fill(0);
       } else {

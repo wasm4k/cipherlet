@@ -18,12 +18,10 @@ function open(mode, key, options, encrypt) {
   else if (mode === 'ctr') method = 'ctr';
   else if (wrap) method = mode + (encrypt ? 'Wrap' : 'Unwrap');
   else method = mode + (encrypt ? 'Encrypt' : 'Decrypt');
-  var suppliedKernels = options.modules || options.instances;
-  if (suppliedKernels && Object.prototype.hasOwnProperty.call(suppliedKernels, 'kernelSimd') &&
-      !Object.prototype.hasOwnProperty.call(suppliedKernels, 'kernel'))
+  var supplied = options.instances === undefined ? options.modules : options.instances;
+  var single = supplied && Object.prototype.hasOwnProperty.call(supplied, 'kernel');
+  if (!single && supplied && Object.prototype.hasOwnProperty.call(supplied, 'kernelSimd'))
     throw new Error('AES SIMD kernel requires a scalar fallback');
-  var single = options.modules && Object.prototype.hasOwnProperty.call(options.modules, 'kernel') ||
-    options.instances && Object.prototype.hasOwnProperty.call(options.instances, 'kernel');
   if (single) {
     if (xts) {
       return createSession(createAESXTS, singleAESWasmTools.xtsBackendFor(encrypt), key,
@@ -32,15 +30,11 @@ function open(mode, key, options, encrypt) {
     return createSession(createAES, singleAESWasm(mode, encrypt), key, options,
       mode === 'gcm', method, direction);
   }
-  var selectedModules = options.modules || options.instances;
-  var hasCcmCtr = !!selectedModules && Object.prototype.hasOwnProperty.call(selectedModules, 'ctr');
-  var hasCcmCtrSimd = !!selectedModules && Object.prototype.hasOwnProperty.call(selectedModules, 'ctrSimd');
-  if (mode === 'ccm' && selectedModules && !hasCcmCtr)
+  if (mode === 'ccm' && supplied && !Object.prototype.hasOwnProperty.call(supplied, 'ctr'))
     throw new Error('CCM requires a scalar CTR kernel');
-  var standaloneCtrSimd = mode === 'ccm' && hasCcmCtrSimd;
   function backend(options, xts, owner) {
     var core = aesWasm.openSelected(options, xts, owner, inverse, counter,
-      inverse && !wrap, xts && encrypt, standaloneCtrSimd, mode === 'ccm');
+      inverse && !wrap, xts && encrypt, mode === 'ccm');
     core.extraModes = wrap || mode === 'ccm';
     return core;
   }

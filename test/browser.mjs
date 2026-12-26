@@ -49,8 +49,8 @@ try {
     let prior;
     for (const length of [16, 32]) {
       const key = crypto.getRandomValues(new Uint8Array(length)), iv = new Uint8Array(12), data = new Uint8Array(65);
-      if (prior) prior.destroy();
       const ctx = cipherlet.createAES(key, { backend: 'wasm', instances }), out = new Uint8Array(81);
+      if (prior) prior.destroy();
       ctx.gcmEncrypt(iv, data, out);
       const imported = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);
       equal(out, new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, imported, data)));
@@ -119,7 +119,7 @@ try {
     const exactCtr = cipherlet.createAESCipher('ctr', exactCtrKey, {
       modules: { kernel: modules.aesCtr, kernelSimd: modules.aesCtrSimd }
     });
-    if (!exactCtr.simd) throw new Error('exact CTR SIMD module was not selected');
+    if (exactCtr.simd !== !!modules.aesCtrSimd) throw new Error('unexpected standalone CTR selection');
     for (const size of [1, 16, 128, 257, 4097]) {
       const input = crypto.getRandomValues(new Uint8Array(size)), counter = crypto.getRandomValues(new Uint8Array(16));
       const imported = await crypto.subtle.importKey('raw', exactCtrKey, 'AES-CTR', false, ['encrypt']);

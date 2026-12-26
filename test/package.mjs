@@ -66,6 +66,11 @@ if (process.env.CRYPTO4K_REQUIRE_MEASUREMENTS === '1') {
   const report = readFileSync(join(installed, 'PERFORMANCE.md'), 'utf8');
   assert.equal(report, readFileSync(join(build, 'measurements/PERFORMANCE.md'), 'utf8'));
   assert(report.includes('`cipherlet@' + metadata.version + '`'));
+  const controls = report.split('\n').filter(line =>
+    /^\| (aes\/cbc \| encrypt|wrap\/kwp? \| (encrypt|decrypt)) \| \d+ \| wasmVsScalar \|/.test(line));
+  assert.equal(controls.length, 15, 'Three sizes each for CBC encryption and both directions of KW and KWP');
+  assert(controls.every(line => line.endsWith('| same scalar kernel (control) |')),
+    'Identical scalar kernels must be labelled as controls');
   const environment = report.split('\n').find(line => /^Node \d+; /.test(line));
   assert(environment && environment.split('; ').length === 3, 'Performance report exposes more than runtime major and platform architecture');
   assert(!/\bNode v?\d+\.\d+\.\d+\b/.test(report), 'Runtime patch version in performance report');
@@ -254,25 +259,28 @@ function checkScoped(api, bytes, vectors) {
     const key = Uint8Array.from(row.key), nonce = Uint8Array.from(row.nonce);
     const input = Uint8Array.from(row.input), aad = Uint8Array.from(row.aad);
     const expected = Uint8Array.from(row.cipher), output = new Uint8Array(expected.length);
-    const cipher = api.createAESCipher('ccm', key, { modules: { aes: bytes.aes, ctr: bytes.aesCtr } });
-    if (cipher.encrypt(nonce, input, output, aad, row.tagLength) !== expected.length ||
-      !output.every((value, index) => value === expected[index])) throw new Error('AES plus CTR CCM ciphertext');
-    cipher.destroy();
-    const decipher = api.createAESDecipher('ccm', key, { modules: { aes: bytes.aes, ctr: bytes.aesCtr } });
-    const plain = new Uint8Array(input.length);
-    if (decipher.decrypt(nonce, expected, plain, aad, row.tagLength) !== input.length ||
-      !plain.every((value, index) => value === input[index])) throw new Error('AES plus CTR CCM plaintext');
-    decipher.destroy();
-    checks += 2;
+    for (const modules of [
+      { aes: bytes.aes, ctr: bytes.aesCtr },
+      { aes: bytes.aes, ctr: bytes.aesCtr, ctrSimd: bytes.aesCtrSimd },
+      { aes: bytes.aes, ctr: bytes.ctr, ctrSimd: bytes.ctrSimd }
+    ]) {
+      const cipher = api.createAESCipher('ccm', key, { modules });
+      if (cipher.simd !== !!modules.ctrSimd || cipher.encrypt(nonce, input, output, aad, row.tagLength) !== expected.length ||
+        !output.every((value, index) => value === expected[index])) throw new Error('AES plus CTR CCM ciphertext');
+      cipher.destroy();
+      const decipher = api.createAESDecipher('ccm', key, { modules });
+      const plain = new Uint8Array(input.length);
+      if (decipher.decrypt(nonce, expected, plain, aad, row.tagLength) !== input.length ||
+        !plain.every((value, index) => value === input[index])) throw new Error('AES plus CTR CCM plaintext');
+      decipher.destroy();
+      checks += 2;
+    }
   }
   for (const row of vectors.aesModes.filter(v => v.mode === 'xts' && v.input.length === 17)) {
     for (const variant of [
-      { direction: 'encrypt', field: 'aesXtsForward', simd: false },
-      { direction: 'decrypt', field: 'aesXtsDecrypt', simd: false },
-      { direction: 'encrypt', field: 'aesXtsForwardSimd', simd: true },
-      { direction: 'decrypt', field: 'aesXtsDecryptSimd', simd: true }
+      { direction: 'encrypt', field: 'aesXtsForward' },
+      { direction: 'decrypt', field: 'aesXtsDecrypt' }
     ]) {
-      if (!bytes[variant.field] || variant.simd && !WebAssembly.validate(bytes[variant.field])) continue;
       const encrypting = variant.direction === 'encrypt';
       const input = Uint8Array.from(encrypting ? row.input : row.cipher);
       const expected = Uint8Array.from(encrypting ? row.cipher : row.input);
@@ -281,7 +289,7 @@ function checkScoped(api, bytes, vectors) {
         modules: { kernel: bytes[variant.field] }, capacity: 65536
       });
       const output = new Uint8Array(input.length);
-      if (context.simd !== variant.simd || context[variant.direction](
+      if (context.simd || context[variant.direction](
         Uint8Array.from(row.nonce), input, output) !== expected.length ||
         !output.every((value, index) => value === expected[index]))
         throw new Error('Standalone XTS ' + variant.field);
@@ -315,6 +323,16 @@ function checkScoped(api, bytes, vectors) {
     if (singleDecipher.decrypt(iv, singleOutput, singlePlain) !== input.length ||
       !input.every((v, i) => v === singlePlain[i])) throw new Error('Single-kernel AES plaintext');
     singleDecipher.destroy();
+    if (mode === 'cbc') {
+      const accelerated = api.createAESDecipher('cbc', key, {
+        modules: { kernel: bytes.aesInverse, kernelSimd: bytes.inverseSimd }
+      });
+      singlePlain.fill(73);
+      if (!accelerated.simd || accelerated.decrypt(iv, singleOutput, singlePlain) !== input.length ||
+        !input.every((v, i) => v === singlePlain[i])) throw new Error('SIMD CBC plaintext');
+      accelerated.destroy();
+      checks++;
+    }
     if (mode === 'ctr') {
       const exactCtrModules = { kernel: bytes.aesCtr, kernelSimd: bytes.aesCtrSimd };
       const simdCipher = api.createAESCipher(mode, key, { modules: exactCtrModules });

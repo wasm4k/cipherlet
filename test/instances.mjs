@@ -44,6 +44,7 @@ for (const accelerated of simdBuild ? [false, true] : [false]) {
     const mem = memory(pages), bytes = new Uint8Array(mem.buffer);
     const instances = kernels(mem, required.concat(accelerated ? optional : []));
     assert.equal(instances[primary].exports.memory, mem);
+    let previous;
     for (let pass = 0; pass < 3; pass++) {
       const options = { backend: 'wasm', instances: pass === 1 ? { ...instances, memory: mem } : instances };
       const key = new Uint8Array(family === 'aes' ? 16 + 8 * pass : family === 'xts' && pass % 2 ? 64 : 32);
@@ -53,6 +54,12 @@ for (const accelerated of simdBuild ? [false, true] : [false]) {
         family === 'chacha' ? (extended ? 'createXChaCha20' : 'createChaCha20') : (extended ? 'createXSalsa20' : 'createSalsa20');
       bytes.fill(0xa9);
       const ctx = lib[name](key, options);
+      // A late cleanup from the previous owner must leave this key intact.
+      if (previous) {
+        const initialized = bytes.slice();
+        previous.destroy();
+        assert(bytes.every((byte, i) => byte === initialized[i]), name + ' protects a reused workspace');
+      }
       assert.equal(ctx.simd, family === 'salsa' ? accelerated && salsaSimdBuild : optional.some(n => n in instances));
       const iv = new Uint8Array(extended && (family === 'chacha' || family === 'salsa') ? 24 :
         family === 'xts' ? 16 : family === 'salsa' ? 8 : 12).fill(pass + 3);
@@ -89,6 +96,7 @@ for (const accelerated of simdBuild ? [false, true] : [false]) {
       }
       ctx.destroy(); assert(bytes.every(v => v === 0));
       assert.throws(() => sealed(packet), /destroyed/);
+      previous = ctx;
     }
   }
 }

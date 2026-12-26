@@ -2,6 +2,7 @@
 
 var wasm = require('./wasm-instances.js');
 var seedSbox = require('./aes-sbox.js');
+var aesWasm = require('./aes-wasm.js').aesWasm;
 
 var IV = 9184, EK = 8704, TE = 512;
 var BK = 9792;
@@ -39,8 +40,7 @@ function expandForwardKey(bytes, words, nk) {
   }
 }
 
-// CBC and XTS use the forward planes for batches and the inverse schedule
-// for scalar blocks. Prepare both representations once per key.
+// The standalone XTS decryption kernel needs inverse tables and round keys.
 function seedInverse(bytes, words, nr) {
   var i, x, p, q, d, v, r, j;
   var td = 4608 / 4, dk = 8944 / 4;
@@ -129,7 +129,10 @@ function backendFor(mode, encrypt) {
   function backend(options, xts, owner) {
     var pages = mode === 'gcm' ? 2 : 1;
     var kernels = wasm.kernels(options, pages, owner);
-    var kernel = kernels.get('kernelSimd', true) || kernels.get('kernel');
+    var accelerator = kernels.get('kernelSimd', true);
+    // CBC needs the scalar schedule and block loop for short inputs and tails.
+    var inverseSimd = mode === 'cbc' && !encrypt ? accelerator : null;
+    var kernel = accelerator && !inverseSimd ? accelerator : kernels.get('kernel');
     var bytes = new Uint8Array(kernels.buffer), words = new Uint32Array(kernels.buffer);
 
     if (owner) owner.clear(bytes);
@@ -145,22 +148,6 @@ function backendFor(mode, encrypt) {
           expandForwardKey(bytes, words, nk);
           if (kernel.b) seedVectorKey(words, nk + 6);
         }
-      };
-    }
-
-    if (mode === 'cbc' && kernel.c) {
-      if (encrypt) throw new Error('AES-CBC SIMD encryption kernel unavailable');
-      return {
-        bytes: bytes,
-        words: words,
-        backend: 'wasm',
-        simd: true,
-        k: function (nk) {
-          expandForwardKey(bytes, words, nk);
-          seedVectorKey(words, nk + 6);
-          seedInverse(bytes, words, nk + 6);
-        },
-        d: kernel.c
       };
     }
 
@@ -186,14 +173,12 @@ function backendFor(mode, encrypt) {
       }
     }
     var key = kernel.k;
-    var simdKey = kernel.v;
     if (simdCtr || simdGcm) {
       key = function (nk) {
         expandForwardKey(bytes, words, nk);
         if (kernel.v) kernel.v(nk + 6);
         else seedVectorKey(words, nk + 6);
       };
-      simdKey = null;
     } else if (kind === 'ctr' && !key) {
       key = function (nk) { expandForwardKey(bytes, words, nk); };
     }
@@ -202,7 +187,7 @@ function backendFor(mode, encrypt) {
       bytes: bytes,
       words: words,
       backend: 'wasm',
-      simd: !!(simdCtr || simdGcm),
+      simd: !!(simdCtr || simdGcm || inverseSimd),
       ctr: directCtr,
       inverseTables: kind === 'inverse',
       extraModes: mode === 'kw' || mode === 'kwp' || mode === 'cbc' && !encrypt,
@@ -214,9 +199,9 @@ function backendFor(mode, encrypt) {
       gcmD: kernel.d,
       a: kernel.a,
       w: kernel.w,
-      d: kernel.d,
+      d: inverseSimd ? aesWasm.cbcDecrypt(kernel.d, inverseSimd.r) : kernel.d,
       v: kernel.v,
-      simdKey: simdKey,
+      simdKey: inverseSimd && inverseSimd.k,
       inverseKey: kernel.i
     };
   }
@@ -270,6 +255,6 @@ function xtsBackendFor(encrypt) {
   return backend;
 }
 
-/** @internal Open one AES mode kernel with an optional SIMD replacement. */
+/** @internal Open one AES mode kernel with an optional SIMD accelerator. */
 exports.backendFor = backendFor;
 exports.xtsBackendFor = xtsBackendFor;

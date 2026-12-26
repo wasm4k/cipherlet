@@ -10,7 +10,13 @@ module.exports = function (factory, backend, key, options, gcm, method, directio
     session[direction] = context[method];
     return session;
   }
-  var context = factory(key, { backend: backend, modules: options.modules, instances: options.instances,
-    capacity: options.capacity, gcm: gcm });
+  var instances = options.instances;
+  var context = factory(key, {
+    backend: backend,
+    modules: instances === undefined ? options.modules : undefined,
+    instances: instances,
+    capacity: options.capacity,
+    gcm: gcm
+  });
   return select(context);
 };

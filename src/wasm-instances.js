@@ -29,7 +29,7 @@ exports.withInstances = function (initialize, key, options, capacity, variant) {
 
 /** @internal Resolve scalar and optional SIMD kernels for one context. */
 exports.kernels = function (options, pages, owner) {
-  var modules = options.modules;
+  var modules = owner ? undefined : options.modules;
   if (typeof WebAssembly !== 'object' || (!owner && !modules)) throw new Error('Wasm modules required');
   var memory = owner ? owner.memory : new WebAssembly.Memory({ initial: pages, maximum: pages });
   function get(name, optional) {

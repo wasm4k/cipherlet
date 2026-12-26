@@ -128,6 +128,7 @@ function initializeChaCha(key, options, capacity, nonceFactory, core) {
     },
     /** Zero all context memory and disable subsequent calls. Safe to repeat. @returns {void} */
     destroy: function () {
+      if (dead) return;
       if (typeof b.fill === 'function') {
         b.fill(0);
       } else {

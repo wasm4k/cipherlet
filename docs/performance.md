@@ -1,10 +1,59 @@
 # Performance
 
-<!-- performance-inputs: b68765617a54fd0467e07a43c7a2ed7b44bcaf88e45537c5b14500e532d4bd33 -->
+<!-- performance-inputs: 790bd1c5e792073ada8681e95343f32b20bf4dd7d968439021b8e0846e9695dd -->
 
-**December 20, 2026 · Node 22 · Chromium 159 · x86-64 CPU**
+## 0.2.0 release checks (2026-12-26)
 
-## Results at a glance
+These Node 22 comparisons cover the corrected directional AES sessions and
+the authenticated streams after the JavaScript Poly1305 and benchmark changes.
+The ratios divide cipherlet throughput by reference throughput. Each cell
+gives two independent medians with bootstrap 95% intervals in brackets. The
+second process reversed the starting order. A cell is inconclusive if either
+run or a matching control failed the spread checks.
+
+All cases used 256-bit keys, 64 KiB capacity and 15 alternating adjacent pairs.
+Cipherlet retained the key and reused the output. Noble-ciphers 2.4.0 and
+awasm-noble 0.1.4 used one-shot calls with reusable output. Node/OpenSSL 3.x
+set up each call and allocated its output. Sizes refer to plaintext bytes.
+
+### Directional AES sessions
+
+CBC decryption used `aes-inverse` with `inverse-simd` against scalar awasm.
+CCM used `aes`, `ctr` and `ctr-simd` with a 12-byte nonce, 32-byte AAD and
+16-byte tag. Each process used 1250 ms warmup and 180 ms samples. After noisy
+4 KiB runs, two isolated repeats qualified for CCM. The 4 KiB CBC control
+remained noisy.
+
+| Wasm operation | Reference | 4 KiB | 64 KiB |
+| --- | --- | --- | --- |
+| AES-CBC decrypt | awasm | inconclusive | 2.15 [2.07–2.24], 2.18 [2.16–2.19] |
+| AES-CCM encrypt | OpenSSL | 0.44 [0.43–0.45], 0.44 [0.43–0.44] | 0.27 [0.26–0.30], 0.29 [0.29–0.30] |
+| AES-CCM decrypt | OpenSSL | 0.41 [0.40–0.42], 0.41 [0.38–0.42] | 0.24 [0.23–0.24], 0.25 [0.25–0.26] |
+
+### Authenticated streams
+
+Each row includes Poly1305. The runs used 800 ms warmup and 85 ms samples.
+Both Wasm implementations selected SIMD. The earlier awasm stream results
+below used a different output allocation policy.
+
+| Operation | Backend / reference | 4 KiB | 64 KiB |
+| --- | --- | --- | --- |
+| ChaCha20 encrypt | JS / noble | 2.76 [2.67–2.77], 2.71 [2.51–2.77] | 2.65 [2.54–2.75], 2.66 [2.59–2.74] |
+| ChaCha20 decrypt | JS / noble | 2.78 [2.71–2.80], 2.80 [2.78–2.83] | 2.62 [2.54–2.69], 2.59 [2.56–2.69] |
+| ChaCha20 encrypt | Wasm / awasm | 1.64 [1.62–1.64], 1.71 [1.70–1.74] | 1.38 [1.37–1.39], 1.38 [1.37–1.38] |
+| ChaCha20 decrypt | Wasm / awasm | 1.62 [1.60–1.71], 1.76 [1.73–1.79] | inconclusive |
+| XChaCha20 encrypt | JS / noble | inconclusive | inconclusive |
+| XChaCha20 decrypt | JS / noble | inconclusive | inconclusive |
+| XChaCha20 encrypt | Wasm / awasm | inconclusive | inconclusive |
+| XChaCha20 decrypt | Wasm / awasm | inconclusive | 1.35 [1.32–1.37], 1.36 [1.35–1.40] |
+| XSalsa20 encrypt | JS / noble | 2.63 [2.56–2.66], 2.59 [2.52–2.68] | 2.70 [2.64–2.80], 2.55 [2.51–2.70] |
+| XSalsa20 decrypt | JS / noble | 2.83 [2.72–2.86], 2.76 [2.66–2.90] | inconclusive |
+| XSalsa20 encrypt | Wasm / awasm | 1.69 [1.64–1.77], 1.67 [1.64–1.71] | 1.27 [1.25–1.32], 1.26 [1.22–1.33] |
+| XSalsa20 decrypt | Wasm / awasm | 1.72 [1.63–1.75], 1.61 [1.56–1.63] | inconclusive |
+
+## December 20, 2026 snapshot
+
+**Node 22 · Chromium 159 · x86-64 CPU**
 
 - At 4 KiB in Chromium, SIMD AES is 2.7× the awasm-noble AES-CTR target and 6.3× its SIMD AES-GCM target. At 64 KiB, SIMD AES-GCM is about 2.9× awasm-noble in both engines.
 - JavaScript AES medians exceed noble-ciphers in both engines. Some Node cells have wide spread and are marked †.
@@ -15,7 +64,7 @@ References are noble-ciphers 2.4.0, awasm-noble 0.1.4, Node/OpenSSL 3.x, Chromiu
 
 The tables show cipherlet throughput divided by the named reference. A value above 1.00 means cipherlet is faster. Each paired cell is encrypt/decrypt. **†** marks a run that failed the paired-sample spread gate. **n/m** means not measured. **—** means the reference has no matching API. The AES and stream rows use AES-256 where applicable, a 64 KiB capacity, 400 ms warmup, and eleven adjacent 60 ms paired samples on 4 KiB and 64 KiB messages. The key-wrap rows cover 4 KiB only and use 4 KiB capacity. Native rows use the call policies noted below. The libsodium rows use eleven 80 ms pairs after 400 ms warmup.
 
-The Noble-ciphers 2.4.0 table below is the December 20 snapshot. Its authenticated stream rows predate the December 24 JavaScript Poly1305 change. Current measurements for those APIs against Noble-ciphers 2.5.0 are listed under the Poly1305 follow-up.
+The authenticated stream rows in this snapshot predate the December 24 JavaScript Poly1305 change. The Poly1305 follow-up covers noble-ciphers 2.5.0 in Chromium.
 
 Each timed call processes one complete message. Cipherlet prepares a context and key before timing and reuses caller output. Noble and awasm use their public adapters, including their setup and allocation behavior. Cipherlet exposes no chunked update/final operation, so these tables compare full-message APIs. AWASM target labels come from inspected binaries. SIMD rows use SIMD-enabled cipherlet builds and the selected runtime backend.
 
@@ -206,4 +255,4 @@ Long-run profiles attributed roughly 73% of Wasm GCM samples to SIMD CTR and 19%
 An attempted fused CCM payload module fit at 3,188 bytes and passed CCM correctness and audit checks. Complete public calls ran at 0.65–0.79x the current implementation. A smaller Salsa round-loop module measured 0.96x for Salsa and 0.96–0.99x for XSalsa/secretbox before host-noisy rows were discounted. A JavaScript AES-CTR change that skipped redundant input loads stayed within about 1% of current code in Node and Chromium. These candidates were rejected.
 
 Wasm module set SHA-256: `ef4eb5c300b87144f8611591eba62c43a342042efdc2381ca8b29c10afa085ab`.
-Runtime source SHA-256: `32b4df995de46bc57c5a9a2d7a0ec8e642d59c37608370d48d1333dc8db2dd0a`.
+Runtime source SHA-256: `a2b229c101bf59fb3314a9084b662688201be973b6b3cbe166efb7b72f7cc1d3`.

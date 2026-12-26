@@ -139,6 +139,7 @@ function initializeXTS(key, options, capacity, xts, core) {
     decrypt: function (tweak, input, output) { return run(tweak, input, output, true); },
     /** Erase both keys and all fixed storage; permanently disable calls. Safe to repeat. @returns {void} */
     destroy: function () {
+      if (dead) return;
       if (typeof b.fill === 'function') {
         b.fill(0);
       } else {
@@ -173,6 +174,7 @@ function initializeXTSKernel(key, capacity, core) {
   }
 
   function destroy() {
+    if (dead) return;
     if (typeof b.fill === 'function') b.fill(0);
     else for (var i = 0; i < b.length; i++) b[i] = 0;
     dead = true;

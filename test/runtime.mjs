@@ -41,8 +41,6 @@ function tracked(Constructor) {
       if (target === WebAssembly.Module && !simdAllowed &&
           (args[0] === modules.ctrSimd || args[0] === modules.inverseSimd || args[0] === modules.forwardSimd ||
            args[0] === aesModeModules.aesCtrSimd || args[0] === aesModeModules.aesGcmSimd ||
-           args[0] === aesModeModules.aesCbcDecryptSimd ||
-           args[0] === aesModeModules.aesXtsForwardSimd || args[0] === aesModeModules.aesXtsDecryptSimd ||
            args[0] === chachaModules.chachaSimd || args[0] === salsaModules.salsaSimd))
         throw new Error('compiled unsupported SIMD');
       const result = new target(...args);

@@ -137,10 +137,9 @@ for (const supplied of ['modules', 'instances']) {
     }
   }
 }
-for (const supplied of ['modules', 'instances']) for (const direction of ['encrypt', 'decrypt'])
+if (aesSingle.aesGcmSimd) for (const supplied of ['modules', 'instances']) for (const direction of ['encrypt', 'decrypt'])
   for (const row of fixtures.filter(row => row.mode === 'gcm')) {
     const encrypting = direction === 'encrypt', binary = aesSingle.aesGcmSimd;
-    assert(binary, 'missing exact AES-GCM SIMD candidate');
     const key = Uint8Array.from(row.key), iv = Uint8Array.from(row.nonce);
     const aad = Uint8Array.from(row.aad), input = Uint8Array.from(encrypting ? row.input : row.cipher);
     const expected = Uint8Array.from(encrypting ? row.cipher : row.input);
@@ -188,8 +187,8 @@ for (const keyLength of [16, 24, 32]) {
   }
   ctx.destroy();
 }
-if (aesSingle.aesCbcDecryptSimd) for (const supplied of ['modules', 'instances']) {
-  const binary = aesSingle.aesCbcDecryptSimd;
+if (aes.inverseSimd) for (const supplied of ['modules', 'instances']) {
+  const binary = aes.inverseSimd;
   for (const keyLength of [16, 24, 32]) {
     const key = Uint8Array.from({ length: keyLength }, (_, index) => index * 29 + 11);
     const iv = Uint8Array.from({ length: 16 }, (_, index) => index * 13 + 7);
@@ -287,9 +286,15 @@ for (const candidate of [
       assert.deepEqual(overlap.subarray(1), expected, 'exact XTS overlapping output');
     }
 
-    ctx.destroy(); ctx.destroy();
+    ctx.destroy();
     assert.throws(() => ctx[candidate.direction](tweak, input, output), /destroyed/);
-    if (binaryTarget.memory) assert(new Uint8Array(binaryTarget.memory.buffer).every(byte => byte === 0));
+    if (binaryTarget.memory) {
+      const workspace = new Uint8Array(binaryTarget.memory.buffer);
+      assert(workspace.every(byte => byte === 0));
+      workspace[0] = 73;
+      ctx.destroy();
+      assert.equal(workspace[0], 73, 'destroyed XTS session no longer owns the workspace');
+    }
     singleChecks++;
   }
 }
@@ -306,17 +311,19 @@ assert.throws(() => createAESCipher('xts', invalidCapacityXtsKey, {
 const ccmPairs = fixtures.filter(row => row.mode === 'ccm' && (
   row.input.length === 17 && row.nonce.length === 12 && row.tagLength === 128 ||
   row.input.length === 17 && (row.nonce.length === 7 || row.nonce.length === 13) && row.tagLength === 128 ||
-  row.input.length === 53249 && row.nonce.length === 12 && row.tagLength === 128 ||
+  [4097, 53249, 106513].includes(row.input.length) && row.nonce.length === 12 && row.tagLength === 128 ||
   row.input.length === 33 && row.aad.length === 65280 && row.nonce.length === 12 && row.tagLength === 128 ||
   row.input.length === 0 && row.nonce.length === 7 && row.tagLength === 32));
-for (const ctrName of ['ctr', 'ctrSimd']) for (const supplied of ['modules', 'instances'])
+// The split CTR accelerator needs scalar edges. The standalone one handles its own edges.
+const ccmSets = [{ aes: aes.aes, ctr: aes.ctr }, { aes: aes.aes, ctr: aesSingle.aesCtr }];
+if (aes.ctrSimd) ccmSets.push({ aes: aes.aes, ctr: aes.ctr, ctrSimd: aes.ctrSimd });
+if (aesSingle.aesCtrSimd) ccmSets.push({ aes: aes.aes, ctr: aesSingle.aesCtr, ctrSimd: aesSingle.aesCtrSimd });
+for (const modules of ccmSets) for (const supplied of ['modules', 'instances'])
   for (const direction of ['encrypt', 'decrypt']) for (const row of ccmPairs) {
     const key = Uint8Array.from(row.key), nonce = Uint8Array.from(row.nonce);
     const aad = Uint8Array.from(row.aad || []), encrypting = direction === 'encrypt';
     const input = Uint8Array.from(encrypting ? row.input : row.cipher);
     const expected = Uint8Array.from(encrypting ? row.cipher : row.input);
-    const modules = { aes: aes.aes, ctr: aesSingle.aesCtr };
-    if (ctrName === 'ctrSimd') modules.ctrSimd = aesSingle.aesCtrSimd;
     const rawTarget = supplied === 'modules' ? modules : exact(modules, 1);
     const allowed = new Set(supplied === 'modules' ? ['aes', 'ctr', 'ctrSimd'] : ['memory', 'aes', 'ctr', 'ctrSimd']);
     const target = new Proxy(rawTarget, { get(object, name) {
@@ -325,7 +332,7 @@ for (const ctrName of ['ctr', 'ctrSimd']) for (const supplied of ['modules', 'in
     } });
     const open = encrypting ? createAESCipher : createAESDecipher;
     const ctx = open('ccm', key, { [supplied]: target, capacity: Math.max(65536, input.length) });
-    assert.equal(ctx.simd, ctrName.endsWith('Simd'), 'exact CCM CTR selection');
+    assert.equal(ctx.simd, !!modules.ctrSimd, 'CCM CTR selection');
     const output = new Uint8Array(Math.max(input.length, expected.length) + 8).fill(73);
     const written = ctx[direction](nonce, input, output, aad, row.tagLength);
     assert.equal(written, expected.length, 'CCM pair length');
@@ -385,7 +392,7 @@ for (const keyLength of [16, 24, 32]) {
   assert.throws(() => ctx.encrypt(iv, new Uint8Array(33), new Uint8Array(33), 1), /counter/);
   ctx.destroy(); counterChecks += 2;
 }
-for (const supplied of ['modules', 'instances']) for (const keyLength of [16, 24, 32]) {
+if (aesSingle.aesCtrSimd) for (const supplied of ['modules', 'instances']) for (const keyLength of [16, 24, 32]) {
   const key = new Uint8Array(keyLength).fill(37);
   const pair = { kernel: aesSingle.aesCtr, kernelSimd: aesSingle.aesCtrSimd };
   const target = supplied === 'modules' ? pair : exact(pair, 1);
@@ -418,6 +425,15 @@ for (const supplied of ['modules', 'instances']) for (const keyLength of [16, 24
   if (target.memory) assert(new Uint8Array(target.memory.buffer).every(byte => byte === 0));
 }
 const singleTestKey = new Uint8Array(32);
+// The caller-owned set determines the dispatch even when a different module map is present.
+const splitInstances = exact(pick(counter, aes), 1);
+const splitSession = createAESCipher('ctr', singleTestKey, {
+  instances: splitInstances, modules: { kernel: aesSingle.aesCtr }
+});
+const counterIv = new Uint8Array(16), shortInput = new Uint8Array(33), shortOutput = new Uint8Array(33);
+splitSession.encrypt(counterIv, shortInput, shortOutput);
+assert.deepEqual(shortOutput, nativeCTR(singleTestKey, counterIv, shortInput, 128));
+splitSession.destroy();
 const invalidKernel = new Uint8Array([0, 17]);
 assert.throws(() => createAESCipher('ctr', singleTestKey, { modules: { kernel: invalidKernel } }));
 assert.throws(() => createAESCipher('ccm', singleTestKey, { modules: { kernel: aesSingle.aesCtr } }), /unavailable/);
