@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import lib from './library.js';
 import { loadChaChaModules } from '../tools/modules.mjs';
 import { chachaVectors, checkChaCha } from './chacha-vectors.mjs';
+import { checkChaChaSubtle } from './chacha-subtle.mjs';
 
 const modules = loadChaChaModules(process.env.CRYPTO4K_BUILD_DIR), scalarModules = { chacha: modules.chacha }, vectors = chachaVectors();
 const hasSimd = !!modules.chachaSimd && typeof WebAssembly.validate === 'function' && WebAssembly.validate(modules.chachaSimd);
@@ -160,12 +161,8 @@ for (const backend of ['js', 'wasm']) {
     finishChecks++;
   }
 }
-// Some engines expose this newer WebCrypto algorithm; do not invent an oracle
-// where the engine lacks it. Node crypto and the RFC vectors always run above.
-let subtleChecks = 0;
-try {
-  const v = vectors[10], key = await webcrypto.subtle.importKey('raw', new Uint8Array(v.key), 'ChaCha20-Poly1305', false, ['encrypt']);
-  const result = await webcrypto.subtle.encrypt({ name: 'ChaCha20-Poly1305', iv: new Uint8Array(v.nonce), additionalData: new Uint8Array(v.aad) }, key, new Uint8Array(v.input));
-  assert.deepEqual(new Uint8Array(result), new Uint8Array(v.sealed)); subtleChecks++;
-} catch (error) { if (error.name !== 'NotSupportedError') throw error; }
+const subtleChecks = await checkChaChaSubtle(webcrypto.subtle, vectors);
+const SubtleCrypto = webcrypto.subtle.constructor;
+if (SubtleCrypto.supports?.('importKey', 'ChaCha20-Poly1305'))
+  assert.equal(subtleChecks, 2 * vectors.filter(row => row.sealed).length, 'Exercise advertised ChaCha20-Poly1305 support');
 console.log(`ChaCha20/Poly1305: ${checks} API checks; XChaCha20/Poly1305: ${extendedChecks}; backends: ${variants.join(', ')}; polynomial checks, ${boundaryChecks} boundary states and ${finishChecks} final carries; ${subtleChecks} supported SubtleCrypto comparisons`);

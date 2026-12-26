@@ -21,7 +21,7 @@ const modules = { ...loadModules(directory), ...loadChaChaModules(directory), ..
 const scalar = Object.fromEntries(Object.entries(modules).filter(([name]) => !name.endsWith('Simd')));
 const algorithms = ['ctr', 'cbc', 'gcm', 'ccm', 'kw', 'kwp', 'xts', 'chacha', 'xchacha', 'salsa', 'xsalsa'];
 const boundaries = [0, 1, 15, 16, 17, 63, 64, 65, 255, 256, 257, 4095, 4096, 4097,
-  53247, 53248, 53249, 65215, 65216, 65217, 65279, 65280, 65281, 65537, 106513, 130561];
+  53247, 53248, 53249, 65023, 65024, 65025, 65279, 65280, 65281, 65537, 106513, 130561];
 let state;
 function random() {
   state ^= state << 13; state ^= state >>> 17; state ^= state << 5;

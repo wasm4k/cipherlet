@@ -71,6 +71,12 @@ if (process.env.CRYPTO4K_REQUIRE_MEASUREMENTS === '1') {
   assert.equal(controls.length, 15, 'Three sizes each for CBC encryption and both directions of KW and KWP');
   assert(controls.every(line => line.endsWith('| same scalar kernel (control) |')),
     'Identical scalar kernels must be labelled as controls');
+  for (const row of report.split('\n')) {
+    if (!/candidate (faster|slower) in this run/.test(row)) continue;
+    const [interval, result] = row.split(' | ').slice(-2);
+    const [lower, upper] = interval.split('–').map(Number);
+    assert(result.includes('faster') ? lower > 1 : upper < 1, 'Printed interval must support the result in ' + row);
+  }
   const environment = report.split('\n').find(line => /^Node \d+; /.test(line));
   assert(environment && environment.split('; ').length === 3, 'Performance report exposes more than runtime major and platform architecture');
   assert(!/\bNode v?\d+\.\d+\.\d+\b/.test(report), 'Runtime patch version in performance report');
@@ -222,10 +228,15 @@ assert.deepEqual(Buffer.from(crossOutput.subarray(0, crossLength)), crossExpecte
 crossContext.destroy();
 
 // Reuse independent cipher vectors and the caller-owned instance checks.
-const choose = rows => rows.filter(row => [0, 1, 15, 16, 17, 255, 256, 257, 65537].includes(row.input.length));
+function choose(rows, windowSize) {
+  const sizes = [0, 1, 15, 16, 17, 255, 256, 257, windowSize + 1, 65537];
+  const selected = rows.filter(row => sizes.includes(row.input.length));
+  assert(selected.some(row => row.input.length === windowSize + 1), 'Missing vector across the ' + windowSize + '-byte window');
+  return selected;
+}
 const vectors = {
-  chacha: choose(chachaVectors()), xchacha: choose(chachaVectors(true)),
-  salsa: choose(salsaVectors()), aesModes: choose(aesModeVectors()), aes: []
+  chacha: choose(chachaVectors(), 65280), xchacha: choose(chachaVectors(true), 65280),
+  salsa: choose(salsaVectors(), 65024), aesModes: choose(aesModeVectors(), 53248), aes: []
 };
 for (const keyLength of [16, 24, 32]) for (const mode of ['ctr', 'cbc', 'gcm']) {
   const key = new Uint8Array(keyLength), iv = new Uint8Array(mode === 'gcm' ? 12 : 16);
@@ -381,7 +392,7 @@ function checkScoped(api, bytes, vectors) {
       ctx.destroy(); checks++;
     }
   }
-  for (const row of vectors.xchacha.filter(v => v.xor && [1, 255, 257, 65537].includes(v.input.length))) {
+  for (const row of vectors.xchacha.filter(v => v.xor)) {
     for (const field of ['chacha', 'chachaSimd']) {
       if (!bytes[field] || !WebAssembly.validate(bytes[field])) continue;
       const input = Uint8Array.from(row.input), output = new Uint8Array(input.length);

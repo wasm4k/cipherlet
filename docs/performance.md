@@ -1,6 +1,6 @@
 # Performance
 
-<!-- performance-inputs: 790bd1c5e792073ada8681e95343f32b20bf4dd7d968439021b8e0846e9695dd -->
+<!-- performance-inputs: 8db99e3dba1db8111f4aba0bc0757bb41d55e4b6f52a79136179673be4012c48 -->
 
 ## 0.2.0 release checks (2026-12-26)
 
@@ -50,6 +50,20 @@ below used a different output allocation policy.
 | XSalsa20 decrypt | JS / noble | 2.83 [2.72–2.86], 2.76 [2.66–2.90] | inconclusive |
 | XSalsa20 encrypt | Wasm / awasm | 1.69 [1.64–1.77], 1.67 [1.64–1.71] | 1.27 [1.25–1.32], 1.26 [1.22–1.33] |
 | XSalsa20 decrypt | Wasm / awasm | 1.72 [1.63–1.75], 1.61 [1.56–1.63] | inconclusive |
+
+### Node 24 XSalsa20 follow-up
+
+Two isolated runs compared SIMD Wasm with awasm-noble 0.1.4 at 64 KiB using
+the same key and output policy, 1050 ms warmup and 15 adjacent 105 ms pairs.
+The second run reversed the starting order. Both secretbox decryption
+intervals include 1.00, so that comparison remains inconclusive.
+
+| Operation | First median [95% interval] | Second median [95% interval] |
+| --- | --- | --- |
+| XSalsa20 raw encrypt | 1.050 [1.035–1.082] | 1.057 [1.043–1.066] |
+| XSalsa20 raw decrypt | 1.045 [1.028–1.053] | 1.057 [1.031–1.068] |
+| XSalsa20-Poly1305 encrypt | 1.033 [1.021–1.049] | 1.031 [1.022–1.041] |
+| XSalsa20-Poly1305 decrypt | 0.998 [0.984–1.007] | 1.012 [0.994–1.026] |
 
 ## December 20, 2026 snapshot
 

@@ -105,7 +105,7 @@ const lines = ['# CI performance measurements', '',
   Object.values(summary.environment).filter(Boolean).map(cell).join('; ') + '.', '',
   'Serial public operations with 100 ms warmup per implementation, nine adjacent paired samples and alternating order. Each sample lasts at least ' + summary.sampleMilliseconds + ' ms. These short CI windows can include JIT tiering and are diagnostic, not an optimization gate. Keys are 256 bits; XTS uses a pair of 256-bit keys. Capacity is 65536 bytes. Fixed synthetic inputs and nonces are for measurement only.', '',
   'cipherlet retains prepared keys and reuses caller outputs. Noble and awasm use their one-shot APIs with reused outputs for CTR, CBC and stream ciphers, including authenticated streams. Their GCM, KW and KWP calls allocate outputs. Native OpenSSL comparisons include per-call setup and output allocation. Loading, compilation and key setup are excluded from cipherlet timings.', '',
-  'These measurements describe one run, not a portable speed guarantee. Ratios compare paired samples; the interval is a bootstrap 95% interval. A comparison is inconclusive if the ratio IQR exceeds 10%, either timing IQR exceeds 15%, or its interval crosses 1. Noise never fails publication; correctness failures do.', '',
+  'Ratios compare paired samples from this run. A comparison is inconclusive if the ratio IQR exceeds 10%, either timing IQR exceeds 15%, or the displayed bootstrap 95% interval includes 1.00. Timing noise does not block publication.', '',
   'JS is the handwritten backend. Scalar uses scalar Wasm. Wasm enables available SIMD with scalar tails. When an operation has no accelerator, wasmVsScalar measures the same scalar kernel twice as a control. ns/op is the median time per complete call. In a comparison named A Vs B, A is the candidate, B the baseline, and a ratio above 1 favors A.', '',
   '| Algorithm / mode | Direction | Bytes | JS ns/op | Scalar ns/op | Wasm ns/op |',
   '| --- | --- | ---: | ---: | ---: | ---: |'];
@@ -114,12 +114,15 @@ for (const row of cases) lines.push('| ' + [row.algorithm + '/' + row.mode, row.
 lines.push('', '| Algorithm / mode | Direction | Bytes | Comparison | Speed ratio | 95% interval | Result |',
   '| --- | --- | ---: | --- | ---: | --- | --- |');
 for (const row of cases) for (const [name, comparison] of Object.entries(row.comparisons)) {
+  // Keep full precision in summary.json. Only claim a direction when the
+  // interval in the packaged report clearly excludes parity.
+  const lower = comparison.lower95.toFixed(2), upper = comparison.upper95.toFixed(2);
   let result = 'inconclusive';
   if (name === 'wasmVsScalar' && !row.cipherletSimd) result = 'same scalar kernel (control)';
-  else if (comparison.stable && comparison.lower95 > 1) result = 'candidate faster in this run';
-  else if (comparison.stable && comparison.upper95 < 1) result = 'candidate slower in this run';
+  else if (comparison.stable && Number(lower) > 1) result = 'candidate faster in this run';
+  else if (comparison.stable && Number(upper) < 1) result = 'candidate slower in this run';
   lines.push('| ' + [row.algorithm + '/' + row.mode, row.direction, row.bytes, name,
-    comparison.median.toFixed(2) + 'x', comparison.lower95.toFixed(2) + '–' + comparison.upper95.toFixed(2), result].join(' | ') + ' |');
+    comparison.median.toFixed(2) + 'x', lower + '–' + upper, result].join(' | ') + ' |');
 }
 lines.push('', 'Reference packages: ' + Object.values(references).map(value => '`' + value.package + '@' + value.version + '`').join(', ') + '.',
   'Native comparisons use OpenSSL ' + process.versions.openssl.split('.')[0] + '.x through Node crypto.', '',

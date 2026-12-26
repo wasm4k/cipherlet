@@ -482,7 +482,8 @@ if (chacha.chachaSimd) {
   assert.equal(fallbackReads, 0, 'supported raw ChaCha SIMD does not initialize scalar Wasm');
   single.destroy();
 }
-const xVectors = chachaVectors(true).filter(row => [0, 1, 63, 64, 255, 256, 257, 4096, 65537].includes(row.input.length));
+const xVectors = chachaVectors(true).filter(row => [0, 1, 63, 64, 255, 256, 257, 4096, 65281].includes(row.input.length));
+assert(xVectors.some(row => row.input.length > 65280), 'Raw XChaCha20 must cross a stream window');
 for (const field of Object.keys(chacha)) for (const supplied of ['modules', 'instances']) {
   const binaries = field === 'chacha' ? { chacha: chacha.chacha } : chacha;
   const target = supplied === 'modules' ? binaries : exact(binaries, 1);

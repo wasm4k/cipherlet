@@ -8,6 +8,7 @@ import { resolve, join } from 'node:path';
 import { createCipheriv } from 'node:crypto';
 import { loadModules, loadAESModeModules, loadChaChaModules, loadSalsaModules } from '../tools/modules.mjs';
 import { chachaVectors, checkChaCha } from './chacha-vectors.mjs';
+import { checkChaChaSubtle } from './chacha-subtle.mjs';
 import { salsaVectors, checkSalsa } from './salsa-vectors.mjs';
 import { aesModeVectors, checkAESModes } from './aes-modes-vectors.mjs';
 
@@ -33,6 +34,7 @@ try {
   const page = await browser.newPage();
   await page.goto('http://127.0.0.1:' + server.address().port);
   await page.addScriptTag({ content: 'window.checkChaCha = ' + checkChaCha.toString() + ';' });
+  await page.addScriptTag({ content: 'window.checkChaChaSubtle = ' + checkChaChaSubtle.toString() + ';' });
   await page.addScriptTag({ content: 'window.checkSalsa = ' + checkSalsa.toString() + '; window.checkAESModes = ' + checkAESModes.toString() + ';' });
   // Send fixtures as JSON: recursive protocol serialization creates an object
   // per byte and can exhaust Node's heap for the chunk-boundary vectors.
@@ -154,14 +156,7 @@ try {
       if (context.kwUnwrap(expected, plain) !== 32) throw new Error('KW length'); equal(plain, raw);
       context.destroy(); kwChecks += 3;
     }
-    let chachaSubtle = false;
-    try {
-      const v = chacha[10];
-      const key = await crypto.subtle.importKey('raw', new Uint8Array(v.key), 'ChaCha20-Poly1305', false, ['encrypt']);
-      equal(new Uint8Array(await crypto.subtle.encrypt({ name: 'ChaCha20-Poly1305', iv: new Uint8Array(v.nonce),
-        additionalData: new Uint8Array(v.aad) }, key, new Uint8Array(v.input))), new Uint8Array(v.sealed));
-      chachaSubtle = true;
-    } catch (error) { if (error.name !== 'NotSupportedError') throw error; }
+    const chachaSubtle = await window.checkChaChaSubtle(crypto.subtle, chacha) > 0;
     return { checks, chachaChecks, xchachaChecks, salsaChecks, aesModeChecks, preparedChecks, kwChecks, chachaSubtle, userAgent: navigator.userAgent, syncInitialization: true };
   }, JSON.stringify({ binaries: modules, aes192, chacha: chachaVectors(), xchacha: chachaVectors(true), salsa: salsaVectors(), aesModes: aesModeVectors() }));
   writeFileSync(resolve(dir, 'browser-result.json'), JSON.stringify(report, null, 2) + '\n');
